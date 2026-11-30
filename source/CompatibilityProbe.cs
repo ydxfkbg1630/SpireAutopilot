@@ -8,8 +8,8 @@ internal static class CompatibilityProbe
     public static object Verify()
     {
         const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        Assembly solver = AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetType("CombatSolver.SolverController") != null);
-        Type controller = solver.GetType("CombatSolver.SolverController")!;
+        Type controller = OfficialSolver.FindController()!;
+        Assembly solver = controller.Assembly;
         var capture = solver.GetType("CombatSolver.SolverSettings")!.GetMethod("Capture", flags)!;
         var native = capture.Invoke(null, null)!;
         Type snapshot = native.GetType();

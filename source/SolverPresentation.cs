@@ -62,8 +62,7 @@ public static class SolverPresentation
 
     public static void ActivateForExternalSolver()
     {
-        var controller = AppDomain.CurrentDomain.GetAssemblies()
-            .Select(a => a.GetType("CombatSolver.SolverController", false)).FirstOrDefault(t => t != null);
+        var controller = OfficialSolver.FindController();
         if (controller != null) Activate(controller);
     }
 

@@ -108,10 +108,9 @@ internal static class SolverSettingsAccess
     private static void Bind()
     {
         if (settings != null) return;
-        var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetType("CombatSolver.SolverSettings") != null)
-            ?? throw new InvalidOperationException("请先启用 CombatSolver 求解器。");
-        settings = assembly.GetType("CombatSolver.SolverSettings")!;
-        controller = assembly.GetType("CombatSolver.SolverController")!;
+        controller = OfficialSolver.FindController()
+            ?? throw new InvalidOperationException("请启用战斗路线求解器 CombatSolver 1.0.3 或兼容新版。");
+        settings = controller.Assembly.GetType("CombatSolver.SolverSettings", true)!;
         var data = settings.GetProperty("Current", Static)!.PropertyType;
         properties = data.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.SetMethod != null && !p.Name.StartsWith("Legacy", StringComparison.Ordinal)

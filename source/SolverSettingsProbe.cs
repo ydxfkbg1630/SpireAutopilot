@@ -22,7 +22,7 @@ internal static class SolverSettingsProbe
             var panel = Walk(host).OfType<SolverParametersPanel>().Single();
             var fields = SolverSettingsAccess.GetFields();
             original = new(SolverSettingsAccess.ReadValues());
-            settings = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("CombatSolver.SolverSettings")).First(t => t != null)!;
+            settings = OfficialSolver.FindController()!.Assembly.GetType("CombatSolver.SolverSettings", true)!;
             bool hotKernel = SolverPresentation.UsesHotKernel(settings.Assembly);
             nativeOriginal = settings.GetProperty("Current", flags)!.GetValue(null)!;
             int eligible = nativeOriginal.GetType().GetProperties().Count(p => p.SetMethod != null

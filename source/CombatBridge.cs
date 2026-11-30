@@ -189,12 +189,10 @@ public sealed class CombatBridge
     {
         if (_controller != null)
             return true;
-        Type? controller = AppDomain.CurrentDomain.GetAssemblies()
-            .Select(a => a.GetType("CombatSolver.SolverController", false))
-            .FirstOrDefault(t => t != null);
+        Type? controller = OfficialSolver.FindController();
         if (controller == null)
         {
-            Status = "等待 CombatSolver 模组加载";
+            Status = "请启用战斗路线求解器 CombatSolver 1.0.3 或兼容新版";
             return false;
         }
         _setFullAuto = controller.GetMethod("SetFullAuto", StaticMembers);
