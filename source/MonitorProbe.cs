@@ -24,7 +24,7 @@ public static class MonitorProbe
             var rect = monitor.GetGlobalRect();
             var scroll = Walk(monitor).OfType<ScrollContainer>().Single();
             var content = scroll.GetChild<Control>(0);
-            var header = Walk(monitor).OfType<HBoxContainer>().Single();
+            var header = Walk(monitor).OfType<HBoxContainer>().Single(c => c.Name == "MonitorHeader");
             Assert("monitor_visible", monitor.IsVisibleInTree(), new { monitor.Visible });
             Assert("monitor_inside_viewport", viewport.Encloses(rect), new { viewport = Rect(viewport), monitor = Rect(rect) });
             Assert("native_mouse_isolation", monitor.MouseFilter == Control.MouseFilterEnum.Stop && header.MouseFilter == Control.MouseFilterEnum.Stop,

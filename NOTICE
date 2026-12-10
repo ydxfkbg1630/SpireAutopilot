@@ -9,3 +9,11 @@ Slay the Spire 2 is a game by Mega Crit. CombatSolver, RitsuLib,
 FoolSolverCompat, Godot, and Harmony are separate third-party projects.
 Their names identify compatibility and dependencies. This project is a
 community mod.
+
+The DSH pet artwork and its adapted animation sheets in assets/dsh-pet are
+licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International (CC BY-NC-SA 4.0), https://creativecommons.org/licenses/by-nc-sa/4.0/.
+DSH Pet animations: PC2005-cloud, https://github.com/PC2005-cloud/dsh-pet.
+Original character “溟月”: 上善无形. DeepSeek whale maid design: ZipZipPipe.
+SpireAutopilot cropped and resampled the transparent clips into sprite sheets.
+See assets/dsh-pet/CREDITS.txt for the artwork sources and original declaration.

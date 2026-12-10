@@ -10,7 +10,8 @@ public partial class AutopilotPanel : CanvasLayer
     private VBoxContainer connection=null!;
     private Button connectionToggle=null!;
     private LineEdit url=null!,key=null!,model=null!;
-    private OptionButton mode=null!,thinking=null!;
+    private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
+    private SpinBox recentRounds=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,workerLimit=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
     private CheckBox autoCombat=null!,fallback=null!,jsonMode=null!,lightweightDiagnostics=null!,persistentSession=null!,localActions=null!,broadcast=null!,maxSpeed=null!,reflectAfterRun=null!,useRunExperience=null!,claudeCode=null!;
@@ -30,8 +31,37 @@ public partial class AutopilotPanel : CanvasLayer
         status=Wrap("就绪");status.MaxLinesVisible=2;root.AddChild(status);
         var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetStatus(ex.Message,false);}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
         tabs=new TabContainer{CustomMinimumSize=new(540,450),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};root.AddChild(tabs);
-        var live=Page("直播");broadcast=Check(live,"打开设置时显示直播页",config.BroadcastMode);autoCombat=Check(live,"自动战斗",config.AutoCombat);live.AddChild(Wrap("CombatSolver 负责战斗；模型负责地图、事件、奖励和商店。"));maxSpeed=Check(live,"求解器全速搜索",config.SolverMaxSpeed);localActions=Check(live,"自动继续、确认与领取金币",config.LocalMechanicalActions);live.AddChild(Wrap("直播窗显示当前决策或搜索进度；拖动标题移动。"));live.AddChild(new HSeparator());live.AddChild(new Label{Text="策略偏好"});strategy=new TextEdit{Text=config.Strategy,CustomMinimumSize=new(0,105),WrapMode=TextEdit.LineWrappingMode.Boundary};live.AddChild(strategy);delay=Number(live,"动作间隔（秒）",.3,30,.1,config.DecisionDelaySeconds);
-        cardPreview=Number(live,"选牌预览（秒）",0,10,.5,config.CardChoicePreviewSeconds);
+        var live = Page("直播");
+        var runModeRow = Row(live, "领航模式");
+        navigationMode = Select(runModeRow, ["自动领航", "顾问 · 手动操作"], config.AdvisorMode ? 1 : 0);
+        var modeNote = Wrap("");
+        modeNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+        live.AddChild(modeNote);
+        void ModeChanged()
+        {
+            bool advisor = navigationMode.Selected == 1;
+            modeNote.Text = advisor ? "查看模型与求解器的建议，亲手完成每一步。" : "领航根据模型与求解器的建议推进游戏。";
+            autoCombat.Text = advisor ? "提供战斗建议" : "自动战斗";
+        }
+        Section(live, "直播窗");
+        recentRounds = Number(live, "最近模型决策（轮）", 1, AutopilotConfig.MaxRecentDecisions, 1, config.RecentDecisionCount);
+        var formatRow = Row(live, "显示内容");
+        decisionFormat = Select(formatRow, ["决策与理由摘要", "仅显示决策"], config.ShowDecisionReasons ? 0 : 1);
+        monitor.SetOptions(config.RecentDecisionCount, config.ShowDecisionReasons);
+        recentRounds.ValueChanged += _ => ApplyDisplayPreferences();
+        decisionFormat.ItemSelected += _ => ApplyDisplayPreferences();
+        cardPreview = Number(live, "选牌预览（秒）", 0, 10, .5, config.CardChoicePreviewSeconds);
+        broadcast = Check(live, "打开设置时显示直播页", config.BroadcastMode);
+        Section(live, "游戏操作");
+        autoCombat = Check(live, "自动战斗", config.AutoCombat);
+        maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
+        localActions = Check(live, "本地处理普通奖励与继续操作", config.LocalMechanicalActions);
+        delay = Number(live, "动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
+        navigationMode.ItemSelected += _ => ModeChanged();
+        ModeChanged();
+        Section(live, "策略偏好");
+        strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
+        live.AddChild(strategy);
         var models=Page("模型");model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
         connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,"API Key · Windows 账户加密保存",config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};var testButton=new Button{Text="测试连接"};testButton.Pressed+=async()=>await test();models.AddChild(testButton);
         models.AddChild(new HSeparator());models.AddChild(new Label{Text="经验总结"});reflectAfterRun=Check(models,"每局更新经验总结",config.ReflectAfterRun);useRunExperience=Check(models,"决策时参考经验",config.UseRunExperience);models.AddChild(Wrap("每局结束后调用模型更新同一份 experience.md，供后续决策参考。"));var experienceFolder=new Button{Text="打开经验目录"};experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
@@ -41,21 +71,56 @@ public partial class AutopilotPanel : CanvasLayer
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
     }
-    private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,CustomMinimumSize=new(480,0),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+    private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+    private void ApplyDisplayPreferences()
+    {
+        int count = (int)recentRounds.Value;
+        bool reasons = decisionFormat.Selected == 0;
+        monitor.SetOptions(count, reasons);
+        try { initial.SaveDisplayPreferences(count, reasons); }
+        catch (Exception ex) { status.Text = "直播设置保存失败：" + ex.Message; }
+    }
+    private static HBoxContainer Row(VBoxContainer parent, string title)
+    {
+        var row = new HBoxContainer();
+        parent.AddChild(row);
+        row.AddChild(new Label { Text = title, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        return row;
+    }
+    private static void Section(VBoxContainer parent, string title)
+    {
+        parent.AddChild(new HSeparator());
+        var caption = new Label { Text = title };
+        caption.AddThemeColorOverride("font_color", AutopilotTheme.Model);
+        caption.AddThemeFontSizeOverride("font_size", 15);
+        parent.AddChild(caption);
+    }
+    private static OptionButton Select(HBoxContainer row, string[] options, int selected)
+    {
+        var selector = new OptionButton { CustomMinimumSize = new(174, 35) };
+        foreach (string option in options) selector.AddItem(option);
+        selector.Select(selected);
+        row.AddChild(selector);
+        return selector;
+    }
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(new Label{Text=title});var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
     private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed};parent.AddChild(box);return box;}
     private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=new HBoxContainer();parent.AddChild(row);row.AddChild(new Label{Text=title,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill});var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
-    public AutopilotConfig ReadConfig()=>new(){BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    public AutopilotConfig ReadConfig()=>new(){BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,RecentDecisionCount=(int)recentRounds.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
     public void ToggleVisible(){if(body.Visible)body.Hide();else ShowPanel();}
     public void ShowPanel(){if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;FitSettings();body.Show();}
     public void SetStatus(string text,bool running){if(status.Text!=text)status.Text=text;string label=running?"暂停领航 F9":"开始领航 F9";if(toggle.Text!=label)toggle.Text=label;}
     public void SetMonitorState(string text)=>monitor.SetPhase(text);
+    public void SetPetMotion(string motion)=>monitor.SetPetMotion(motion);
     public void SetDecision(string text)=>monitor.SetCurrentDetails(text);
     public void SetUsage(string text){if(usageDetails.Text!=text)usageDetails.Text=text;}
     public void BeginCurrent(string owner,string phase,string contextKey)=>monitor.BeginCurrent(owner,phase,contextKey);
     public void SetCurrentDetails(string text)=>monitor.SetCurrentDetails(text);
     public void SetCurrentMetrics(string text)=>monitor.SetCurrentMetrics(text);
     public void SetSolverProgress(SolverProgressView view)=>monitor.SetSolverProgress(view);
+    public void SetDecisionHistory(IReadOnlyList<DecisionEntry> entries) => monitor.SetDecisionHistory(entries);
+    public void SetModelChoice(string action, string reason) => monitor.SetModelChoice(action, reason);
+    public void SetPaused(string message, bool cancelled) => monitor.SetPaused(message, cancelled);
     public void ToggleMonitor()=>monitor.ToggleMonitor();public void ShowMonitor()=>monitor.ShowMonitor();
     private void FitSettings()
     {

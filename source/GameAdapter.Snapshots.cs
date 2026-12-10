@@ -184,9 +184,9 @@ public sealed partial class GameAdapter
 
     private static object? MerchantModel(object entry) => Member(Member(entry, "CreationResult"), "Card") ?? Member(entry, "Model") ?? Member(entry, "Card") ?? Member(entry, "Relic") ?? Member(entry, "Potion") ?? (Member(entry, "Title") != null ? entry : null);
 
-    private static object? SnapshotReward(object? reward) => reward == null ? null : new
+    private static object? SnapshotReward(object? reward, ulong? exclusiveGroup, string? quickAction) => reward == null ? null : new
     {
-        type = reward.GetType().Name, description = Text(Member(reward, "Description")),
+        type = reward.GetType().Name, description = Text(Member(reward, "Description")), exclusiveGroup, quickAction,
         item = SnapshotModel(Member(reward, "Relic") ?? Member(reward, "Potion") ?? Member(reward, "Card")),
         cards = Items(Member(reward, "Cards")).OfType<CardModel>().Select(SnapshotCard).ToArray(),
         amount = Member(reward, "Amount") is int amount ? (int?)amount : null

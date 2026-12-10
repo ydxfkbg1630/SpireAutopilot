@@ -23,6 +23,12 @@ public static class NativeProbe
         string? output = System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PROBE");
         if (string.IsNullOrWhiteSpace(output)) return;
         Directory.CreateDirectory(output);
+        if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_BROADCAST_ONLY") == "1")
+        {
+            try { await BroadcastProbe.RunAsync(host, output); }
+            finally { host.GetTree().Quit(); }
+            return;
+        }
         bool useModel = System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PROBE_USE_MODEL") == "1";
         bool fullRun = System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PROBE_FULL_RUN") == "1";
         int limitSeconds = fullRun ? 1800 : useModel ? 180 : 120;
@@ -120,6 +126,14 @@ public static class NativeProbe
                 if (CombatManager.Instance.IsInProgress)
                 {
                     stage = "combat_bridge";
+                    if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_COMBAT_ADVISOR_PROBE") == "1")
+                    {
+                        stage = "combat_advisor";
+                        Write("advisor.json", await CombatAdvisorProbe.Verify(host, bridge, NextFrame));
+                        success = true;
+                        outcome = "two_advice_roots_three_recorded_manual_actions_zero_deployment";
+                        break;
+                    }
                     combatBridgeAccepted = bridge.TryEnsureAutomaticCombat(true);
                     if (!combatBridgeAccepted) continue;
                     if (progressOnly)

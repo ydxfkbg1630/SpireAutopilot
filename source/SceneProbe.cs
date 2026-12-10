@@ -56,6 +56,14 @@ public static class SceneProbe
             Assert("starting_event_and_native_map", observed.Contains("NEventRoom") && observed.Contains("NMapScreen"), new { scenes = observed.ToArray() });
             var run = RunManager.Instance.DebugOnlyGetState()!;
             Player player = LocalContext.GetMe(run)!;
+            if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_HOST_FIXTURE") == "1")
+            {
+                await Enter(RoomType.Shop, "host_reward_room");
+                await HostFlowProbe.RunAsync(host, player, output);
+                success = true;
+                stage = "host_flow_completed";
+                return;
+            }
             if (potionOnly)
             {
                 await Enter(RoomType.Shop, "potion_reward_fixture_room");
@@ -63,26 +71,67 @@ public static class SceneProbe
                     await Complete(PotionCmd.TryToProcure<StrengthPotion>(player), "fill_potion_slot");
                 Assert("potion_slots_full", !player.HasOpenPotionSlots, new { slots = player.PotionSlots.Count });
                 var potionReward = new PotionReward(ModelDb.Potion<GamblersBrew>().ToMutable(), player);
-                Task offer = new RewardsSet(player).WithCustomRewards(new List<Reward> { potionReward }).Offer();
+                var otherReward = new PotionReward(ModelDb.Potion<BlockPotion>().ToMutable(), player);
+                Task offer = new RewardsSet(player).WithCustomRewards(new List<Reward> { otherReward, potionReward }).Offer();
                 game.AllowNativeUiFallback = true;
-                var full = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Any(a => a.Kind.StartsWith("discard_potion_", StringComparison.Ordinal)));
+                var full = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Count(a => a.Kind == "replace_potion_0") == 2);
                 var potionContext = JsonSerializer.SerializeToElement(full.State).GetProperty("context").GetProperty("rewards")[0];
                 Assert("full_potion_reward_visible_but_unclaimable",
                     full.Actions.All(a => a.Kind is not ("reward" or "native_ui")) &&
                     potionContext.TryGetProperty("claimable", out var claimable) && !claimable.GetBoolean() &&
                     potionContext.GetProperty("blockedReason").GetString() == "potion_inventory_full",
                     new { full.Actions, potionContext });
-                await Execute(full, full.Actions.First(a => a.Kind.StartsWith("discard_potion_", StringComparison.Ordinal)));
-                var open = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Any(a => a.Kind == "reward"));
+                var swap = full.Actions.Single(a => a.Kind == "replace_potion_0" &&
+                    JsonSerializer.SerializeToElement(a.Details).GetProperty("reward").GetProperty("item").GetProperty("id").GetString() == potionReward.Potion!.Id.ToString());
+                Assert("full_inventory_requires_choice", LocalDecisionPolicy.Choose(full) == null && full.Actions.Any(a => a.Kind == "continue"), new { full.Actions });
+                await Execute(full, swap);
+                var open = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Any(a => a.Kind == "claim_replacement"));
                 Assert("potion_slot_open_after_native_discard", player.HasOpenPotionSlots && open.Token != full.Token,
                     new { player.HasOpenPotionSlots });
-                await Execute(open, open.Actions.Single(a => a.Kind == "reward"));
+                var take = LocalDecisionPolicy.Choose(open);
+                Assert("one_model_decision_pins_chosen_potion", take?.Kind == "claim_replacement" && take.Id.Split(':')[1] == swap.Id.Split(':')[1], new { take, swap });
+                await Execute(open, take!);
                 await Wait(() => player.PotionSlots.Any(p => p is GamblersBrew), "native_potion_reward_claimed");
                 Assert("potion_claim_uses_native_inventory", player.PotionSlots.OfType<GamblersBrew>().Count() == 1,
                     new { slots = player.PotionSlots.Select(p => p?.Id.ToString()).ToArray() });
                 if (!offer.IsCompleted)
-                    await DriveUntil(f => f.Scene != "NRewardsScreen", "close_potion_rewards", "continue", "confirm");
+                {
+                    var keep = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Any(a => a.Kind == "continue"));
+                    await Execute(keep, keep.Actions.Single(a => a.Kind == "continue"));
+                }
                 await Complete(offer, "potion_reward_offer_completed");
+
+                var linked = new LinkedRewardSet([new GoldReward(20, player), new GoldReward(10, player)], player);
+                Task linkedOffer = new RewardsSet(player).WithCustomRewards([linked]).Offer();
+                var exclusive = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Count(a => a.Kind == "reward") == 2);
+                var groups = exclusive.Actions.Where(a => a.Kind == "reward")
+                    .Select(a => JsonSerializer.SerializeToElement(a.Details).GetProperty("exclusiveGroup").GetUInt64()).ToArray();
+                Assert("linked_gold_waits_for_decision", groups[0] == groups[1] && LocalDecisionPolicy.Choose(exclusive) == null, new { groups });
+                await Execute(exclusive, exclusive.Actions.Single(a => a.Kind == "continue"));
+                await Complete(linkedOffer, "linked_rewards_closed");
+
+                var offered = player.Deck.Cards.Take(3).Select(run.CloneCard).ToArray();
+                var cardOptions = new CardCreationOptions(Array.Empty<CardPoolModel>(), CardCreationSource.Other, CardRarityOddsType.Uniform);
+                Task cardOffer = new RewardsSet(player).WithCustomRewards([new CardReward(offered, CardCreationSource.Other, player, cardOptions)]).Offer();
+                var unopened = await Frame(f => f.Scene == "NRewardsScreen" && LocalDecisionPolicy.Choose(f)?.Kind == "reward");
+                await game.ExecuteAsync(unopened.Token, LocalDecisionPolicy.Choose(unopened)!.Id);
+                var choices = await Frame(f => f.Scene == "NCardRewardSelectionScreen" && f.Actions.Any(a => a.Kind == "alternative"));
+                Assert("first_reward_decision_contains_all_cards", choices.Actions.Count(a => a.Kind == "select_card") == offered.Length,
+                    new { expected = offered.Length, choices.Actions });
+                var skip = choices.Actions.Single(a => a.Kind == "alternative");
+                LegalAction? actualSkip = null;
+                game.ObservePlayerChoice(choices, actual => actualSkip = actual);
+                await Execute(choices, skip);
+                game.StopObservingPlayerChoice();
+                Assert("advisor_observes_actual_skip", actualSkip?.Id == skip.Id && LocalDecisionPolicy.Choose(choices) == null,
+                    new { selected = actualSkip?.Label });
+                if (!cardOffer.IsCompleted)
+                {
+                    var afterSkip = await Frame(f => f.Scene == "NRewardsScreen");
+                    Assert("skipped_cards_stay_closed", LocalDecisionPolicy.Choose(afterSkip)?.Kind == "continue", new { afterSkip.Actions });
+                    await Execute(afterSkip, LocalDecisionPolicy.Choose(afterSkip)!);
+                }
+                await Complete(cardOffer, "skipped_cards_closed");
                 success = true;
                 stage = "potion_reward_completed";
                 return;
@@ -150,7 +199,9 @@ public static class SceneProbe
             Assert("gold_reward_amount", player.Gold == goldBeforeReward + 31, new { before = goldBeforeReward, after = player.Gold, expectedGain = 31 });
             rewards = await Frame(f => f.Scene == "NRewardsScreen" && f.Actions.Any(a => a.Kind == "reward" && JsonSerializer.Serialize(a.Details).Contains("CardReward")));
             deck = player.Deck.Cards.Count;
-            await Execute(rewards, rewards.Actions.First(a => a.Kind == "reward" && JsonSerializer.Serialize(a.Details).Contains("CardReward")));
+            var openCards = LocalDecisionPolicy.Choose(rewards);
+            Assert("ordinary_cards_open_without_model", openCards?.Id == rewards.Actions.First(a => a.Kind == "reward" && JsonSerializer.Serialize(a.Details).Contains("CardReward")).Id, new { openCards });
+            await Execute(rewards, openCards!);
             var kiFrame = await Frame(f => f.Scene == "NCardRewardSelectionScreen" && f.Actions.Any(IsKiWhip));
             JsonElement kiSnapshot = Details(kiFrame.Actions.First(IsKiWhip)).GetProperty("card");
             CardModel independentlyUpgraded = (CardModel)kiWhip.ClonePreservingMutability();
@@ -173,7 +224,11 @@ public static class SceneProbe
                     nativeBaseDescription, nativeUpgradeDescription, adapterSnapshot = kiSnapshot,
                     originalUpgradeLevelAfterCapture = kiWhip.CurrentUpgradeLevel,
                     originalDeckCountAfterCapture = player.Deck.Cards.Count, expectedDeckCount = deck });
+            LegalAction? picked = null;
+            game.ObservePlayerChoice(kiFrame, actual => picked = actual);
             await Execute(kiFrame, kiFrame.Actions.First(IsKiWhip));
+            game.StopObservingPlayerChoice();
+            Assert("observed_native_card_choice", picked?.Id == kiFrame.Actions.First(IsKiWhip).Id, new { picked });
             await SelectAndConfirm("card_reward", () => player.Deck.Cards.Count == deck + 1);
             Assert("card_reward_deck_effect", player.Deck.Cards.Count == deck + 1, new { before = deck, after = player.Deck.Cards.Count });
             await DriveUntil(f => f.Scene != "NRewardsScreen" && f.Scene != "NCardRewardSelectionScreen", "close_rewards", "confirm", "continue");

@@ -130,31 +130,8 @@ public sealed partial class GameAdapter
         {
             extra = CaptureCards(scene);
         }
-        else if (scene is NRewardsScreen)
-        {
-            var rewards = Walk(scene).OfType<NRewardButton>().ToArray();
-            bool potionSlotsFull = !player.HasOpenPotionSlots;
-            bool NeedsPotionSlot(NRewardButton button) => potionSlotsFull && button.Reward is PotionReward;
-            foreach (var reward in rewards.Where(b => Enabled(b) && !NeedsPotionSlot(b)))
-            {
-                var local = reward;
-                Add(local, "领取奖励：" + Text(Member(local.Reward, "Description")), "reward", SnapshotReward(local.Reward), () => Click(local));
-            }
-            if (rewards.Any(b => Enabled(b) && NeedsPotionSlot(b)))
-                AddPotionDiscardActions(scene, player);
-            AddProgressButtons(scene);
-            extra = new
-            {
-                rewards = rewards.Select(n => new
-                {
-                    node = n.GetInstanceId(),
-                    enabled = Enabled(n),
-                    claimable = Enabled(n) && !NeedsPotionSlot(n),
-                    blockedReason = NeedsPotionSlot(n) ? "potion_inventory_full" : null,
-                    reward = SnapshotReward(n.Reward)
-                }).ToArray()
-            };
-        }
+        else if (scene is NRewardsScreen rewardsScreen)
+            extra = CaptureRewards(rewardsScreen, player);
         else if (scene is NChooseARelicSelection || sceneType == "NTreasureRoom")
         {
             foreach (var node in Walk(scene).OfType<NClickableControl>().Where(Enabled))
@@ -309,6 +286,18 @@ public sealed partial class GameAdapter
         bool preview = !ReferenceEquals(selectionScope, scene);
         var grid = Walk(scene).OfType<NCardGrid>().FirstOrDefault();
         var holders = Walk(scene).OfType<NCardHolder>().Where(LiveVisible).Where(h => h.CardModel != null && h.GetType().Name != "NPreviewCardHolder").ToArray();
+        if (scene is NCardRewardSelectionScreen)
+        {
+            // The alternatives appear first. During the native 350 ms input lock, a skip-only frame is incomplete.
+            var options = Items(Member(scene, "_options")).Select(o => Member(o, "Card")).OfType<CardModel>().ToArray();
+            var pickable = holders.Where(h => Member(h, "_isClickable") is true && h.Hitbox.IsEnabled).Select(h => h.CardModel).ToHashSet();
+            if (completion == null || options.Any(card => !pickable.Contains(card)))
+            {
+                selectionWaiting = true;
+                Status = "等候奖励卡牌就绪。";
+                return new { selectionEntering = true };
+            }
+        }
         if (!preview)
         {
             foreach (var bundle in Walk(scene).OfType<NCardBundle>().Where(LiveVisible).Where(b => Enabled(b.Hitbox)))
@@ -430,11 +419,11 @@ public sealed partial class GameAdapter
 
     private void AddPotionDiscardActions(Node scene, Player player)
     {
-        if (player.HasOpenPotionSlots) return;
+        if (player.HasOpenPotionSlots || !player.CanUseOrRemovePotions) return;
         for (int i = 0; i < player.PotionSlots.Count; i++)
         {
             var potion = player.PotionSlots[i];
-            if (potion == null) continue;
+            if (potion == null || potion.IsQueued) continue;
             Add(scene, "腾出药水栏：丢弃 " + ModelTitle(potion), "discard_potion_" + i, SnapshotModel(potion), () => nativeTasks.Add(PotionCmd.Discard(potion)));
         }
     }

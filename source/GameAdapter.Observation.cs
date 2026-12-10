@@ -1,0 +1,94 @@
+using Godot;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace SpireAutopilot;
+
+public sealed partial class GameAdapter
+{
+    private readonly List<Action> endChoiceObservers = new();
+
+    /// <summary>Watches the offered controls until the first player choice or a scene change.</summary>
+    public void ObservePlayerChoice(DecisionFrame frame, Action<LegalAction> selected)
+    {
+        StopObservingPlayerChoice();
+        bool received = false;
+        void Report(LegalAction action)
+        {
+            if (received) return;
+            received = true;
+            selected(action);
+        }
+        foreach (var action in frame.Actions)
+        {
+            if (!ulong.TryParse(action.Id.AsSpan(action.Id.LastIndexOf(':') + 1), out var id)) continue;
+            if (GodotObject.InstanceFromId(id) is not Node node || !LiveVisible(node)) continue;
+            if (action.Kind.StartsWith("replace_potion_", StringComparison.Ordinal)
+                || action.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
+                continue;
+            if (node is NMapPoint mapPoint)
+            {
+                var coord = mapPoint.Point.coord;
+                var sync = RunManager.Instance.MapSelectionSynchronizer;
+                void Voted(Player voter, MapVote? _, MapVote? vote)
+                {
+                    if (LocalContext.IsMe(voter) && vote?.coord == coord) Report(action);
+                }
+                sync.PlayerVoteChanged += Voted;
+                endChoiceObservers.Add(() => sync.PlayerVoteChanged -= Voted);
+                continue;
+            }
+            if (node is NMerchantSlot slot)
+            {
+                var entry = slot.Entry;
+                void Purchased(PurchaseStatus status, MerchantEntry _) { if (status == PurchaseStatus.Success) Report(action); }
+                entry.PurchaseCompleted += Purchased;
+                endChoiceObservers.Add(() => entry.PurchaseCompleted -= Purchased);
+                continue;
+            }
+            StringName? signal = node switch
+            {
+                NCardHolder => NCardHolder.SignalName.Pressed,
+                NCardBundle => NCardBundle.SignalName.Clicked,
+                NClickableControl => NClickableControl.SignalName.Released,
+                _ => null
+            };
+            if (signal == null) continue;
+            var handler = Callable.From<GodotObject>(_ => Report(action));
+            if (node.Connect(signal, handler) != Error.Ok) continue;
+            endChoiceObservers.Add(() =>
+            {
+                if (GodotObject.IsInstanceValid(node) && node.IsConnected(signal, handler)) node.Disconnect(signal, handler);
+            });
+        }
+        if (frame.Actions.Any(a => a.Kind.StartsWith("replace_potion_", StringComparison.Ordinal) || a.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
+            && RunManager.Instance.DebugOnlyGetState() is { } run && LocalContext.GetMe(run) is { } player)
+        {
+            var held = player.PotionSlots.ToArray();
+            void Discarded(PotionModel potion)
+            {
+                int index = Array.IndexOf(held, potion);
+                if (index < 0) return;
+                var discard = frame.Actions.FirstOrDefault(a => a.Kind == "discard_potion_" + index);
+                Report(discard ?? new LegalAction("discard_potion_" + index, "丢弃药水：" + ModelTitle(potion), "discard_potion"));
+            }
+            player.PotionDiscarded += Discarded;
+            endChoiceObservers.Add(() => player.PotionDiscarded -= Discarded);
+        }
+    }
+
+    public void StopObservingPlayerChoice()
+    {
+        foreach (var end in endChoiceObservers) end();
+        endChoiceObservers.Clear();
+    }
+}

@@ -1,4 +1,4 @@
-﻿![尖塔全程领航](assets/banner.png)
+![尖塔全程领航](assets/banner.png)
 
 # 尖塔全程领航 · SpireAutopilot
 
@@ -8,7 +8,7 @@
 
 ## 开始使用
 
-本版适配 Windows 原版单人游戏 **v0.114.0（Steam 公开测试分支）**。工坊当前验证组合为 **CombatSolver 1.0.6** 和 **RitsuLib 0.6.16**。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
+本版适配 Windows 原版单人游戏 **v0.114.0（Steam 公开测试分支）**。0.5.19 的验证组合为 **CombatSolver 1.0.9** 和 **RitsuLib 0.6.18**。Limitless 战斗求解和新版东尼算法动态牌的适配仍在进行。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
 
 1. 订阅并启用[战斗路线求解器 CombatSolver](https://steamcommunity.com/sharedfiles/filedetails/?id=3790899961)、[RitsuLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295) 和本模组。手动安装可使用发布页的一体包，将其中三个模组文件夹放入游戏的 `mods/`。
 2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。
@@ -27,7 +27,11 @@
 | **F9** | 暂停或继续领航 |
 | **F10** | 显示或隐藏直播窗 |
 
-直播窗仅显示当前决策、搜索或出牌进度，拖动标题即可移动。领航期间统一使用本模组界面。
+在 **F8 → 直播 → 领航模式** 选择「自动领航」或「顾问 · 手动操作」。在顾问模式中，CombatSolver 推荐下一步出牌或药水，模型推荐地图、事件、奖励和商店选项，每一步都由玩家操作。载入领航后，战斗求解器统一使用领航界面。
+
+按 **F10** 显示大肥鱼。等待模型回复时，气泡显示正在评估的事项。模型选定后，气泡显示选择和理由摘要；战斗中则显示 CombatSolver 的搜索或出牌进度。
+
+直播窗默认保留最近 3 轮模型决策。F8 →「直播」可调为 1–12 轮，并可切换「仅显示决策」。F9 暂停后仍可阅读建议；点「本局记录」可按楼层回看。拖动标题可移动窗口。
 
 模型选牌时，直播窗先展示牌名、简短理由和倒计时，默认 3 秒后执行。按 **F8** →「直播」→「选牌预览（秒）」可设为 0–10 秒，0 秒为立即执行。
 
@@ -54,3 +58,5 @@ API Key 使用当前 Windows 账户加密保存。配置和经验保存在游戏
 开发、构建与测试见 [开发指南](docs/DEVELOPMENT.md)。参与贡献与安全反馈见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [SECURITY.md](SECURITY.md)。
 
 原创代码采用 [Apache-2.0](LICENSE) 许可。游戏、CombatSolver、RitsuLib、FoolSolverCompat、Godot 与 Harmony 遵循各自许可，署名见 [NOTICE](NOTICE)。
+
+大肥鱼形象与动作引自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)。角色原型「溟月」出自上善无形，女仆鲸鱼娘设计出自 ZipZipPipe。领航使用的动画图集沿用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。

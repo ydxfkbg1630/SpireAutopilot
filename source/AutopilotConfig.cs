@@ -29,6 +29,15 @@ public sealed class AutopilotConfig
     public int SolverWorkerLimit { get; set; }
     public bool SolverMaxSpeed { get; set; } = true;
     public bool BroadcastMode { get; set; } = true;
+    public bool AdvisorMode { get; set; }
+    public const int MaxRecentDecisions = 12;
+    private int recentDecisionCount = 3;
+    public int RecentDecisionCount
+    {
+        get => recentDecisionCount;
+        set => recentDecisionCount = Math.Clamp(value, 1, MaxRecentDecisions);
+    }
+    public bool ShowDecisionReasons { get; set; } = true;
     public bool LightweightSolverDiagnostics { get; set; } = true;
     public bool AllowNativeUiFallback { get; set; } = true;
     public double? Temperature { get; set; }
@@ -37,12 +46,14 @@ public sealed class AutopilotConfig
     public bool? ThinkingEnabled { get; set; }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private string? sourcePath;
 
     public static AutopilotConfig Load(string path)
     {
-        if (!File.Exists(path)) return new AutopilotConfig();
+        if (!File.Exists(path)) return new AutopilotConfig { sourcePath = path };
         var root = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException("配置内容为空。");
         var config = root.Deserialize<AutopilotConfig>(JsonOptions) ?? new AutopilotConfig();
+        config.sourcePath = path;
         var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(protectedKey)) config.ApiKey = WindowsSecret.Unprotect(protectedKey);
         return config;
@@ -52,6 +63,24 @@ public sealed class AutopilotConfig
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
         root["ApiKeyProtected"] = string.IsNullOrEmpty(ApiKey) ? "" : WindowsSecret.Protect(ApiKey);
+        Write(path, root);
+        sourcePath = path;
+    }
+
+    internal void SaveDisplayPreferences(int count, bool reasons)
+    {
+        RecentDecisionCount = count;
+        ShowDecisionReasons = reasons;
+        if (sourcePath == null) return;
+        var root = File.Exists(sourcePath)
+            ? JsonNode.Parse(File.ReadAllText(sourcePath))!.AsObject() : new JsonObject();
+        root[nameof(RecentDecisionCount)] = RecentDecisionCount;
+        root[nameof(ShowDecisionReasons)] = reasons;
+        Write(sourcePath, root);
+    }
+
+    private static void Write(string path, JsonObject root)
+    {
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var temp = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";

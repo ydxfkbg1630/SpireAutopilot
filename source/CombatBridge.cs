@@ -7,7 +7,7 @@ using MegaCrit.Sts2.Core.Nodes;
 namespace SpireAutopilot;
 
 /// <summary>Game-thread bridge to CombatSolver's native full-auto controller.</summary>
-public sealed class CombatBridge
+public sealed partial class CombatBridge
 {
     private const BindingFlags StaticMembers = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private Type? _controller;
@@ -22,6 +22,39 @@ public sealed class CombatBridge
     private SolverProgressView _progress = new("waiting", "等待战斗求解器");
 
     public string Status { get; private set; } = "等待战斗";
+    public event Action<string>? PlayerCombatAction;
+    private CombatAdvisor? _advisor;
+
+    // Set before combat starts as well, so native turn-start choices follow the selected mode.
+    public void SetAutomaticDeploymentAllowed(bool allowed) => CombatAdvisor.AutomaticDeploymentAllowed = allowed;
+
+    public SolverProgressView UpdateAdvice()
+    {
+        SetAutomaticDeploymentAllowed(false);
+        if (_ownsFullAuto) PauseOwnedAutomation();
+        if (!BindController()) return new("waiting", Status);
+        var manager = CombatManager.Instance;
+        if (!manager.IsInProgress || manager.DebugOnlyGetState() is not { Players.Count: 1 } state
+            || NGame.Instance is not { } host || ReadBoolean("SolverDisabled"))
+        {
+            ResetCombat();
+            return new("waiting", ReadBoolean("SolverDisabled") ? "求解器已关闭" : "等待单人战斗");
+        }
+        if (!ReferenceEquals(_combat, state))
+        {
+            ResetCombat();
+            _combat = state;
+        }
+        SolverPresentation.Activate(_controller!);
+        _advisor ??= new CombatAdvisor(_controller!, action => PlayerCombatAction?.Invoke(action));
+        if (ReadBoolean("FullAutoEnabled") || ReadBoolean("IsDeploying"))
+            StopNativeAutomation(host, state);
+        _advisor.Update(host, state);
+        Status = _advisor.Progress.Phase;
+        return _advisor.Progress;
+    }
+
+    public long AdvisoryRevision => _advisor?.Revision ?? 0;
 
     /// <summary>Native cancellation clears pointers first; reference-release tasks drain afterward.</summary>
     public bool IsQuiescent()
@@ -55,6 +88,7 @@ public sealed class CombatBridge
 
     private SolverProgressView GetProgressCore()
     {
+        if (_advisor != null) return _advisor.Progress;
         long now = System.Environment.TickCount64;
         if (now < _nextProgressAt) return _progress;
         _nextProgressAt = now + 200;
@@ -83,6 +117,8 @@ public sealed class CombatBridge
             PauseOwnedAutomation();
             return false;
         }
+        if (_advisor != null) PauseOwnedAutomation();
+        SetAutomaticDeploymentAllowed(true);
 
         var manager = CombatManager.Instance;
         var state = manager.DebugOnlyGetState();
@@ -166,23 +202,27 @@ public sealed class CombatBridge
     /// <summary>Releases only full-auto enabled by this bridge, through the solver's own API.</summary>
     public void PauseOwnedAutomation()
     {
+        SetAutomaticDeploymentAllowed(false);
         SolverPresentation.Restore();
         var state = CombatManager.Instance.DebugOnlyGetState();
         var host = NGame.Instance;
-        if (_ownsFullAuto && _controller != null && state != null && host != null
+        if ((_ownsFullAuto || _advisor != null) && _controller != null && state != null && host != null
             && ReferenceEquals(_combat, state) && CombatManager.Instance.IsInProgress)
         {
             // The solver completes its current atomic action according to its own lifecycle.
-            Invoke(_setFullAuto!, new object?[] { host, state, false });
-            // FullAuto=false alone leaves DeployWhenReady and in-flight deployment alive.
-            // Use the solver's existing reference-release/cancellation paths as well.
-            _controller.Assembly.GetType("CombatSolver.PlayerTurnSetupCoordinator")!
-                .GetMethod("CancelForSolverDisabled", StaticMembers)!.Invoke(null, null);
-            foreach (string name in new[] { "CancelDeferredSearch", "CancelSearch", "CancelDeployment" })
-                _controller.GetMethod(name, StaticMembers)!.Invoke(null, null);
+            StopNativeAutomation(host, state);
         }
         ResetCombat();
         Status = "自动驾驶已暂停";
+    }
+
+    private void StopNativeAutomation(NGame host, CombatState state)
+    {
+        Invoke(_setFullAuto!, new object?[] { host, state, false });
+        _controller!.Assembly.GetType("CombatSolver.PlayerTurnSetupCoordinator")!
+            .GetMethod("CancelForSolverDisabled", StaticMembers)!.Invoke(null, null);
+        foreach (string name in new[] { "CancelDeferredSearch", "CancelSearch", "CancelDeployment" })
+            _controller.GetMethod(name, StaticMembers)!.Invoke(null, null);
     }
 
     private bool BindController()
@@ -236,6 +276,8 @@ public sealed class CombatBridge
 
     private void ResetCombat()
     {
+        _advisor?.Dispose();
+        _advisor = null;
         _combat = null;
         _ownsFullAuto = false;
         _engagedThisCombat = false;

@@ -1,0 +1,47 @@
+{
+  "tileSize": 144,
+  "columns": 12,
+  "fps": 12,
+  "motions": [
+    {
+      "id": "idle",
+      "source": "待机呼吸休闲.webm",
+      "frames": 121
+    },
+    {
+      "id": "thinking",
+      "source": "工作状态-思考冒泡.webm",
+      "frames": 121
+    },
+    {
+      "id": "working",
+      "source": "工作状态-忙碌点按.webm",
+      "frames": 121
+    },
+    {
+      "id": "result",
+      "source": "工作状态-清点归档.webm",
+      "frames": 121
+    },
+    {
+      "id": "waiting",
+      "source": "工作状态-原地踱步张望.webm",
+      "frames": 121
+    },
+    {
+      "id": "success",
+      "source": "工作状态-雀跃庆祝.webm",
+      "frames": 121
+    },
+    {
+      "id": "error",
+      "source": "工作状态-垂头叹气冒汗.webm",
+      "frames": 59
+    },
+    {
+      "id": "paused",
+      "source": "睡觉-循环.webm",
+      "frames": 121
+    }
+  ]
+}

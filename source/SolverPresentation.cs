@@ -8,24 +8,20 @@ using MegaCrit.Sts2.Core.Combat;
 
 namespace SpireAutopilot;
 
-/// <summary>Temporary presentation ownership. Never touches native combat or choice UI.</summary>
+/// <summary>The solver overlay stays hidden for the lifetime of this mod; tuning follows ownership.</summary>
 public static class SolverPresentation
 {
     private const BindingFlags Members = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly Harmony Patcher = new("SpireAutopilot.SolverPresentation");
     private static FieldInfo? layerField;
-    private static FieldInfo? lastSnapshotField;
-    private static MethodInfo? populateRoute;
-    private static MethodInfo? refreshControls;
-    private static bool routePresentationDeferred;
+    private static FieldInfo? postCombatLayer;
+    private static FieldInfo? initializationPending;
     private static long deferredRouteUpdates;
-    private static CanvasLayer? ownedLayer;
-    private static bool originalVisible;
+    private static bool visibilityBound;
     private static volatile bool active;
     private static bool bound;
     internal static bool UsesHotKernel(Assembly solver)
         => solver.GetType("CombatSolver.HotSearch.HotSearchCoordinator", false) != null;
-    private static readonly bool SuppressPresentation = System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_SOLVER_PRESENTATION") != "0";
     private static long suppressedUpdates;
     private static Func<bool>? searching;
     private static Func<bool>? deploying;
@@ -68,47 +64,41 @@ public static class SolverPresentation
 
     public static void Activate(Type controller)
     {
+        InstallVisibility(controller);
         if (!bound) Bind(controller);
         active = true;
         if (!UsesHotKernel(controller.Assembly)) SolverThroughput.AnnounceOnce();
-        if (SuppressPresentation) HideOwnedLayer();
     }
 
     public static void Restore()
     {
         active = false;
-        // Populate only once, as ownership returns to the player. Keep the layer hidden
-        // until its controls describe the latest retained native solver result.
-        if (routePresentationDeferred && ownedLayer != null && GodotObject.IsInstanceValid(ownedLayer)
-            && lastSnapshotField?.GetValue(null) is { } latestSnapshot)
-        {
-            populateRoute!.Invoke(null, new[] { latestSnapshot, (object)true });
-            refreshControls!.Invoke(null, null);
-        }
-        routePresentationDeferred = false;
-        if (ownedLayer != null && GodotObject.IsInstanceValid(ownedLayer)) ownedLayer.Visible = originalVisible;
-        ownedLayer = null;
         lastFrame = 0;
         workerLimitReported = false;
         WriteProfile();
     }
 
-    private static void Bind(Type controller)
+    internal static void InstallVisibility(Type controller)
     {
+        if (visibilityBound) return;
+        SolverCardTitleCompatibility.Install(Patcher, controller.Assembly);
         var overlay = controller.Assembly.GetType("CombatSolver.SolverOverlay", true)!;
         layerField = overlay.GetField("_layer", Members)
             ?? throw new MissingFieldException(overlay.FullName, "_layer");
-        lastSnapshotField = overlay.GetField("_lastSnapshot", Members)
-            ?? throw new MissingFieldException(overlay.FullName, "_lastSnapshot");
-        populateRoute = overlay.GetMethod("PopulateRoute", Members)
+        initializationPending = overlay.GetField("_initializationPending", Members);
+        var populateRoute = overlay.GetMethod("PopulateRoute", Members)
             ?? throw new MissingMethodException(overlay.FullName, "PopulateRoute");
-        refreshControls = overlay.GetMethod("RefreshControls", Members)
-            ?? throw new MissingMethodException(overlay.FullName, "RefreshControls");
         if (layerField.FieldType != typeof(CanvasLayer))
             throw new InvalidOperationException("CombatSolver overlay root requires a CanvasLayer.");
         var showLayer = overlay.GetMethod("ShowLayer", Members)
             ?? throw new MissingMethodException(overlay.FullName, "ShowLayer");
         Patcher.Patch(showLayer, prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(ShowLayerPrefix)));
+        // Create adds its CanvasLayer as visible by default. Hide it in the same synchronous
+        // call before Godot can draw the first frame, including when a theme rebuilds the UI.
+        Patcher.Patch(overlay.GetMethod("Create", Members)!,
+            postfix: new HarmonyMethod(typeof(SolverPresentation), nameof(HideOwnedLayer)));
+        Patcher.Patch(overlay.GetMethod("ToggleVisibilityFromShortcut", Members)!,
+            prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(RenderPrefix)));
         Patcher.Patch(populateRoute, prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(PopulateRoutePrefix)));
         var notifier = controller.Assembly.GetType("CombatSolver.SearchCompletionNotifier", true)!;
         var notify = notifier.GetMethod("Notify", Members)
@@ -122,6 +112,23 @@ public static class SolverPresentation
                 ?? throw new MissingMethodException(overlay.FullName, name);
             Patcher.Patch(target, prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(RenderPrefix)));
         }
+        var settings = controller.Assembly.GetType("CombatSolver.SolverSettingsPanel");
+        if (settings?.GetMethod("OnUploadBugReportPressed", BindingFlags.NonPublic | BindingFlags.Instance) is { } upload)
+            Patcher.Patch(upload, prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(RenderPrefix)));
+        // Newer releases place the victory banner in its own CanvasLayer, outside the combat panel.
+        postCombatLayer = overlay.GetField("_postCombatWorldlineLayer", Members);
+        foreach (string name in new[] { "PreservePostCombatWorldlineBanner", "EnsurePostCombatWorldlineBarCreated" })
+            if (overlay.GetMethod(name, Members) is { } method)
+                Patcher.Patch(method, prefix: new HarmonyMethod(typeof(SolverPresentation), nameof(RenderPrefix)));
+        if (postCombatLayer?.GetValue(null) is CanvasLayer banner && GodotObject.IsInstanceValid(banner))
+            banner.Visible = false;
+        CombatAdvisor.InstallGuards(Patcher, controller);
+        HideOwnedLayer();
+        visibilityBound = true;
+    }
+
+    private static void Bind(Type controller)
+    {
         searching = controller.GetProperty("IsSearching", Members)!.GetMethod!.CreateDelegate<Func<bool>>();
         deploying = controller.GetProperty("IsDeploying", Members)!.GetMethod!.CreateDelegate<Func<bool>>();
         BindWorkerCeiling(controller.Assembly);
@@ -215,22 +222,19 @@ public static class SolverPresentation
 
     private static bool ShowLayerPrefix()
     {
-        if (!SuppressPresentation || !active) return true;
+        initializationPending?.SetValue(null, false);
         HideOwnedLayer();
         return false;
     }
 
     private static bool RenderPrefix()
     {
-        if (!SuppressPresentation || !active) return true;
         suppressedUpdates++;
         return false;
     }
 
     private static bool PopulateRoutePrefix()
     {
-        if (!SuppressPresentation || !active) return true;
-        routePresentationDeferred = true;
         deferredRouteUpdates++;
         return false;
     }
@@ -238,13 +242,7 @@ public static class SolverPresentation
     private static void HideOwnedLayer()
     {
         if (layerField?.GetValue(null) is not CanvasLayer layer || !GodotObject.IsInstanceValid(layer)) return;
-        if (!ReferenceEquals(ownedLayer, layer))
-        {
-            if (ownedLayer != null && GodotObject.IsInstanceValid(ownedLayer)) ownedLayer.Visible = originalVisible;
-            ownedLayer = layer;
-            originalVisible = layer.Visible;
-        }
-        layer.Visible = false;
+        if (layer.Visible) layer.Visible = false;
     }
 
     private static void FramePrefix(out long __state)
@@ -272,7 +270,7 @@ public static class SolverPresentation
         Directory.CreateDirectory(Path.GetDirectoryName(profilePath)!);
         File.WriteAllText(profilePath, JsonSerializer.Serialize(new
         {
-            presentationSuppressed = active && SuppressPresentation, suppressionEnabled = SuppressPresentation, suppressedUpdates,
+            presentationSuppressed = visibilityBound, suppressionEnabled = visibilityBound, suppressedUpdates,
             workerLimit, originalWorkers, effectiveWorkers,
             actualCaptureOriginalWorkers, actualCaptureEffectiveWorkers,
             workerEvidenceSource = "Actual SolverSettings.Capture Harmony return, excluding direct compatibility helper invocations.",

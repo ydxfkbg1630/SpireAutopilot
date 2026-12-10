@@ -17,16 +17,20 @@ public static class LocalDecisionPolicy
         }
         if (frame.Scene == "NRewardsScreen")
         {
-            var gold = frame.Actions.FirstOrDefault(a => a.Kind == "reward" && IsGold(a.Details));
-            if (gold != null) return gold;
+            var first = frame.Actions.Where(a => a.Kind == "reward")
+                .Select(a => (Action: a, Priority: RewardPriority(a.Details)))
+                .Where(a => a.Priority < int.MaxValue).OrderBy(a => a.Priority).FirstOrDefault();
+            if (first.Action != null) return first.Action;
         }
         if (frame.Actions.Count != 1) return null;
         LegalAction only = frame.Actions[0];
-        return only.Kind is "tutorial" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" ? only : null;
+        return only.Kind is "tutorial" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
     }
-    private static bool IsGold(object? details)
+    private static int RewardPriority(object? details)
     {
         var json = JsonSerializer.SerializeToElement(details);
-        return json.ValueKind == JsonValueKind.Object && json.TryGetProperty("type", out var type) && type.GetString() == "GoldReward";
+        if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("quickAction", out var quick) || quick.ValueKind != JsonValueKind.String)
+            return int.MaxValue;
+        return quick.GetString() switch { "gold" => 0, "potion" => 1, "cards" => 2, _ => int.MaxValue };
     }
 }
