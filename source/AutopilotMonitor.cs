@@ -11,6 +11,10 @@ public partial class AutopilotMonitor : PanelContainer
     private VBoxContainer content = null!, current = null!, recent = null!, rows = null!;
     private HBoxContainer pager = null!;
     private Button collapse = null!, journalButton = null!, newer = null!, older = null!;
+    private VBoxContainer approvalCard = null!;
+    private Label approvalText = null!;
+    private Action<ApprovalChoice>? answerApproval;
+    public event Action? ChatRequested;
     private IReadOnlyList<DecisionEntry> entries = Array.Empty<DecisionEntry>();
     private readonly List<DecisionEntry> displayed = new();
     private bool folded, dragging, initialized, browsing, paused, showReasons = true;
@@ -43,6 +47,7 @@ public partial class AutopilotMonitor : PanelContainer
         header.AddChild(chip);
         journalButton = SmallButton("本局记录", ToggleJournal);
         header.AddChild(journalButton);
+        header.AddChild(SmallButton("对话", () => ChatRequested?.Invoke()));
         collapse = SmallButton("收起", ToggleFold);
         collapse.TooltipText = "拖动标题移动窗口";
         header.AddChild(collapse);
@@ -61,6 +66,17 @@ public partial class AutopilotMonitor : PanelContainer
         pet = new DshPetBubble { Name = "DshPetBubble" };
         current.AddChild(pet);
         PaintBubble();
+        approvalCard = Stack(7);
+        current.AddChild(approvalCard);
+        approvalCard.AddChild(new HSeparator());
+        approvalText = Wrapped("", 15, AutopilotTheme.Amber);
+        approvalCard.AddChild(approvalText);
+        var approvalActions = new HBoxContainer();
+        approvalCard.AddChild(approvalActions);
+        approvalActions.AddChild(SmallButton("一直允许", () => answerApproval?.Invoke(ApprovalChoice.Always)));
+        approvalActions.AddChild(SmallButton("允许一次", () => answerApproval?.Invoke(ApprovalChoice.Once)));
+        approvalActions.AddChild(SmallButton("拒绝", () => answerApproval?.Invoke(ApprovalChoice.Deny)));
+        approvalCard.Hide();
         recent = Stack(6);
         content.AddChild(recent);
         recent.AddChild(new HSeparator());
@@ -90,6 +106,20 @@ public partial class AutopilotMonitor : PanelContainer
         showReasons = show;
         RenderRows(true);
         PaintBubble();
+    }
+
+    internal void SetApproval(string text, Action<ApprovalChoice>? answer)
+    {
+        answerApproval = answer;
+        approvalText.Text = text;
+        approvalCard.Visible = answer != null;
+        if (answer != null)
+        {
+            if (folded) ToggleFold();
+            if (browsing) ToggleJournal();
+            ShowMonitor();
+        }
+        QueueFit();
     }
 
     public void SetDecisionHistory(IReadOnlyList<DecisionEntry> history)

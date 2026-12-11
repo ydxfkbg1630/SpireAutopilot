@@ -37,6 +37,8 @@ internal sealed class CombatAdvisor : IDisposable
     public long Revision { get; private set; }
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待出牌阶段");
     internal static bool AutomaticDeploymentAllowed { get; set; }
+    internal static bool AdvisoryDeploymentAllowed { get; set; }
+    internal bool UsesPotion { get; private set; }
 
     internal static void InstallGuards(Harmony patcher, Type controller)
     {
@@ -52,7 +54,7 @@ internal sealed class CombatAdvisor : IDisposable
             prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowFullAutoChange)));
     }
 
-    private static bool AllowAutomatic() => AutomaticDeploymentAllowed;
+    private static bool AllowAutomatic() => AutomaticDeploymentAllowed || AdvisoryDeploymentAllowed;
     private static bool AllowFullAutoChange(bool __2) => !__2 || AutomaticDeploymentAllowed;
 
     internal CombatAdvisor(Type controller, Action<string> reportPlayerAction)
@@ -157,7 +159,7 @@ internal sealed class CombatAdvisor : IDisposable
             {
                 shownResult = result;
                 Revision++;
-                recommendation = DescribeFirstAction(result);
+                recommendation = DescribeTurn(result);
             }
             Progress = recommendation!;
             return;
@@ -182,26 +184,41 @@ internal sealed class CombatAdvisor : IDisposable
         Progress = new("search", "计算出牌建议");
     }
 
-    private SolverProgressView DescribeFirstAction(object result)
+    private SolverProgressView DescribeTurn(object result)
     {
         var best = Property(result, "BestNode")!;
         var actions = (IEnumerable)Property(best, "Actions")!;
-        var first = actions.Cast<object>().FirstOrDefault(a => (int)Property(a, "Turn")! == turn);
-        if (first == null) return new("waiting", "等待玩家行动", Detail: "求解器本轮尚无可用步骤。");
-        string kind = Property(first, "Kind")!.ToString()!;
-        if (kind == "EndTurn") return new("advice", "战斗建议", CurrentAction: "结束回合");
+        var steps = actions.Cast<object>().Where(a => (int)Property(a, "Turn")! == turn &&
+            (Property(a, "IsExecutable") is true || Property(a, "Kind")?.ToString() == "EndTurn")).ToArray();
+        UsesPotion = steps.Any(a => Property(a, "Kind")?.ToString() == "UsePotion");
+        if (steps.Length == 0) return new("waiting", "等待玩家行动");
+        var labels = steps.Select(DescribeAction).ToArray();
+        return new("advice", "战斗建议", CurrentAction: string.Join(" → ", labels));
+    }
+
+    private string DescribeAction(object action)
+    {
+        string kind = Property(action, "Kind")!.ToString()!;
+        if (kind == "EndTurn") return "结束回合";
         // Use the solver's native localization (card upgrades, occurrence names, potion
         // names and per-action nested card choices) without opening its overlay.
-        var display = renderAction.Invoke(null, [first, Array.Empty<string>(), false])!;
+        var display = renderAction.Invoke(null, [action, Array.Empty<string>(), false])!;
         string title = (string)Property(display, "Title")!;
         string? target = (string?)Property(display, "TargetName");
         string? choice = (string?)Property(display, "ChoiceText");
         string verb = kind == "UsePotion" ? "使用药水" : "打出";
-        string action = verb + "「" + title + "」" + (string.IsNullOrWhiteSpace(target) ? "" : " → " + target);
-        return new("advice", "战斗建议", CurrentAction: action, Detail: choice);
+        return verb + "「" + title + "」" + (string.IsNullOrWhiteSpace(target) ? "" : " → " + target)
+            + (string.IsNullOrWhiteSpace(choice) ? "" : "（" + choice + "）");
     }
 
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)!.GetValue(value);
+
+    internal bool CanDeployCurrent(CombatState state) => shownResult != null &&
+        !stateDirty && state.CurrentSide == CombatSide.Player && state.Players[0].PlayerCombatState?.Phase == PlayerTurnPhase.Play &&
+        !CombatManager.Instance.PlayerActionsDisabled && !RunManager.Instance.IsPaused &&
+        RunManager.Instance.ActionQueueSet.IsEmpty && executor.CurrentlyRunningAction == null && executor.FinishedExecutingActions().IsCompleted &&
+        combatSession.GetValue(null) is { } session && ReferenceEquals(shownResult, latestResult.GetValue(session)) &&
+        Equals(liveStamp, capture.Invoke(null, [state]));
 
     public void Dispose()
     {

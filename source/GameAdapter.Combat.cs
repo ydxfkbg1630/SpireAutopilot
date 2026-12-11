@@ -1,0 +1,299 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Godot;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Potions;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace SpireAutopilot;
+
+internal sealed record ApiCombatOption(LegalAction Legal, string? CardId = null, string? CardType = null,
+    int? Cost = null, bool IsEnemy = false, int? TargetHealth = null, bool Selected = false);
+
+internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? ChoiceKey, object? Choice,
+    int Selected, int MinSelect, int MaxSelect, IReadOnlyList<ApiCombatOption> Options);
+
+public sealed partial class GameAdapter
+{
+    private readonly ConditionalWeakTable<CardModel, string> apiCombatCardIds = new();
+    private readonly ConditionalWeakTable<PotionModel, string> apiCombatPotionIds = new();
+    private readonly Dictionary<string, Action> apiCombatDispatch = new(StringComparer.Ordinal);
+    private int nextApiCombatId;
+
+    internal object? CaptureApiCombatState()
+    {
+        var combat = CombatManager.Instance.DebugOnlyGetState();
+        var player = combat == null ? null : LocalContext.GetMe(combat);
+        return combat != null && player?.PlayerCombatState != null ? ApiCombatSnapshot(combat, player) : null;
+    }
+
+    internal IEnumerable<string> ApiCombatHandIds(ApiCombatFrame frame) =>
+        LocalContext.GetMe(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
+
+    internal ApiCombatFrame? CaptureApiCombatFrame()
+    {
+        apiCombatDispatch.Clear();
+        var manager = CombatManager.Instance;
+        var combat = manager.DebugOnlyGetState();
+        var run = RunManager.Instance;
+        if (!manager.IsInProgress || combat == null || combat.Players.Count != 1 || run.IsPaused || manager.IsPaused
+            || run.IsChangingRooms || LocalContext.GetMe(combat) is not { PlayerCombatState: { } state } player
+            || player.Creature.IsDead || combat.CurrentSide != CombatSide.Player) return null;
+
+        var screen = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
+        string? screenType = screen?.GetType().Name;
+        var nativeAction = run.ActionExecutor.CurrentlyRunningAction;
+        // A choice can hold the current native action open. Read it before testing executor readiness.
+        if (screen is ICardSelectionScreen or NCardGridSelectionScreen or NCardRewardSelectionScreen or NChooseABundleSelectionScreen)
+            return LiveVisible(screen) ? CaptureApiCombatGrid(combat, state.TurnNumber, screen) : null;
+        if (screenType is null or "NCombatRoom" || screen is NPlayerHand)
+        {
+            if (NPlayerHand.Instance is { IsInCardSelection: true } hand && LiveVisible(hand))
+                return CaptureApiCombatHand(combat, state.TurnNumber, hand, nativeAction);
+        }
+        else return null;
+
+        if (state.Phase != PlayerTurnPhase.Play || manager.PlayerActionsDisabled || nativeAction != null
+            || !run.ActionQueueSet.IsEmpty || !run.ActionExecutor.FinishedExecutingActions().IsCompleted
+            || NPlayerHand.Instance?.PeekButton?.IsPeeking == true) return null;
+
+        var options = new List<ApiCombatOption>();
+        var targets = new Creature?[] { null }.Concat(combat.Creatures.Where(c => c.IsAlive)).ToArray();
+        foreach (var card in state.Hand.Cards)
+        {
+            string cardId = ApiCombatId(card);
+            var cost = card.EnergyCost.GetAmountToSpend();
+            foreach (var target in targets)
+            {
+                if (!card.CanPlayTargeting(target)) continue;
+                string id = $"play:{cardId}:{ApiTargetId(target)}";
+                options.Add(new(new(id, "打出「" + card.Title + "」" + ApiTargetLabel(target), "play_card",
+                    new { cardId, targetId = ApiTargetId(target), cost, starCost = card.GetStarCostWithModifiers() }),
+                    cardId, card.Type.ToString(), cost, target?.IsEnemy == true, target?.CurrentHp + target?.Block));
+                apiCombatDispatch.Add(id, () =>
+                {
+                    if (!card.TryManualPlay(target)) throw new InvalidOperationException("等待卡牌重新进入可用状态。");
+                });
+            }
+        }
+
+        if (!run.IsPotionUseLocked)
+        {
+            foreach (var potion in player.PotionSlots)
+            {
+                if (potion == null || potion.IsQueued || potion.HasBeenRemovedFromState || !potion.PassesCustomUsabilityCheck
+                    || potion.Usage is not (PotionUsage.CombatOnly or PotionUsage.AnyTime)) continue;
+                string potionId = ApiCombatId(potion);
+                foreach (var target in targets)
+                {
+                    if (!potion.IsValidTarget(target)) continue;
+                    string id = $"potion:{potionId}:{ApiTargetId(target)}";
+                    options.Add(new(new(id, "使用「" + ModelTitle(potion) + "」" + ApiTargetLabel(target), "use_potion",
+                        new { potionId, targetId = ApiTargetId(target) })));
+                    apiCombatDispatch.Add(id, () => potion.EnqueueManualUse(target));
+                }
+            }
+        }
+
+        options.Add(new(new("end_turn", "结束回合", "end_turn")));
+        apiCombatDispatch.Add("end_turn", () =>
+        {
+            manager.OnEndedTurnLocally();
+            run.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, state.TurnNumber));
+        });
+        return new(combat, state.TurnNumber, null, null, 0, 0, 0, options);
+    }
+
+    // An option belongs to the last main-thread capture and is consumed synchronously from that tick.
+    internal void ExecuteApiCombatOption(string id)
+    {
+        if (!apiCombatDispatch.TryGetValue(id, out var execute))
+            throw new InvalidOperationException("等待战斗动作进入可用列表。");
+        apiCombatDispatch.Clear();
+        execute();
+    }
+
+    internal DecisionFrame BuildApiCombatRequest(ApiCombatFrame frame, string? divergence)
+    {
+        var player = LocalContext.GetMe(frame.Battle)!;
+        var snapshot = ApiCombatSnapshot(frame.Battle, player);
+        var hand = player.PlayerCombatState!.Hand.Cards.ToDictionary(ApiCombatId, StringComparer.Ordinal);
+        var state = new
+        {
+            runKey = snapshot.RunKey, frame.Battle.RunState.CurrentActIndex, snapshot,
+            choice = frame.Choice, options = frame.Options.Select(option =>
+            {
+                if (option.Legal.Kind != "play_card" || option.CardId == null || !hand.TryGetValue(option.CardId, out var card))
+                    return option.Legal;
+                string target = option.Legal.Id.Split(':')[2];
+                var creature = uint.TryParse(target, out uint targetId) ? frame.Battle.GetCreature(targetId) : null;
+                return option.Legal with { Details = new
+                {
+                    cardId = option.CardId, targetId = target, cost = option.Cost, starCost = card.GetStarCostWithModifiers(),
+                    description = ApiCardDescription(card, PileType.Hand, creature)
+                } };
+            }).ToArray(), divergence
+        };
+        string token = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(state)));
+        return new(token, "ApiCombat", state, [new("plan_turn", "制定本回合剩余行动计划", "combat_plan")], IsCombatDecision: true,
+            ResponseInstructions: ApiCombatPlan.Instructions, PlanProperty: "combatPlan");
+    }
+
+    private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen)
+    {
+        dispatch.Clear();
+        actions.Clear();
+        selectionWaiting = false;
+        object details = CaptureCards(screen);
+        if (selectionWaiting || actions.Count == 0) return null;
+        var selected = Items(Member(screen, "_selectedCards")).OfType<CardModel>().ToArray();
+        var holders = Walk(screen).OfType<NCardHolder>().Where(LiveVisible).ToDictionary(h => h.GetInstanceId());
+        var options = new List<ApiCombatOption>();
+        foreach (var action in actions)
+        {
+            if (action.Kind == "select_card" && ulong.TryParse(action.Id.AsSpan("select_card:".Length), out var holderId)
+                && holders.GetValueOrDefault(holderId)?.CardModel is { } card)
+            {
+                string cardId = ApiCombatId(card);
+                bool isSelected = selected.Contains(card);
+                options.Add(new(action with { Details = new { card = ApiCombatCard(card, card.Pile?.Type ?? PileType.Hand), selected = isSelected } },
+                    cardId, card.Type.ToString(), Selected: isSelected));
+            }
+            else options.Add(new(action));
+            apiCombatDispatch.Add(action.Id, dispatch[action.Id]);
+        }
+        object? completion = Member(screen, "_completionSource");
+        string key = "grid:" + screen.GetInstanceId() + ":" + (completion == null ? 0 : RuntimeHelpers.GetHashCode(completion));
+        object? prefs = Member(screen, "_prefs");
+        return new(combat, turn, key, details, selected.Length, Member(prefs, "MinSelect") as int? ?? 1,
+            Member(prefs, "MaxSelect") as int? ?? 1, options);
+    }
+
+    private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source)
+    {
+        object? completion = Member(hand, "_selectionCompletionSource");
+        if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true)
+            return null;
+        object? prefs = Member(hand, "_prefs");
+        var selectionFilter = Member(hand, "_currentSelectionFilter") as Func<CardModel, bool>;
+        var selected = Items(Member(hand, "_selectedCards")).OfType<CardModel>().ToArray();
+        var options = new List<ApiCombatOption>();
+        foreach (var holder in hand.ActiveHolders.Where(LiveVisible))
+        {
+            if (holder.CardModel is not { } card || !holder.Hitbox.IsEnabled || Member(holder, "_isClickable") is false
+                || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
+            string id = "select_card:" + holder.GetInstanceId();
+            options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", new { card = ApiCombatCard(card, PileType.Hand) }),
+                ApiCombatId(card), card.Type.ToString()));
+            apiCombatDispatch.Add(id, () => holder.EmitSignal(NCardHolder.SignalName.Pressed, holder));
+        }
+        if (Member(hand, "_selectModeConfirmButton") is NClickableControl confirm && Enabled(confirm))
+        {
+            options.Add(new(new("confirm", "确认手牌选择", "confirm")));
+            apiCombatDispatch.Add("confirm", () => Click(confirm));
+        }
+        if (options.Count == 0) return null;
+        int min = Member(prefs, "MinSelect") as int? ?? 1;
+        int max = Member(prefs, "MaxSelect") as int? ?? 1;
+        return new(combat, turn, "hand:" + RuntimeHelpers.GetHashCode(completion), new
+        {
+            screen = "HandCardSelect", source = source?.GetType().Name,
+            sourceCard = source is PlayCardAction play && play.NetCombatCard.ToCardModelOrNull() is { } played
+                ? ApiCombatCard(played, PileType.Play) : null,
+            mode = hand.CurrentMode.ToString(), prompt = Text(Member(prefs, "Prompt")), minSelect = min, maxSelect = max,
+            selected = selected.Select(card => ApiCombatCard(card, PileType.Hand)).ToArray()
+        }, selected.Length, min, max, options);
+    }
+
+    private string ApiCombatId(CardModel card) => apiCombatCardIds.GetValue(card, _ => "c" + ++nextApiCombatId);
+    private string ApiCombatId(PotionModel potion) => apiCombatPotionIds.GetValue(potion, _ => "p" + ++nextApiCombatId);
+    private static string ApiTargetId(Creature? c) => c?.CombatId?.ToString(CultureInfo.InvariantCulture) ?? "none";
+    private static string ApiTargetLabel(Creature? c) => c == null ? "" : " → " + c.Name;
+
+    private static string ApiCardDescription(CardModel card, PileType pile, Creature? target = null)
+    {
+        try { return card.GetDescriptionForPile(pile, target); }
+        catch { return Text(card.Description); }
+    }
+
+    private object ApiCombatCard(CardModel card, PileType pile) => new
+    {
+        cardId = ApiCombatId(card), modelId = card.Id.ToString(), name = card.Title, description = ApiCardDescription(card, pile),
+        type = card.Type.ToString(), card.IsUpgraded, card.CurrentUpgradeLevel, targetType = card.TargetType.ToString(),
+        cost = card.EnergyCost.GetResolved(), costsX = card.EnergyCost.CostsX,
+        starCost = pile == PileType.Hand ? card.GetStarCostWithModifiers() : card.CurrentStarCost,
+        costsStarX = card.HasStarCostX, keywords = card.Keywords.Select(value => value.ToString()).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+        tags = card.Tags.Select(value => value.ToString()).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+        dynamicVars = SnapshotDynamicVars(card.DynamicVars), relatedEffects = SnapshotRelatedEffects(card),
+        enchantment = SnapshotModel(card.Enchantment), affliction = SnapshotModel(card.Affliction)
+    };
+
+    private sealed record ApiCombatObservation(string RunKey, int CurrentActIndex, int TotalFloor, int Turn, object Player,
+        object[] Hand, object DrawPile, object[] DiscardPile, object[] ExhaustPile, object[] PlayPile, object[] Enemies, object[] Allies);
+
+    private ApiCombatObservation ApiCombatSnapshot(CombatState combat, Player player)
+    {
+        var state = player.PlayerCombatState!;
+        var nativeTargets = combat.PlayerCreatures;
+        object SnapshotCreature(Creature creature) => new
+        {
+            id = ApiTargetId(creature), name = creature.Name, hp = creature.CurrentHp, maxHp = creature.MaxHp,
+            creature.Block, creature.IsAlive, creature.IsHittable, creature.IsPet, side = creature.Side.ToString(),
+            powers = creature.Powers.Select(SnapshotModel).ToArray()
+        };
+        object[] Cards(CardPile pile) => pile.Cards.Select(c => ApiCombatCard(c, pile.Type)).ToArray();
+        return new(NativeRunIdentity(combat.RunState), combat.RunState.CurrentActIndex, combat.RunState.TotalFloor, state.TurnNumber,
+            new
+            {
+                character = SnapshotModel(player.Character), creature = SnapshotCreature(player.Creature), player.Gold,
+                state.Energy, state.MaxEnergy, state.Stars, round = combat.RoundNumber, side = combat.CurrentSide.ToString(), phase = state.Phase.ToString(),
+                arrows = state.Arrows.Select((slot, index) => new { index, status = slot.Status.ToString(), slot.IsAvailable }).ToArray(),
+                orbs = state.OrbQueue.Orbs.Select(orb => new { orb = SnapshotModel(orb), passive = Text(Member(orb, "PassiveVal")),
+                    evoke = Text(Member(orb, "EvokeVal")) }).ToArray(), orbCapacity = state.OrbQueue.Capacity,
+                relics = player.Relics.Select(SnapshotModel).ToArray(), potionUseLocked = RunManager.Instance.IsPotionUseLocked,
+                potions = player.PotionSlots.Select((potion, slot) => potion == null ? null : new
+                {
+                    slot, potionId = ApiCombatId(potion), potion = SnapshotModel(potion), usage = potion.Usage.ToString(),
+                    targetType = potion.TargetType.ToString(), potion.PassesCustomUsabilityCheck, potion.IsQueued
+                }).ToArray(),
+                player.MaxPotionCount, pets = state.Pets.Select(SnapshotCreature).ToArray(),
+                permanentDeck = player.Deck.Cards.Select(card => ApiCombatCard(card, PileType.Deck)).ToArray()
+            },
+            Cards(state.Hand),
+            new
+            {
+                orderKnown = false,
+                cards = state.DrawPile.Cards.OrderBy(card => card.Id.ToString(), StringComparer.Ordinal)
+                    .ThenBy(card => card.Title, StringComparer.Ordinal).Select(card => ApiCombatCard(card, PileType.Draw)).ToArray()
+            },
+            Cards(state.DiscardPile), Cards(state.ExhaustPile), Cards(state.PlayPile),
+            combat.Enemies.Select(enemy => (object)new
+            {
+                creature = SnapshotCreature(enemy), nextMove = Text(Member(enemy.Monster?.NextMove, "Id")),
+                intents = enemy.Monster?.NextMove?.Intents.Select(intent => new
+                {
+                    type = intent.IntentType.ToString(), label = Text(intent.GetIntentLabel(nativeTargets, enemy)),
+                    description = intent.HasIntentTip ? intent.GetHoverTip(nativeTargets, enemy).Description : null,
+                    targetIds = intent is AttackIntent ? nativeTargets.Select(ApiTargetId).ToArray() : Array.Empty<string>(),
+                    damagePerHit = intent is AttackIntent attack ? (int?)attack.GetSingleDamage(nativeTargets, enemy) : null,
+                    totalDamage = intent is AttackIntent total ? (int?)total.GetTotalDamage(nativeTargets, enemy) : null,
+                    repeats = intent is AttackIntent multiple ? (int?)multiple.Repeats : null
+                }).ToArray()
+            }).ToArray(), combat.Allies.Where(a => a != player.Creature).Select(SnapshotCreature).ToArray());
+    }
+}

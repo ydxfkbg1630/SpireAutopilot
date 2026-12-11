@@ -16,11 +16,14 @@ namespace SpireAutopilot;
 public sealed partial class GameAdapter
 {
     private readonly List<Action> endChoiceObservers = new();
+    private string? observedChoiceToken;
+    internal bool IsObservingChoice(string token) => observedChoiceToken == token;
 
     /// <summary>Watches the offered controls until the first player choice or a scene change.</summary>
     public void ObservePlayerChoice(DecisionFrame frame, Action<LegalAction> selected)
     {
         StopObservingPlayerChoice();
+        observedChoiceToken = frame.Token;
         bool received = false;
         void Report(LegalAction action)
         {
@@ -90,5 +93,6 @@ public sealed partial class GameAdapter
     {
         foreach (var end in endChoiceObservers) end();
         endChoiceObservers.Clear();
+        observedChoiceToken = null;
     }
 }

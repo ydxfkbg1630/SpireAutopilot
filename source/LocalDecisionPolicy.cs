@@ -7,6 +7,10 @@ public static class LocalDecisionPolicy
 {
     public static LegalAction? Choose(DecisionFrame frame)
     {
+        // The room's forward arrow leaves the merchant. Inspect the stock first.
+        if (frame.Scene == "NStandardMerchantRoom" &&
+            frame.Actions.FirstOrDefault(action => action.Kind == "open_shop") is { } shop)
+            return shop;
         if (frame.Scene == "NCrystalSphereScreen")
         {
             var state = JsonSerializer.SerializeToElement(frame.State);
@@ -24,7 +28,11 @@ public static class LocalDecisionPolicy
         }
         if (frame.Actions.Count != 1) return null;
         LegalAction only = frame.Actions[0];
-        return only.Kind is "tutorial" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
+        if (frame.Scene == "NRewardsScreen" && only.Kind == "continue" &&
+            only.Details is { } details && JsonSerializer.SerializeToElement(details).TryGetProperty("skipsRewards", out var skips)
+            && skips.ValueKind == JsonValueKind.True)
+            return null;
+        return only.Kind is "tutorial" or "dialogue" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
     }
     private static int RewardPriority(object? details)
     {

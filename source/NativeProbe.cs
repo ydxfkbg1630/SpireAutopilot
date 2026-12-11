@@ -126,6 +126,14 @@ public static class NativeProbe
                 if (CombatManager.Instance.IsInProgress)
                 {
                     stage = "combat_bridge";
+                    if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_API_COMBAT_PROBE") == "1")
+                    {
+                        stage = "api_combat_plan";
+                        Write("api-combat.json", await ApiCombatProbe.Run(NextFrame));
+                        success = true;
+                        outcome = "one_request_plays_potion_cards_nested_choice_and_end_turn";
+                        break;
+                    }
                     if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_COMBAT_ADVISOR_PROBE") == "1")
                     {
                         stage = "combat_advisor";

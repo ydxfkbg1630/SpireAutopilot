@@ -56,6 +56,22 @@ public static class SceneProbe
             Assert("starting_event_and_native_map", observed.Contains("NEventRoom") && observed.Contains("NMapScreen"), new { scenes = observed.ToArray() });
             var run = RunManager.Instance.DebugOnlyGetState()!;
             Player player = LocalContext.GetMe(run)!;
+            if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_UPGRADE_FIXTURE") == "1")
+            {
+                await Enter(RoomType.RestSite, "upgrade_plan_room");
+                await UpgradePlanProbe.RunAsync(host, player, output);
+                success = true;
+                stage = "upgrade_plan_completed";
+                return;
+            }
+            if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_SHOP_FIXTURE") == "1")
+            {
+                await Enter(RoomType.Shop, "shop_plan_room");
+                await ShopPlanProbe.RunAsync(host, player, output);
+                success = true;
+                stage = "shop_plan_completed";
+                return;
+            }
             if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_HOST_FIXTURE") == "1")
             {
                 await Enter(RoomType.Shop, "host_reward_room");

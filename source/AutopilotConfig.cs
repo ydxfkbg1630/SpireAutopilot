@@ -19,11 +19,15 @@ public sealed class AutopilotConfig
     public int SessionMaxInputBytes { get; set; } = 102400;
     public double SessionMaxHistoryRatio { get; set; } = 2.5;
     public bool LocalMechanicalActions { get; set; } = true;
-    public string Strategy { get; set; } = "优先生存并完成整局，根据当前牌组、生命、遗物与地图规划路线。";
+    private const string PreviousDefaultStrategy = "优先生存并完成整局，根据当前牌组、生命、遗物与地图规划路线。";
+    internal const string DefaultStrategy = "农神实战风格（参考菜农来辣）。围绕现有卡牌和遗物搭建能稳定启动的联动。路线兼顾近期战力、承伤和资源回报。牌组先补当前缺口，再强化核心，通过删牌和跳过奖励保持过牌效率。金币、药水和血量用于改善下一段路线。休息与锻造看当前血线、下一战压力和升级收益。战斗先算确定斩杀和净承伤，再安排前置增益、回费、过牌与输出。已有稳定防御时，用富余资源加快循环。局内建议先给选择，再说明最关键的当局依据。";
+    public string Strategy { get; set; } = DefaultStrategy;
     public int RequestTimeoutSeconds { get; set; } = 45;
     public double DecisionDelaySeconds { get; set; } = 1;
     public double CardChoicePreviewSeconds { get; set; } = 3;
     public bool AutoCombat { get; set; } = true;
+    public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
+    public string[] AdvisorAllowedScopes { get; set; } = [];
     public bool ReflectAfterRun { get; set; } = true;
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
@@ -53,6 +57,8 @@ public sealed class AutopilotConfig
         if (!File.Exists(path)) return new AutopilotConfig { sourcePath = path };
         var root = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException("配置内容为空。");
         var config = root.Deserialize<AutopilotConfig>(JsonOptions) ?? new AutopilotConfig();
+        if (string.IsNullOrWhiteSpace(config.Strategy) || config.Strategy == PreviousDefaultStrategy)
+            config.Strategy = DefaultStrategy;
         config.sourcePath = path;
         var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(protectedKey)) config.ApiKey = WindowsSecret.Unprotect(protectedKey);
@@ -94,6 +100,8 @@ public sealed class AutopilotConfig
 }
 
 // DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
+public enum CombatMethod { CombatSolver, ApiModel, SpireAdvisor }
+
 internal static class WindowsSecret
 {
     [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Length; public IntPtr Data; }

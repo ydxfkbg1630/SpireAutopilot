@@ -4,6 +4,8 @@ Copyright 2026 SpireAutopilot contributors
 Original SpireAutopilot source code is licensed under the Apache License,
 Version 2.0. The bundled CombatSolver assembly retains its MIT license.
 See CombatSolver.LICENSE and CombatSolver.NOTICE.md in the distribution.
+The bundled SpireAdvisor and SpireNet components retain their MIT licenses.
+Their notices are included in the advisor directory.
 Game and other mod assemblies retain their respective terms and licenses.
 
 Slay the Spire 2 is a game by Mega Crit. CombatSolver, RitsuLib,

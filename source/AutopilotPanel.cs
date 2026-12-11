@@ -11,6 +11,8 @@ public partial class AutopilotPanel : CanvasLayer
     private Button connectionToggle=null!;
     private LineEdit url=null!,key=null!,model=null!;
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
+    private OptionButton battleMethod = null!;
+    private Label battleStatus = null!;
     private SpinBox recentRounds=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,workerLimit=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
@@ -23,7 +25,7 @@ public partial class AutopilotPanel : CanvasLayer
     public void Initialize(AutopilotConfig config,Action<AutopilotConfig> onSave,Action onToggle,Func<Task> onTest)
     {
         initial=config;save=onSave;runToggle=onToggle;test=onTest;Layer=110;
-        monitor=new AutopilotMonitor();monitor.Initialize();AddChild(monitor);
+        monitor=new AutopilotMonitor();monitor.Initialize();monitor.ChatRequested += ToggleChat;AddChild(monitor);
         var badge=new Button{Text="领航 F8",CustomMinimumSize=new(110,34),Theme=AutopilotTheme.Create()};badge.SetAnchorsPreset(Control.LayoutPreset.TopRight);badge.OffsetLeft=-135;badge.OffsetRight=-25;badge.OffsetTop=155;badge.OffsetBottom=189;badge.Pressed+=ToggleVisible;AddChild(badge);
         body=new PanelContainer{Position=new Vector2(30,105),Size=new Vector2(580,620),Theme=AutopilotTheme.Create(),MouseFilter=Control.MouseFilterEnum.Stop};body.AddThemeStyleboxOverride("panel",AutopilotTheme.Panel(17));AddChild(body);
         var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
@@ -40,7 +42,7 @@ public partial class AutopilotPanel : CanvasLayer
         void ModeChanged()
         {
             bool advisor = navigationMode.Selected == 1;
-            modeNote.Text = advisor ? "查看模型与求解器的建议，亲手完成每一步。" : "领航根据模型与求解器的建议推进游戏。";
+            modeNote.Text = advisor ? "先看建议，再授权领航执行，随时可以自己操作。" : "领航根据模型与求解器的建议推进游戏。";
             autoCombat.Text = advisor ? "提供战斗建议" : "自动战斗";
         }
         Section(live, "直播窗");
@@ -54,6 +56,16 @@ public partial class AutopilotPanel : CanvasLayer
         broadcast = Check(live, "打开设置时显示直播页", config.BroadcastMode);
         Section(live, "游戏操作");
         autoCombat = Check(live, "自动战斗", config.AutoCombat);
+        battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver（内置）", "我的 API 模型", "SpireAdvisor"],
+            Math.Clamp((int)config.BattleMethod, 0, 2));
+        battleStatus = Wrap("");
+        battleStatus.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
+        live.AddChild(battleStatus);
+        battleMethod.ItemSelected += _ => RefreshBattleStatus();
+        SetBattleStatus("");
+        var revoke = new Button { Text = "清除顾问的长期授权" };
+        revoke.Pressed += () => ResetAdvisorPermissions?.Invoke();
+        live.AddChild(revoke);
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
         localActions = Check(live, "本地处理普通奖励与继续操作", config.LocalMechanicalActions);
         delay = Number(live, "动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
@@ -68,6 +80,7 @@ public partial class AutopilotPanel : CanvasLayer
         var advanced=Page("高级");persistentSession=Check(advanced,"持续会话（复用历史前缀）",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"扩展场景使用原生按钮语义",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);advanced.AddChild(new HSeparator());advanced.AddChild(new Label{Text="本次请求详情"});usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
         var inspectContext=new Button{Text="查看本次模型上下文"};inspectContext.Pressed+=()=>{string path=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_model_context.json");if(System.IO.File.Exists(path))OS.ShellOpen(path);else SetStatus("下次模型请求后可查看上下文",false);};advanced.AddChild(inspectContext);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
+        InitializeChat();
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
     }
@@ -106,9 +119,23 @@ public partial class AutopilotPanel : CanvasLayer
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(new Label{Text=title});var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
     private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed};parent.AddChild(box);return box;}
     private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=new HBoxContainer();parent.AddChild(row);row.AddChild(new Label{Text=title,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill});var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
-    public AutopilotConfig ReadConfig()=>new(){BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,RecentDecisionCount=(int)recentRounds.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    public AutopilotConfig ReadConfig()=>new(){BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    internal event Action? ResetAdvisorPermissions;
+    internal Func<string>? ReadSpireAdvisorStatus { get; set; }
+    internal void SetApproval(string text, Action<ApprovalChoice>? answer) => monitor.SetApproval(text, answer);
+    internal void RefreshBattleStatus() => SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
+    private void SetBattleStatus(string status)
+    {
+        var hint = battleMethod.Selected switch
+        {
+            1 => "按回合规划出牌，默认参考农神实战。此模式可能大幅增加 API 用量和费用。",
+            2 => string.IsNullOrEmpty(status) ? "默认使用内置 SpireAdvisor，在本机运行。" : status,
+            _ => "使用领航内置的战斗求解器。"
+        };
+        if (battleStatus.Text != hint) battleStatus.Text = hint;
+    }
     public void ToggleVisible(){if(body.Visible)body.Hide();else ShowPanel();}
-    public void ShowPanel(){if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;FitSettings();body.Show();}
+    public void ShowPanel(){if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;RefreshBattleStatus();FitSettings();body.Show();}
     public void SetStatus(string text,bool running){if(status.Text!=text)status.Text=text;string label=running?"暂停领航 F9":"开始领航 F9";if(toggle.Text!=label)toggle.Text=label;}
     public void SetMonitorState(string text)=>monitor.SetPhase(text);
     public void SetPetMotion(string motion)=>monitor.SetPetMotion(motion);
@@ -131,5 +158,5 @@ public partial class AutopilotPanel : CanvasLayer
         body.Size=new Vector2(580,height);
         body.Position=new Vector2(Math.Max(12,Math.Min(30,viewport.X-body.Size.X-12)),Math.Max(16,Math.Min(105,viewport.Y-height-16)));
     }
-    public override void _ExitTree(){if(body!=null&&GetViewport() is {} viewport)viewport.SizeChanged-=FitSettings;}
+    public override void _ExitTree(){if(body!=null&&GetViewport() is {} viewport){viewport.SizeChanged-=FitSettings;viewport.SizeChanged-=FitChat;}}
 }

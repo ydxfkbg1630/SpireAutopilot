@@ -11,6 +11,7 @@ public static class Entry
     private static AutopilotHost? host;
     public static void Initialize()
     {
+        SpireAdvisorBridge.Install();
         OfficialSolver.InitializeEmbedded();
         InstallSolverVisibility();
         new Harmony("local.spire-autopilot").Patch(

@@ -33,6 +33,11 @@ public sealed partial class CombatBridge
         SetAutomaticDeploymentAllowed(false);
         if (_ownsFullAuto) PauseOwnedAutomation();
         if (!BindController()) return new("waiting", Status);
+        if (CombatAdvisor.AdvisoryDeploymentAllowed)
+        {
+            if (ReadBoolean("IsDeploying")) return SolverProgressCapture.Current;
+            CombatAdvisor.AdvisoryDeploymentAllowed = false;
+        }
         var manager = CombatManager.Instance;
         if (!manager.IsInProgress || manager.DebugOnlyGetState() is not { Players.Count: 1 } state
             || NGame.Instance is not { } host || ReadBoolean("SolverDisabled"))
@@ -55,6 +60,23 @@ public sealed partial class CombatBridge
     }
 
     public long AdvisoryRevision => _advisor?.Revision ?? 0;
+    internal bool AdvisoryUsesPotion => _advisor?.UsesPotion == true;
+
+    internal bool DeployAdvice(long revision)
+    {
+        if (UpdateAdvice().Mode != "advice" || AdvisoryRevision != revision ||
+            _combat is not CombatState state || NGame.Instance is not { } host || _advisor?.CanDeployCurrent(state) != true) return false;
+        CombatAdvisor.AdvisoryDeploymentAllowed = true;
+        try
+        {
+            _controller!.GetMethod("RequestDeploy", StaticMembers)!.Invoke(null, [host, state]);
+            return ReadBoolean("IsDeploying");
+        }
+        finally
+        {
+            if (!ReadBoolean("IsDeploying")) CombatAdvisor.AdvisoryDeploymentAllowed = false;
+        }
+    }
 
     /// <summary>Native cancellation clears pointers first; reference-release tasks drain afterward.</summary>
     public bool IsQuiescent()
@@ -88,7 +110,7 @@ public sealed partial class CombatBridge
 
     private SolverProgressView GetProgressCore()
     {
-        if (_advisor != null) return _advisor.Progress;
+        if (_advisor != null && !CombatAdvisor.AdvisoryDeploymentAllowed) return _advisor.Progress;
         long now = System.Environment.TickCount64;
         if (now < _nextProgressAt) return _progress;
         _nextProgressAt = now + 200;
@@ -203,6 +225,7 @@ public sealed partial class CombatBridge
     public void PauseOwnedAutomation()
     {
         SetAutomaticDeploymentAllowed(false);
+        CombatAdvisor.AdvisoryDeploymentAllowed = false;
         SolverPresentation.Restore();
         var state = CombatManager.Instance.DebugOnlyGetState();
         var host = NGame.Instance;

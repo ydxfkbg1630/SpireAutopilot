@@ -22,6 +22,52 @@ DecisionFrame Frame() => new("token-123", "Map", new { hp = 30 }, new[] { new Le
 HttpResponseMessage JsonResponse(object value) => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 HttpResponseMessage Chat(string text) => JsonResponse(new { choices = new[] { new { message = new { content = text } } } });
 
+await Test("pilot chat exact questions use the current native snapshot", () =>
+{
+    var current = ChatContext.Snapshot(new { TotalFloor = 5, controls = new[] { 12 }, player = new
+    {
+        creature = new { hp = 37, maxHp = 70, Block = 11 },
+        Gold = 88, Energy = 2, potions = new object?[] { null, new { potion = new { name = "火焰药水", description = "造成[red]20[/red]点伤害。" } }, null }
+    }, Hand = new[] { new { name = "打击", description = "造成[gold]8[/gold]点伤害。" } } });
+    Check(current?["controls"] == null && current?["totalFloor"]?.ToString() == "5", "native snapshot keeps game facts");
+    Check(ChatContext.AnswerNative("我现在还剩多少血？", current) == "当前生命值 37/70。", "live HP");
+    Check(ChatContext.AnswerNative("我有多少金币？", current) == "当前金币 88。", "live gold");
+    Check(ChatContext.AnswerNative("我有几瓶药水？", current) == "当前持有 1 瓶药水。", "count only occupied slots");
+    Check(ChatContext.AnswerNative("「打击」有什么效果？", current) == "打击：造成8点伤害。", "exact current card damage without game tags");
+    Check(ChatContext.AnswerNative("我有多少血，应该用药吗？", current) == null, "preserve advice request");
+    return Task.CompletedTask;
+});
+
+await Test("pilot chat uses live facts and returns short plain text", async () =>
+{
+    string? instructions = null;
+    string? context = null;
+    string verbose = "### **建议**\n- 优先保留 `打击`，查看[说明](https://example.test/game)。\n\n" + new string('牌', 500);
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        instructions = body.RootElement.GetProperty("instructions").GetString();
+        context = body.RootElement.GetProperty("input").EnumerateArray().Last().GetProperty("content").GetString();
+        return JsonResponse(new { output_text = JsonSerializer.Serialize(new { actionId = "reply", reply = verbose }) });
+    }));
+    using var client = new ProviderClient(http);
+    var config = Config();
+    config.ApiMode = "Responses";
+    var frame = new DecisionFrame("test-chat", "PilotChat", new { current = new { player = new { hp = 37 } },
+        lastDecision = new { state = new { player = new { hp = 21 } } }, question = "目前该怎么办？" },
+        [new("reply", "只回答问题", "conversation")]);
+    var reply = await client.DecideAsync(config, frame, CancellationToken.None);
+    Check(instructions?.Contains("current is the native game snapshot", StringComparison.Ordinal) == true
+        && instructions.Contains("lastDecision is historical", StringComparison.Ordinal), "authoritative current vs prior decision");
+    using var captured = JsonDocument.Parse(context!);
+    var state = captured.RootElement.GetProperty("state");
+    Check(state.GetProperty("current").GetProperty("player").GetProperty("hp").GetInt32() == 37
+        && state.GetProperty("lastDecision").GetProperty("state").GetProperty("player").GetProperty("hp").GetInt32() == 21,
+        "live and historical health are distinct");
+    Check(reply.Reply is { Length: <= 300 } formatted && formatted.StartsWith("建议\n• 优先保留 打击，查看说明。", StringComparison.Ordinal)
+        && !formatted.Contains("example.test", StringComparison.Ordinal), "short plain text");
+});
+
 await Test("endpoint roots and full endpoints", () =>
 {
     foreach (var input in new[] { "https://example.test", "https://example.test/", "https://example.test/v1", "https://example.test/v1/", "https://example.test/v1/chat/completions", "https://example.test/v1/responses" })

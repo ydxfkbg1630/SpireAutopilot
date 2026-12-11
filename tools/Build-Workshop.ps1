@@ -2,7 +2,10 @@
 param(
     [Parameter(Mandatory)][string]$GameRoot,
     [Parameter(Mandatory)][string]$SolverProject,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [Parameter(Mandatory)][string]$AdvisorArchive,
+    [Parameter(Mandatory)][string]$AdvisorWeights,
+    [Parameter(Mandatory)][string]$AdvisorRuntimeAssets
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,4 +39,5 @@ Copy-Item -LiteralPath $manifest,(Join-Path $autopilotOutput 'SpireAutopilot.dll
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE'),(Join-Path $repo 'NOTICE') -Destination $content
 Copy-Item -LiteralPath (Join-Path $solverRoot 'LICENSE') -Destination (Join-Path $content 'CombatSolver.LICENSE')
 Copy-Item -LiteralPath (Join-Path $solverRoot 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $content 'CombatSolver.NOTICE.md')
+& (Join-Path $PSScriptRoot 'Stage-SpireAdvisor.ps1') -Content $content -AdvisorArchive $AdvisorArchive -AdvisorWeights $AdvisorWeights -AdvisorRuntimeAssets $AdvisorRuntimeAssets
 Write-Output $content

@@ -19,4 +19,10 @@ Check(LocalDecisionPolicy.Choose(Rewards(linkedGold,potion,card,proceed)) == pot
 Check(LocalDecisionPolicy.Choose(Rewards(linkedGold,card,proceed)) == card);
 Check(LocalDecisionPolicy.Choose(Rewards(new("swap","exchange","replace_potion_0"),proceed)) == null);
 Check(LocalDecisionPolicy.Choose(Rewards(new LegalAction("target","claim chosen potion","claim_replacement")))?.Id == "target");
+Check(LocalDecisionPolicy.Choose(Rewards(proceed with { Details = new { skipsRewards = true } })) == null);
+Check(LocalDecisionPolicy.Choose(Rewards(proceed with { Details = new { skipsRewards = false } }))?.Id == "go");
+var openShop = new LegalAction("open", "open merchant stock", "open_shop");
+Check(LocalDecisionPolicy.Choose(new("t", "NStandardMerchantRoom", new { }, [openShop, proceed])) == openShop);
+var dialogue = new LegalAction("dialogue", "continue dialogue", "dialogue");
+Check(LocalDecisionPolicy.Choose(new("t", "NEventRoom", new { }, [dialogue])) == dialogue);
 Console.WriteLine($"RESULT passed={passed} failed=0");

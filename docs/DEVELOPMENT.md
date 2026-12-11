@@ -52,13 +52,21 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
 
-使用 CombatSolver 兼容分支的本地工作区构建完整发行包。领航 0.5.21 使用 [CombatSolver 提交 `2e74c39`](https://github.com/ydxfkbg1630/CombatSolver/tree/2e74c39d37fa4c0d35b3e8cefcf5cd4bdbaceb0b)。
+完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、SpireNet 2.2 的六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 和 SpireNet 从各自官方 Release 获取，Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
 
 ```powershell
-./tools/Build-Workshop.ps1 -GameRoot 'D:/SteamLibrary/steamapps/common/Slay the Spire 2' -SolverProject '../CombatSolver/CombatSolver.csproj' -Output './artifacts/workshop'
+./tools/Build-Workshop.ps1 `
+    -GameRoot 'D:/SteamLibrary/steamapps/common/Slay the Spire 2' `
+    -SolverProject '../CombatSolver/CombatSolver.csproj' `
+    -AdvisorArchive './downloads/SpireAdvisor-v1.9.0-STS2-v0.115.0.zip' `
+    -AdvisorWeights './downloads/weights' `
+    -AdvisorRuntimeAssets './downloads/runtime' `
+    -Output './artifacts/workshop'
 ```
 
-`artifacts/workshop/content/` 可直接作为工坊上传目录。手动安装时将该目录的文件放入 `mods/SpireAutopilot/`。清单由游戏加载同目录中的求解器程序集，两者使用同一个工坊条目。
+`downloads/runtime/` 放置 Python 嵌入式压缩包，`downloads/runtime/wheels/` 放置推理环境的 wheel 文件，具体版本见 `tools/Build-SpireAdvisorRuntime.py`。
+
+`artifacts/workshop/content/` 可直接作为工坊上传目录。手动安装时将该目录的文件放入 `mods/SpireAutopilot/`。领航负责加载内置组件，工坊只有一个条目。
 
 ## 诊断构建
 

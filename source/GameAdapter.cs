@@ -17,7 +17,6 @@ using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
-using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
@@ -80,6 +79,9 @@ public sealed partial class GameAdapter
 
     public DecisionFrame? Capture()
     {
+        CurrentShop = null;
+        SelectedShopCard = null;
+        CurrentUpgrade = null;
         dispatch.Clear();
         actions.Clear();
         selectionWaiting = false;
@@ -128,7 +130,7 @@ public sealed partial class GameAdapter
         }
         else if (scene is ICardSelectionScreen or NCardRewardSelectionScreen or NCardGridSelectionScreen or NChooseABundleSelectionScreen)
         {
-            extra = CaptureCards(scene);
+            extra = CaptureCards(scene, player);
         }
         else if (scene is NRewardsScreen rewardsScreen)
             extra = CaptureRewards(rewardsScreen, player);
@@ -149,7 +151,7 @@ public sealed partial class GameAdapter
         }
         else if (Walk(scene).OfType<NMerchantInventory>().FirstOrDefault(i => i.IsOpen) is { } inventory)
         {
-            extra = CaptureShop(scene, inventory, player);
+            extra = CaptureShop(inventory, player);
         }
         else if (Walk(scene).OfType<NEventOptionButton>().Any() || sceneType == "NEventRoom")
         {
@@ -157,10 +159,7 @@ public sealed partial class GameAdapter
         }
         else if (sceneType == "NRestSiteRoom")
         {
-            foreach (var option in Walk(scene).OfType<NRestSiteButton>().Where(b => Enabled(b) && b.Option.IsEnabled))
-                Add(option, Text(option.Option.Title), "rest", new { option = option.Option.OptionId, description = Text(option.Option.Description) }, () => Click(option));
-            AddProgressButtons(scene);
-            extra = new { text = VisibleTexts(scene) };
+            extra = CaptureRestSite(scene, player);
         }
         else
         {
@@ -240,29 +239,6 @@ public sealed partial class GameAdapter
         return new { text = VisibleTexts(scene), options = Walk(scene).OfType<NEventOptionButton>().Select(n => new { title = Text(n.Option.Title), description = Text(n.Option.Description), n.Option.IsLocked }).ToArray() };
     }
 
-    private object CaptureShop(Node scene, NMerchantInventory inventory, Player player)
-    {
-        var slots = Walk(inventory).OfType<NMerchantSlot>().Where(LiveVisible).Where(s => s.Entry != null).ToArray();
-        bool blocked = Member(inventory, "_isInputBlocked") is true;
-        if (!blocked)
-        {
-            if (slots.Any(s => s.Entry.IsStocked && s.Entry.EnoughGold && s.Entry.GetType().Name.Contains("Potion"))) AddPotionDiscardActions(scene, player);
-            foreach (var slot in slots.Where(s => s.Entry.IsStocked && s.Entry.EnoughGold))
-            {
-                var entry = slot.Entry;
-                object? model = MerchantModel(entry);
-                if (entry.GetType().Name.Contains("Potion") && !player.HasOpenPotionSlots) continue;
-                string title = entry.GetType().Name.Contains("Removal") ? "删除一张卡牌" : ModelTitle(model);
-                Add(slot, $"购买：{title}（{entry.Cost} 金币）", entry.GetType().Name.Contains("Removal") ? "remove_card" : "purchase",
-                    new { cost = entry.Cost, item = SnapshotModel(model), entryType = entry.GetType().Name },
-                    () => nativeTasks.Add(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry)));
-            }
-            foreach (var back in Walk(inventory).OfType<NClickableControl>().Where(n => Enabled(n) && n.GetType().Name == "NBackButton"))
-                Add(back, "关闭商店商品", "close_shop", null, () => Click(back));
-        }
-        return new { inventory.IsOpen, blocked, stock = slots.Select(s => new { node = s.GetInstanceId(), s.Entry.Cost, s.Entry.IsStocked, s.Entry.EnoughGold, item = SnapshotModel(MerchantModel(s.Entry)), type = s.Entry.GetType().Name }).ToArray() };
-    }
-
     private static Node CardSelectionScope(Node scene)
     {
         if (scene is not ICardSelectionScreen) return scene;
@@ -271,7 +247,7 @@ public sealed partial class GameAdapter
         return scene;
     }
 
-    private object CaptureCards(Node scene)
+    private object CaptureCards(Node scene, Player? player = null)
     {
         object? completion = Member(scene, "_completionSource");
         if (Member(completion, "Task") is Task { IsCompleted: true }
@@ -281,6 +257,8 @@ public sealed partial class GameAdapter
             && Time.GetTicksMsec() - opened <= 350)
         { selectionWaiting = true; Status = "等待选牌界面入场完成。"; return new { selectionEntering = true }; }
         var selected = Items(Member(scene, "_selectedCards")).OfType<CardModel>().ToArray();
+        if (scene is NDeckCardSelectScreen && selected.Length == 1)
+            SelectedShopCard = ShopObjectKey(selected[0]);
         var prefs = Member(scene, "_prefs");
         Node selectionScope = CardSelectionScope(scene);
         bool preview = !ReferenceEquals(selectionScope, scene);
@@ -307,7 +285,8 @@ public sealed partial class GameAdapter
             {
                 var card = holder.CardModel!;
                 bool isSelected = selected.Contains(card);
-                Add(holder, (isSelected ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", new { card = SnapshotCard(card), selected = isSelected }, () =>
+                Add(holder, (isSelected ? "取消选择：" : "选择卡牌：") + card.Title, "select_card",
+                    new ShopCardChoice(SnapshotCard(card), isSelected, ShopObjectKey(card)), () =>
                 {
                     if (scene is NCardGridSelectionScreen && grid != null) grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
                     else holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
@@ -322,6 +301,8 @@ public sealed partial class GameAdapter
             else if (type == "NBackButton")
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
+        if (scene is NDeckUpgradeSelectScreen upgrade && player != null)
+            return CaptureUpgradeSelection(upgrade, player, selected, preview, prefs);
         return new
         {
             selectionScreen = scene.GetType().Name, selectionInstance = scene.GetInstanceId(),
@@ -329,6 +310,7 @@ public sealed partial class GameAdapter
             prompt = Text(Member(prefs, "Prompt")), minSelect = Member(prefs, "MinSelect"), maxSelect = Member(prefs, "MaxSelect"),
             cancelable = Member(prefs, "Cancelable"), manualConfirmation = Member(prefs, "RequireManualConfirmation"), preview,
             selected = selected.Select(SnapshotCard).ToArray(),
+            selectedCardKey = SelectedShopCard,
             transformPreview = preview && scene is NDeckTransformSelectScreen ? "确认执行随机变化；轮播卡牌为动画示意" : null,
             text = preview && scene is NDeckTransformSelectScreen ? Array.Empty<string>() : VisibleTexts(selectionScope)
         };
@@ -338,7 +320,8 @@ public sealed partial class GameAdapter
     {
         foreach (var button in Walk(scene).OfType<NClickableControl>().Where(Enabled))
             if (button.GetType().Name is "NProceedButton" or "NChoiceSelectionSkipButton")
-                Add(button, ButtonText(button, "继续前进"), button.GetType().Name == "NProceedButton" ? "continue" : "skip", null, () => Click(button));
+                Add(button, ButtonText(button, "继续前进"), button.GetType().Name == "NProceedButton" ? "continue" : "skip",
+                    new { skipsRewards = scene is NRewardsScreen && Member(button, "IsSkip") is true }, () => Click(button));
     }
 
     private string? crystalObservationKey;
@@ -415,17 +398,6 @@ public sealed partial class GameAdapter
             recommendation = best,
             alternatives = analysis.candidates.Take(8).ToArray()
         };
-    }
-
-    private void AddPotionDiscardActions(Node scene, Player player)
-    {
-        if (player.HasOpenPotionSlots || !player.CanUseOrRemovePotions) return;
-        for (int i = 0; i < player.PotionSlots.Count; i++)
-        {
-            var potion = player.PotionSlots[i];
-            if (potion == null || potion.IsQueued) continue;
-            Add(scene, "腾出药水栏：丢弃 " + ModelTitle(potion), "discard_potion_" + i, SnapshotModel(potion), () => nativeTasks.Add(PotionCmd.Discard(potion)));
-        }
     }
 
     private void AddNativeFallback(Node scene)
