@@ -442,7 +442,8 @@ public partial class AutopilotHost : Node
             }
             if (game.RunFinished && config.ReflectAfterRun)
                 runExperience.CreateReflectionFrame(new { finished = true, finalState = game.CaptureRunObservation() });
-            if (config.ReflectAfterRun && runExperience.HasPendingReflection && !game.InCombat
+            bool modelConfigured = !string.IsNullOrWhiteSpace(config.BaseUrl) && !string.IsNullOrWhiteSpace(config.Model);
+            if (modelConfigured && config.ReflectAfterRun && runExperience.HasPendingReflection && !game.InCombat
                 && (!game.RunActive || game.RunFinished) && reflectionFailures < 2)
             {
                 var reflectionFrame = runExperience.CreateReflectionFrame(null);
@@ -537,6 +538,11 @@ public partial class AutopilotHost : Node
                 lastActionTime = clock;
                 nextPoll = clock + (frame.Scene == "NRewardsScreen" ? .12 : Math.Max(.3, config.DecisionDelaySeconds));
                 SetStatus("已提交：" + localAction.Label);
+                return;
+            }
+            if (!modelConfigured)
+            {
+                SetStatus("按 F8 配置模型以启用地图、事件与奖励决策。");
                 return;
             }
             SetStatus($"{frame.Scene}：模型决策中（{frame.Actions.Count} 个合法动作）…");

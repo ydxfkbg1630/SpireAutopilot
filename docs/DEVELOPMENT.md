@@ -11,7 +11,7 @@ $env:STS2_GAME_DATA = 'D:/SteamLibrary/steamapps/common/Slay the Spire 2/data_st
 dotnet build source/SpireAutopilot.csproj -c Release -m:1
 ```
 
-输出为 `source/.godot/mono/temp/bin/Release/SpireAutopilot.dll`。将 DLL 与仓库根目录的 `SpireAutopilot.json` 一同放入游戏 `mods/SpireAutopilot/`，在下一次启动加载。
+上述命令单独编译领航程序集。包含战斗求解器的可运行版本使用下方的工坊打包命令构建。
 
 ## 测试
 
@@ -51,6 +51,14 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 ## 发行
 
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
+
+使用 CombatSolver 兼容分支的本地工作区构建完整发行包。领航 0.5.21 使用 [CombatSolver 提交 `2e74c39`](https://github.com/ydxfkbg1630/CombatSolver/tree/2e74c39d37fa4c0d35b3e8cefcf5cd4bdbaceb0b)。
+
+```powershell
+./tools/Build-Workshop.ps1 -GameRoot 'D:/SteamLibrary/steamapps/common/Slay the Spire 2' -SolverProject '../CombatSolver/CombatSolver.csproj' -Output './artifacts/workshop'
+```
+
+`artifacts/workshop/content/` 可直接作为工坊上传目录。手动安装时将该目录的文件放入 `mods/SpireAutopilot/`。清单由游戏加载同目录中的求解器程序集，两者使用同一个工坊条目。
 
 ## 诊断构建
 

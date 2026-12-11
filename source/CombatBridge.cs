@@ -232,7 +232,7 @@ public sealed partial class CombatBridge
         Type? controller = OfficialSolver.FindController();
         if (controller == null)
         {
-            Status = "请启用战斗路线求解器 · 尖塔领航兼容版 1.0.10 或更新版本";
+            Status = "请重新安装尖塔领航以恢复内置战斗求解器";
             return false;
         }
         _setFullAuto = controller.GetMethod("SetFullAuto", StaticMembers);

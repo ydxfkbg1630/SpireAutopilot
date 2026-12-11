@@ -109,7 +109,7 @@ internal static class SolverSettingsAccess
     {
         if (settings != null) return;
         controller = OfficialSolver.FindController()
-            ?? throw new InvalidOperationException("请启用战斗路线求解器 · 尖塔领航兼容版 1.0.10 或更新版本。");
+            ?? throw new InvalidOperationException("请重新安装尖塔领航以恢复内置战斗求解器。");
         settings = controller.Assembly.GetType("CombatSolver.SolverSettings", true)!;
         var data = settings.GetProperty("Current", Static)!.PropertyType;
         properties = data.GetProperties(BindingFlags.Public | BindingFlags.Instance)
