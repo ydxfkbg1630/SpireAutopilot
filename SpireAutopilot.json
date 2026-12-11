@@ -3,7 +3,7 @@
   "name": "尖塔全程领航",
   "author": "ydxfkbg1630",
   "description": "内置 SpireAdvisor 与 CombatSolver，支持自动领航、局内对话和手动顾问。",
-  "version": "0.5.23",
+  "version": "0.5.24",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": true,

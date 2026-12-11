@@ -157,6 +157,53 @@ await Test("Responses request and nested output_text", async () =>
     Check((await client.DecideAsync(config, Frame(), CancellationToken.None)).ActionId == "map:2", "response decision");
 });
 
+await Test("Responses event stream uses the completed envelope and its usage", async () =>
+{
+    var config = Config(); config.ApiMode = "Responses";
+    const string stream = """
+        : heartbeat
+
+        event: response.output_text.delta
+        data: {"type":"response.output_text.delta","delta":"{\"actionId\":\"map:2\"}"}
+
+        event: response.completed
+        data: {"type":"response.completed",
+        data: "response":{"id":"resp_1","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"actionId\":\"map:1\",\"reason\":\"Campfire\"}"}]}],"usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":20},"output_tokens":7}}}
+
+        data: [DONE]
+        """;
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent(stream.Replace("\n", "\r\n", StringComparison.Ordinal), Encoding.UTF8, "text/event-stream")
+    })));
+    using var client = new ProviderClient(http);
+    var result = await client.DecideAsync(config, Frame(), CancellationToken.None);
+    Check(result.ActionId == "map:1" && result.Reason == "Campfire", "terminal text takes precedence over deltas");
+    Check(result.Usage is { PromptTokens: 30, CachedTokens: 20, CompletionTokens: 7 }, "terminal usage");
+});
+
+await Test("Responses event streams require a valid completed envelope", async () =>
+{
+    var config = Config(); config.ApiMode = "Responses";
+    const string delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"actionId\\\":\\\"map:1\\\"}\"}\n\n";
+    foreach (var terminal in new[]
+    {
+        "",
+        "data: [DONE]\n\n",
+        "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\",\"output_text\":\"{\\\"actionId\\\":\\\"map:1\\\"}\"}}\n\n"
+    })
+    {
+        using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(delta + terminal, Encoding.UTF8, "text/event-stream")
+        })));
+        using var client = new ProviderClient(http);
+        await Throws<ModelProtocolException>(() => client.DecideAsync(config, Frame(), CancellationToken.None));
+    }
+});
+
 await Test("Responses direct output and chat text parts", () =>
 {
     using var direct = JsonDocument.Parse("{\"output_text\":\"hello\"}");
@@ -669,18 +716,21 @@ await Test("map planning requires the model selected full route before session c
     Check(counts.SequenceEqual(new[] { 3, 3 }), "incomplete map proposal stays outside session");
 });
 
-await Test("reflection rejects defensive prose and accepts actionable affirmative guidance", async () =>
+await Test("reflection uses one short stateless request and leaves prose filtering to storage", async () =>
 {
     var frame = new DecisionFrame("reflection", "RunReflection", new { previousExperience = "经验" }, new[] { new LegalAction("write_run_experience", "更新", "reflection") });
     using var handler = new FakeHandler(async (request, ct) =>
     {
-        var body = await request.Content!.ReadAsStringAsync(ct);
-        Check(body.Contains("writingStyle") || body.Contains("肯定句") || body.Contains("\\u80AF"), "affirmative policy is sent");
-        return Chat(JsonSerializer.Serialize(new { actionId = "write_run_experience", runExperienceNote = "无法确认牌组，仅供参考" }));
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var instructions = body.RootElement.GetProperty("instructions").GetString()!;
+        Check(instructions.Contains("1500") && !body.RootElement.TryGetProperty("previous_response_id", out _), "concise independent request");
+        return JsonResponse(new { output_text = JsonSerializer.Serialize(new { actionId = "write_run_experience", runExperienceNote = "商店先留删牌金币。无法确认牌组。" }) });
     });
     using var http = new HttpClient(handler); using var client = new ProviderClient(http);
-    await Throws<ModelProtocolException>(() => client.DecideAsync(Config(), frame, CancellationToken.None));
-    Check(client.LastRejectedExperienceToken == frame.Token && client.LastRejectedExperienceNote!.Contains("无法"), "rewrite draft is scoped to the exact pending reflection");
+    var config = Config();
+    config.ApiMode = "Responses";
+    var decision = await client.DecideAsync(config, frame, CancellationToken.None);
+    Check(handler.Calls == 1 && decision.RunExperienceNote!.Contains("商店先留删牌金币"), "one response carries its usable lesson to storage");
     Check(ExperienceSummaryRules.Accepts("生命低于20时优先安排休息，回复后再进入精英房。"), "affirmative conditional guidance accepted");
 });
 await Test("map route supports candidate coordinate arrays and object spellings with strict integers", async () =>

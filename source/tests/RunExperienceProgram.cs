@@ -20,31 +20,39 @@ var frame = store.CreateReflectionFrame(new { result = "victory", hp = 30, floor
 var state = (JsonObject)frame.State;
 Check(state["start"]!["hp"]!.GetValue<int>() == 77, "resume preserves initial snapshot");
 Check(!state.ToJsonString().Contains("privatevalue"), "secret fields removed");
-Check(state["entries"]!.ToJsonString().Contains("Shop") && state["entries"]!.ToJsonString().Contains("Map"), "resume preserves decisions");
+Check(state["decisions"]!.ToJsonString().Contains("Shop") && state["decisions"]!.ToJsonString().Contains("Map"), "resume preserves decisions");
 Check(frame.Scene == "RunReflection" && frame.Actions.Single().Id == "write_run_experience", "run only reflection contract");
 Check(store.HasPendingReflection && store.CreateReflectionFrame(null)!.Token == frame.Token, "finished pending token stable");
 Check(!store.CommitReflection(frame.Token, new ModelDecision("write_run_experience", "reason fallback"), null), "full note required");
 Check(!store.CommitReflection("stale", new ModelDecision("write_run_experience", "", RunExperienceNote: "note"), null), "stale token rejected");
 store = new RunExperienceStore(directory); var resumed = store.CreateReflectionFrame(null)!;
 Check(resumed.Token == frame.Token, "pending report restored after restart");
-var decision = new ModelDecision("write_run_experience", "", RunExperienceNote: "# 第一局\n结局胜利；路线先休息；商店买防御；掘地者战损7；actualprivate012345 sk-examplecredential123456");
+var decision = new ModelDecision("write_run_experience", "", RunExperienceNote: "# 第一局\n路线先休息；商店买防御。\n## 战斗出牌\n前往精英。\n## 牌组\n生命偏低时保留休息点；无法确认牌组；掘地者战损7。\n商店先留删牌资金。actualprivate012345 sk-examplecredential123456");
 Check(store.CommitReflection(resumed.Token, decision, "actualprivate012345"), "commit finished run");
 Check(Directory.GetFiles(directory, "run-*.md").Length == 0 && File.Exists(Path.Combine(directory, "experience.md")) && Directory.GetFiles(directory, "checkpoint-*.json").Length == 0, "one run file checkpoint retired");
 string content = File.ReadAllText(Path.Combine(directory, "experience.md"));
-Check(content.Contains("掘地者战损7") && !content.Contains("actualprivate012345") && !content.Contains("sk-example"), "report contents sanitized");
+Check(content.Contains("商店买防御") && content.Contains("生命偏低时保留休息点")
+    && !content.Contains("掘地者") && !content.Contains("前往精英") && !content.Contains("无法确认")
+    && !content.Contains("actualprivate012345") && !content.Contains("sk-example"), "commit keeps positive route and shop lessons and strips combat, disclaimers and credentials");
 Check(!store.CommitReflection(resumed.Token, decision, null), "retry no duplicate");
+const string mixed = "奖励优先选择带毒刺击。启动后每张牌6伤。天赋君权开局3星。用啾就绪+、啾坚定+、啾叽兑现。休息点优先升级子弹时间。高压节点前备1瓶药水。";
+Check(ExperienceSummaryRules.Filter(mixed) == "奖励优先选择带毒刺击。休息点优先升级子弹时间。高压节点前备1瓶药水。", "mixed draft keeps specific noncombat choices and strips combat timing and sequences");
+Check(ExperienceSummaryRules.Filter("## 战斗\n优先选择左侧目标。\n## 路线\n低血量优先进入休息点。") == "## 路线\n低血量优先进入休息点。", "combat section excluded even when it uses otherwise valid decision verbs");
 store.BeginRun("run-1", new { hp = 77 }); Check(store.CreateReflectionFrame(new { result = "victory" }) == null, "same run remains committed");
 store.BeginRun("run-2", new { hp = 77 });
 for (int i = 0; i < 240; i++) { store.RecordDecision("Event", "choice" + i, new string('牌', 1000)); store.Observe(new { floor = i, hp = 77, enemies = new[] { new { id = "TUNNELER", hpLoss = 7 } } }); }
 foreach (string scene in new[] { "Map", "Shop", "Event", "Reward", "Combat", "Other" })
 for (int i = 0; i < 30; i++) store.RecordDecision(scene, new string('行', 180), new string('理', 180));
 var bounded = store.CreateReflectionFrame(new { result = "defeat", floor = 31 })!;
-Check(((JsonArray)((JsonObject)bounded.State)["entries"]!).Count <= 120, "journal bounded");
+var compactState = (JsonObject)bounded.State;
+Check(compactState["entries"] == null && compactState["decisions"]!["combat"] == null
+    && Encoding.UTF8.GetByteCount(compactState.ToJsonString()) < 24000, "request excludes raw journal and combat and has a small byte budget");
 Check(new FileInfo(Directory.GetFiles(directory, "checkpoint-*.json").Single()).Length <= 1024 * 1024, "checkpoint bytes bounded");
 Check(!store.CommitReflection(bounded.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: new string('字', 6001)), null), "overlong report rejected");
-Check(store.CommitReflection(bounded.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: new string('字', 6000)), null), "6000 unicode accepted");
+var verbose = string.Join('\n', Enumerable.Repeat("优先在商店筛选补足构筑的卡牌。", 250));
+Check(store.CommitReflection(bounded.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: verbose), null), "long model draft keeps useful complete lines within budget");
 Check(Directory.GetFiles(directory, "*.md").Length == 1, "one rolling document after two runs");
-Check(!File.ReadAllText(Path.Combine(directory, "experience.md")).Contains("掘地者战损7"), "model replacement updates rather than appends");
+Check(!File.ReadAllText(Path.Combine(directory, "experience.md")).Contains("商店买防御"), "model replacement updates rather than appends");
 Check(Encoding.UTF8.GetByteCount(store.ReadLessons()) <= 24 * 1024, "recent lessons bounded");
 Check(store.ReadLessons().Contains("经验总结"), "lessons labeled empirical");
 File.WriteAllText(Path.Combine(directory, "experiences.md"), "legacy battle data");
@@ -54,9 +62,9 @@ var retryFrame = retryStore.CreateReflectionFrame(new { result = "defeat" })!;
 string retryCheckpoint = Directory.GetFiles(Path.Combine(directory, "retry"), "checkpoint-*.json").Single();
 byte[] checkpointBefore = File.ReadAllBytes(retryCheckpoint); bool failed = false;
 using (var held = new FileStream(retryCheckpoint, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-{ try { retryStore.CommitReflection(retryFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "本局经验"), null); } catch (IOException) { failed = true; } }
+{ try { retryStore.CommitReflection(retryFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "路线优先前往休息点。"), null); } catch (IOException) { failed = true; } }
 Check(failed && retryStore.HasPendingReflection && File.ReadAllBytes(retryCheckpoint).SequenceEqual(checkpointBefore), "failed write keeps checkpoint and pending");
-Check(retryStore.CommitReflection(retryFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "本局经验"), null), "retry successful");
+Check(retryStore.CommitReflection(retryFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "路线优先前往休息点。"), null), "retry successful");
 string queuedDirectory = Path.Combine(directory, "queued");
 var queued = new RunExperienceStore(queuedDirectory);
 queued.BeginRun("first-finished", new { hp = 50 });
@@ -68,13 +76,13 @@ queued = new RunExperienceStore(queuedDirectory);
 queued.BeginRun("second-active", new { hp = 1 });
 var oldest = queued.CreateReflectionFrame(new { result = "victory", floor = 50 })!;
 Check(oldest.Token == firstPending.Token, "older pending reflection survives new finished run and restart");
-Check(queued.CommitReflection(oldest.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "第一局经验"), null), "commit oldest pending");
+Check(queued.CommitReflection(oldest.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "商店保留删牌资金。"), null), "commit oldest pending");
 Check(queued.HasPendingReflection, "next pending remains after oldest commit");
 var secondPending = queued.CreateReflectionFrame(null)!;
-Check(((JsonObject)secondPending.State)["previousExperience"]!.GetValue<string>() == "第一局经验", "next reflection receives the previous complete summary");
+Check(((JsonObject)secondPending.State)["previousExperience"]!.GetValue<string>() == "商店保留删牌资金。", "next reflection receives the previous complete summary");
 Check(((JsonObject)secondPending.State)["start"]!["hp"]!.GetValue<int>() == 80
-    && ((JsonObject)secondPending.State)["entries"]!.ToJsonString().Contains("second-run-purchase"), "new run retains its own initial state and decisions");
-Check(queued.CommitReflection(secondPending.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "第二局经验"), null), "commit second pending");
+    && ((JsonObject)secondPending.State)["decisions"]!.ToJsonString().Contains("second-run-purchase"), "new run retains its own initial state and decisions");
+Check(queued.CommitReflection(secondPending.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "奖励优先选择防御牌。"), null), "commit second pending");
 Check(Directory.GetFiles(queuedDirectory, "*.md").Length == 1 && !queued.HasPendingReflection, "queued runs update the same summary");
 string corruptDir=Path.Combine(directory,"corrupt");Directory.CreateDirectory(corruptDir);string corruptFile=Path.Combine(corruptDir,"checkpoint-"+new string('a',64)+".json");byte[] corruptBytes=Encoding.UTF8.GetBytes("{broken");File.WriteAllBytes(corruptFile,corruptBytes);var recovered=new RunExperienceStore(corruptDir);Check(!recovered.HasPendingReflection,"corrupt checkpoint does not abort construction");
 Check(recovered.RestoreDiagnostic != null && Directory.GetFiles(corruptDir,"*.invalid-*").Any(p=>File.ReadAllBytes(p).SequenceEqual(corruptBytes)),"corrupt original bytes preserved and diagnosed");
@@ -87,25 +95,25 @@ var migrating = new RunExperienceStore(migrationDir);
 Check(migrating.HasPendingReflection, "legacy notes schedule consolidation");
 var migrationFrame = migrating.CreateReflectionFrame(null)!;
 Check(((JsonArray)((JsonObject)migrationFrame.State)["legacyNotes"]!).Count == 2, "legacy notes supplied as model evidence");
-Check(migrating.CommitReflection(migrationFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "# 经验总结\n优先保障防御与回复。"), null), "legacy summary committed");
+Check(migrating.CommitReflection(migrationFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "# 经验总结\n路线保留回复节点。"), null), "legacy summary committed");
 Check(Directory.GetFiles(migrationDir, "*.md").Length == 1 && Directory.GetFiles(migrationDir + ".legacy", "*.bak").Length == 2, "one active document and archived originals");
 Check(!new RunExperienceStore(migrationDir).HasPendingReflection, "migration is idempotent across restart");
 migrating.BeginRun("new-after-migration", new { hp = 80 });
 var updated = migrating.CreateReflectionFrame(new { result = "victory" })!;
 Check(((JsonObject)updated.State)["previousExperience"]!.GetValue<string>().Contains("回复"), "new run receives migrated summary");
-File.AppendAllText(Path.Combine(migrationDir, "experience.md"), "\n手动补充");
-Check(!migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "陈旧回复"), null), "external summary edit rejects a stale response");
+File.AppendAllText(Path.Combine(migrationDir, "experience.md"), "\n手动补充：商店优先删牌。");
+Check(!migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "优先选择事件节点。"), null), "external summary edit rejects a stale response");
 updated = migrating.CreateReflectionFrame(null)!;
 Check(((JsonObject)updated.State)["previousExperience"]!.GetValue<string>().Contains("手动补充"), "retry reads the newest summary");
 using (var held = new FileStream(Path.Combine(migrationDir, "experience.md"), FileMode.Open, FileAccess.Read, FileShare.Read))
 {
     bool writeFailed = false;
-    try { migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "新总结"), null); }
+    try { migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "新总结：商店按需求换药。"), null); }
     catch (IOException) { writeFailed = true; }
     Check(writeFailed && migrating.HasPendingReflection, "failed atomic replacement retains pending work");
 }
 Check(File.ReadAllText(Path.Combine(migrationDir, "experience.md")).Contains("手动补充"), "failed write preserves original content");
-Check(migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "新总结"), null), "atomic replacement retries successfully");
+Check(migrating.CommitReflection(updated.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "新总结：商店按需求换药。"), null), "atomic replacement retries successfully");
 Check(migrating.ReadLessons().Contains("新总结") && !migrating.ReadLessons().Contains("spire-autopilot-experience"), "only summary prose enters future model context");
 string interruptedDir = Path.Combine(directory, "interrupted-commit");
 var interrupted = new RunExperienceStore(interruptedDir);
@@ -115,7 +123,7 @@ string heldCheckpoint = Directory.GetFiles(interruptedDir, "checkpoint-*.json").
 using (var held = new FileStream(heldCheckpoint, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
 {
     bool cleanupFailed = false;
-    try { interrupted.CommitReflection(interruptedFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "已提交总结"), null); }
+    try { interrupted.CommitReflection(interruptedFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "已提交总结：优先进入休息点。"), null); }
     catch (IOException) { cleanupFailed = true; }
     Check(cleanupFailed && File.Exists(Path.Combine(interruptedDir, "experience.md")), "summary is durable before checkpoint retirement");
 }
@@ -139,7 +147,8 @@ var fullDeck = new JsonArray(Enumerable.Range(0, 80).Select(i => (JsonNode)new J
 var completeSnapshot = new JsonObject { ["player"] = new JsonObject { ["deck"] = fullDeck, ["relics"] = new JsonArray(new JsonObject { ["id"] = "RELIC.TEST", ["description"] = new string('遗', 200), ["relatedEffects"] = new JsonArray("瞄准关联说明") }) } };
 fullStore.BeginRun("complete-effects", completeSnapshot);
 var fullFrame = fullStore.CreateReflectionFrame(completeSnapshot)!;
-Check(JsonNode.DeepEquals(((JsonObject)fullFrame.State)["start"], completeSnapshot), "full native card and relic descriptions survive reflection capture");
-Check(JsonNode.DeepEquals(((JsonObject)fullFrame.State)["outcome"], completeSnapshot), "full final build reaches reflection evidence");
+Check(((JsonObject)fullFrame.State)["start"]?["player"]?["deckSize"]?.GetValue<int>() == 80, "reflection preserves total size alongside bounded card labels");
+Check(((JsonObject)fullFrame.State)["outcome"]?["player"]?["relics"]?[0]?.GetValue<string>() == "RELIC.TEST"
+    && !((JsonObject)fullFrame.State).ToJsonString().Contains("关联效果末尾"), "reflection sends final build identifiers without card effect dumps");
 Check(!fullStore.CommitReflection(fullFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "无法确认构筑"), null), "storage enforces affirmative prose");
 Console.WriteLine($"Run experience tests passed: {checks}; evidence: {directory}");

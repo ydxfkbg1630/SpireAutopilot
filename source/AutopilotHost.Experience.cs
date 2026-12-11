@@ -1,0 +1,148 @@
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace SpireAutopilot;
+
+public partial class AutopilotHost
+{
+    private RunExperienceStore runExperience = null!;
+    private string? observedRun;
+    private string? finishedExperienceRun;
+    private IRunState? observedExperienceState;
+    private double experienceStorageRetryAt;
+    private bool reflectionQueued = true;
+    private ReflectionJob? reflectionJob;
+    private HashSet<string> attemptedReflections = new(StringComparer.Ordinal);
+
+    private sealed record ReflectionJob(CancellationTokenSource Cancellation, Task<ReflectionResult> Task);
+    private sealed record ReflectionResult(bool Saved = false, ProviderUsage? Usage = null, string? Problem = null);
+
+    private void UpdateRunExperience()
+    {
+        if (exiting) return;
+        if (reflectionJob is { Task.IsCompleted: true } completed)
+        {
+            reflectionJob = null;
+            completed.Cancellation.Dispose();
+            var result = completed.Task.GetAwaiter().GetResult();
+            if (result.Usage != null) RecordUsage(result.Usage, showCurrent: false);
+            if (result.Saved) Record("经验总结已更新。");
+            else if (result.Problem != null) Record("经验待更新：" + result.Problem);
+        }
+
+        var run = RunManager.Instance;
+        var state = run.DebugOnlyGetState();
+        if (state == null) observedExperienceState = null;
+        bool finished = state != null && game.RunFinished;
+        if (state != null && clock >= experienceStorageRetryAt &&
+            (!ReferenceEquals(state, observedExperienceState) || (finished && finishedExperienceRun != observedRun)))
+        {
+            try
+            {
+                if (game.RunIdentity is { } runId)
+                {
+                    if (observedRun != runId && (game.RunActive || finished))
+                    {
+                        runExperience.BeginRun(runId, CaptureExperienceState(state));
+                        observedRun = runId;
+                    }
+                    if (finished && finishedExperienceRun != runId)
+                    {
+                        string result = run.IsAbandoned ? "放弃"
+                            : LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
+                        runExperience.FinishRun(new { result, finalState = CaptureExperienceState(state) });
+                        finishedExperienceRun = runId;
+                        reflectionQueued = true;
+                    }
+                    if (observedRun == runId) observedExperienceState = state;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                experienceStorageRetryAt = clock + 5;
+                Record("经验记录等待存储可用：" + error.GetType().Name);
+            }
+        }
+
+        if (reflectionJob != null || !reflectionQueued || !config.ReflectAfterRun || !ProviderConfigured)
+            return;
+        reflectionQueued = false;
+        var settings = config;
+        var attempts = attemptedReflections;
+        var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        reflectionJob = new(cancellation, Task.Run(() => WriteRunReflectionAsync(settings, attempts, token)));
+    }
+
+    private static object CaptureExperienceState(IRunState run)
+    {
+        if (LocalContext.GetMe(run) is not { } player) return new { };
+        return new
+        {
+            run.CurrentActIndex, run.ActFloor, run.TotalFloor,
+            room = run.CurrentRoom?.GetType().Name,
+            player = new
+            {
+                character = player.Character.Id.Entry, hp = player.Creature.CurrentHp,
+                maxHp = player.Creature.MaxHp, player.Gold,
+                deck = player.Deck.Cards.Select(c => c.CurrentUpgradeLevel > 0 ? c.Title + "+" + c.CurrentUpgradeLevel : c.Title).ToArray(),
+                relics = player.Relics.Select(relic => relic.Id.Entry).ToArray(),
+                potions = player.PotionSlots.Where(potion => potion != null).Select(potion => potion!.Id.Entry).ToArray()
+            }
+        };
+    }
+
+    private async Task<ReflectionResult> WriteRunReflectionAsync(AutopilotConfig settings, HashSet<string> attempts,
+        CancellationToken token)
+    {
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var frame = runExperience.CreateReflectionFrame(null, newestFirst: true);
+            if (frame == null || !attempts.Add(frame.Token)) return new();
+            using var client = new ProviderClient();
+            var decision = await client.DecideAsync(settings, frame, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return runExperience.CommitReflection(frame.Token, decision, settings.ApiKey)
+                ? new(true, decision.Usage)
+                : new(Usage: decision.Usage, Problem: "经验记录已保留，等待下次更新。");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new();
+        }
+        catch (Exception error)
+        {
+            return new(Problem: error switch
+            {
+                ProviderConfigurationException => "请检查模型配置。",
+                TimeoutException => "模型响应超时。",
+                ModelProtocolException => "等待有效的经验正文。",
+                IOException or UnauthorizedAccessException => "等待经验目录可写。",
+                _ => "已保留本局记录（" + error.GetType().Name + "）。"
+            });
+        }
+    }
+
+    private void OnReflectionSettingsChanged(AutopilotConfig previous, AutopilotConfig current)
+    {
+        if (previous.ReflectAfterRun && !current.ReflectAfterRun)
+            reflectionJob?.Cancellation.Cancel();
+        bool providerChanged = previous.BaseUrl != current.BaseUrl || previous.Model != current.Model ||
+            previous.ApiMode != current.ApiMode || previous.ApiKey != current.ApiKey ||
+            previous.UseClaudeCode != current.UseClaudeCode || previous.UseJsonMode != current.UseJsonMode ||
+            previous.ThinkingEnabled != current.ThinkingEnabled ||
+            previous.RequestTimeoutSeconds != current.RequestTimeoutSeconds;
+        if (providerChanged) attemptedReflections = new(StringComparer.Ordinal);
+        if (providerChanged || (!previous.ReflectAfterRun && current.ReflectAfterRun))
+            reflectionQueued = true;
+    }
+
+    private void StopRunReflection()
+    {
+        if (reflectionJob is not { } job) return;
+        reflectionJob = null;
+        job.Cancellation.Cancel();
+        _ = job.Task.ContinueWith(_ => job.Cancellation.Dispose(), TaskScheduler.Default);
+    }
+}

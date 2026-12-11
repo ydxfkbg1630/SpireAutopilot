@@ -63,8 +63,11 @@ internal static class ClaudeCodeTransport
         start.Environment["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1";
         start.Environment["DISABLE_AUTOUPDATER"] = "1";
         start.Environment["CLAUDE_CODE_MAX_RETRIES"] = "0";
-        start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = scene == "RunReflection" ? "8192" : "1536";
-        if (config.ThinkingEnabled is { } thinking)
+        bool reflection = scene == "RunReflection";
+        start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = reflection ? "4096" : "1536";
+        if (reflection)
+            start.Environment["CLAUDE_CODE_EFFORT_LEVEL"] = "low";
+        else if (config.ThinkingEnabled is { } thinking)
             start.Environment["CLAUDE_CODE_EFFORT_LEVEL"] = thinking ? "high" : "low";
 
         using var process = new Process { StartInfo = start };

@@ -7,9 +7,6 @@ namespace SpireAutopilot;
 public partial class AutopilotHost : Node
 {
     private readonly ProviderClient provider = new();
-    private readonly ProviderClient reflectionProvider = new();
-    private RunExperienceStore runExperience = null!;
-    private string? observedRun;
     private string? journalRun;
     private double nextJournalRunCheck;
     private RunDecisionJournal journal = null!;
@@ -23,7 +20,6 @@ public partial class AutopilotHost : Node
     private string? lastAutoCombatStep;
     private string? lastJournalError;
     private double nextJournalWrite;
-    private int reflectionFailures;
     private readonly CombatBridge combat = new();
     private readonly SpireAdvisorBridge spireAdvisor = new();
     private readonly GameAdapter game = new();
@@ -69,7 +65,6 @@ public partial class AutopilotHost : Node
         runExperience = new RunExperienceStore(Path.Combine(OS.GetUserDataDir(), "spire_autopilot_run_experience"));
         if (runExperience.RestoreDiagnostic is { } experienceDiagnostic) GD.Print("[SpireAutopilot] " + experienceDiagnostic);
         provider.RequestPrepared += SaveModelContext;
-        reflectionProvider.RequestPrepared += SaveModelContext;
         shopProvider.RequestPrepared += SaveModelContext;
         upgradeProvider.RequestPrepared += SaveModelContext;
         battleProvider.RequestPrepared += SaveModelContext;
@@ -115,7 +110,6 @@ public partial class AutopilotHost : Node
         if (enabled || exiting) return;
         enabled = true;
         generation++;
-        reflectionFailures = 0;
         SolverPresentation.ActivateForExternalSolver();
         SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
         SolverPresentation.MaxSpeed = config.SolverMaxSpeed;
@@ -140,6 +134,7 @@ public partial class AutopilotHost : Node
     public override void _Process(double delta)
     {
         clock += delta;
+        UpdateRunExperience();
         if (clock >= nextJournalRunCheck)
         {
             nextJournalRunCheck = clock + .5;
@@ -185,8 +180,8 @@ public partial class AutopilotHost : Node
         bool resume = enabled;
         Pause("设置已保存");
         provider.ResetSession();
-        reflectionProvider.ResetSession();
         decisionContext.Reset();
+        OnReflectionSettingsChanged(config, value);
         config = value;
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
         ClearChat();
@@ -202,7 +197,6 @@ public partial class AutopilotHost : Node
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
         enabled = true;
         generation++;
-        reflectionFailures = 0;
         SolverPresentation.ActivateForExternalSolver();
         SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
         SolverPresentation.MaxSpeed = config.SolverMaxSpeed;
@@ -512,61 +506,7 @@ public partial class AutopilotHost : Node
         try
         {
             UpdateCombatControl();
-            if (game.RunActive && game.RunIdentity is { } activeRun)
-            {
-                if (observedRun != activeRun)
-                {
-                    EnsureJournalRun(activeRun);
-                    runExperience.BeginRun(activeRun, game.CaptureRunObservation() ?? new { runKey = activeRun });
-                    observedRun = activeRun;
-                    reflectionFailures = 0;
-                }
-                // Combat telemetry uses native scalar state, avoiding repeated deck upgrade
-                // preview cloning during search or deployment.
-                runExperience.Observe((game.InCombat ? game.CaptureCombatRunObservation() : game.CaptureRunObservation())
-                    ?? new { runKey = activeRun });
-            }
-            if (game.RunFinished && config.ReflectAfterRun)
-                runExperience.CreateReflectionFrame(new { finished = true, finalState = game.CaptureRunObservation() });
             bool modelConfigured = ProviderConfigured;
-            if (modelConfigured && config.ReflectAfterRun && runExperience.HasPendingReflection && !game.InCombat
-                && (!game.RunActive || game.RunFinished) && reflectionFailures < 2)
-            {
-                var reflectionFrame = runExperience.CreateReflectionFrame(null);
-                if (reflectionFrame == null) return;
-                if (reflectionProvider.LastRejectedExperienceToken == reflectionFrame.Token
-                    && reflectionProvider.LastRejectedExperienceNote is { Length: > 0 } draft)
-                {
-                    var revisedState = JsonSerializer.SerializeToNode(reflectionFrame.State)!.AsObject();
-                    revisedState["draftToRevise"] = draft;
-                    revisedState["requiredRewrite"] = "将包含‘" + ExperienceSummaryRules.Violation(draft) + "’的句子改为肯定句和具体行动，返回完整经验正文。";
-                    reflectionFrame = reflectionFrame with { State = revisedState };
-                }
-                BeginModelDecision("RunReflection", reflectionFrame.Token);
-                bool reflectionReturned = false;
-                bool reflectionAccepted = false;
-                try
-                {
-                    var reflected = await reflectionProvider.DecideAsync(config, reflectionFrame, cts.Token);
-                    reflectionReturned = true;
-                    cts.Token.ThrowIfCancellationRequested();
-                    if (!enabled || exiting || generation != requestGeneration) return;
-                    if (runExperience.CommitReflection(reflectionFrame.Token, reflected, config.ApiKey))
-                    {
-                        reflectionAccepted = true;
-                        reflectionFailures = 0;
-                        RecordUsage(reflected.Usage);
-                        panel.SetPetMotion("success");
-                        panel.SetCurrentDetails("经验总结已更新。");
-                        Record("经验总结已更新。");
-                    }
-                    else { reflectionFailures++; Record("重新获取经验总结。"); }
-                }
-                catch (Exception ex) when (ex is ModelProtocolException or ProviderTransientException or ProviderConfigurationException or TimeoutException)
-                { reflectionFailures++; Record("经验更新：" + ex.GetType().Name + "；" + ex.Message); }
-                finally { if (reflectionReturned && !reflectionAccepted) reflectionProvider.DiscardLastDecision(); }
-                return;
-            }
             if (game.RunFinished) { Pause("本局结束，领航已停止。"); return; }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
             if (game.InCombat)
@@ -914,19 +854,7 @@ public partial class AutopilotHost : Node
         if (GodotObject.IsInstanceValid(MegaCrit.Sts2.Core.Nodes.NGame.Instance))
         { combat.PauseOwnedAutomation(); }
         provider.Dispose();
-        reflectionProvider.Dispose();
+        StopRunReflection();
     }
 
-    private static object ExperienceObservation(object snapshot)
-    {
-        var state = System.Text.Json.JsonSerializer.SerializeToNode(snapshot);
-        return new
-        {
-            turn = state?["turn"]?.DeepClone(), side = state?["side"]?.DeepClone(),
-            player = state?["creature"]?.DeepClone(), energy = state?["energy"]?.DeepClone(), stars = state?["stars"]?.DeepClone(),
-            enemies = state?["enemies"]?.DeepClone(), relics = state?["relics"]?.DeepClone(),
-            hand = state?["hand"]?.DeepClone(), drawPile = state?["drawPile"]?.DeepClone(),
-            discardPile = state?["discardPile"]?.DeepClone(), exhaustPile = state?["exhaustPile"]?.DeepClone()
-        };
-    }
 }

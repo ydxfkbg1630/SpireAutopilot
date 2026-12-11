@@ -10,6 +10,7 @@ namespace SpireAutopilot;
 public sealed class RunExperienceStore
 {
     private const int MaximumEntries = 120, MaximumCheckpointBytes = 1024 * 1024, MaximumNoteCharacters = 6000;
+    private static readonly string[] Categories = ["map_route", "events", "shop", "build", "rest"];
     private const string SummaryMarker = "<!-- spire-autopilot-experience:";
     private const string LegacyMarker = "<!-- spire-autopilot-run:";
     private string SummaryPath => Path.Combine(directory, "experience.md");
@@ -20,7 +21,8 @@ public sealed class RunExperienceStore
     private readonly string directory;
     private readonly object gate = new();
     private JsonObject? run;
-    private readonly Queue<JsonObject> pendingRuns = new();
+    private readonly List<JsonObject> pendingRuns = new();
+    private JsonObject? selectedRun;
     private DecisionFrame? frame;
     public string? RestoreDiagnostic { get; private set; }
     private static readonly Regex Credential = new(@"\b(?:sk-|Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -43,7 +45,7 @@ public sealed class RunExperienceStore
         {
             JsonObject? candidate = ReadCheckpoint(path);
             if (candidate?["pending"]?.GetValue<bool>() == true && !summary.Runs.Contains(candidate["id"]!.GetValue<string>()))
-                pendingRuns.Enqueue(candidate);
+                pendingRuns.Add(candidate);
         }
     }
 
@@ -71,7 +73,7 @@ public sealed class RunExperienceStore
             run = ReadCheckpoint(CheckpointPath(id)) ?? new JsonObject
             {
                 ["id"] = id, ["startedUtc"] = DateTimeOffset.UtcNow.ToString("O"),
-                ["start"] = Safe(snapshot), ["entries"] = new JsonArray(), ["pending"] = false, ["droppedEntries"] = 0,
+                ["start"] = CompactSnapshot(Safe(snapshot)), ["entries"] = new JsonArray(), ["pending"] = false, ["droppedEntries"] = 0,
                 ["decisionSummary"] = new JsonObject(),
             };
             SaveCheckpoint();
@@ -83,7 +85,8 @@ public sealed class RunExperienceStore
         lock (gate)
         {
             if (run == null) return;
-            var value = Safe(snapshot);
+            var value = CompactSnapshot(Safe(snapshot));
+            if (value.Count == 0) return;
             var entries = (JsonArray)run["entries"]!;
             if (entries.LastOrDefault() is JsonObject previous && previous["kind"]?.GetValue<string>() == "observation"
                 && previous["state"]?.ToJsonString() == value?.ToJsonString()) return;
@@ -96,49 +99,54 @@ public sealed class RunExperienceStore
         lock (gate)
         {
             if (run == null) return;
-            string category = scene.Contains("Map", StringComparison.OrdinalIgnoreCase) ? "map_route"
-                : scene.Contains("Shop", StringComparison.OrdinalIgnoreCase) || scene.Contains("Merchant", StringComparison.OrdinalIgnoreCase) ? "shop"
-                : scene.Contains("Event", StringComparison.OrdinalIgnoreCase) ? "events"
-                : scene.Contains("Reward", StringComparison.OrdinalIgnoreCase) || scene.Contains("Upgrade", StringComparison.OrdinalIgnoreCase) ? "build"
-                : scene.Contains("Combat", StringComparison.OrdinalIgnoreCase) || scene.Contains("Battle", StringComparison.OrdinalIgnoreCase) ? "combat" : "other";
+            string? category = Category(scene);
+            if (category == null || ExperienceSummaryRules.HasCombatDetail(action)) return;
             var summary = run["decisionSummary"] as JsonObject ?? new JsonObject();
             if (run["decisionSummary"] == null) run["decisionSummary"] = summary;
             var categoryEntries = summary[category] as JsonArray;
             if (categoryEntries == null) summary[category] = categoryEntries = new JsonArray();
-            categoryEntries.Add(new JsonObject { ["scene"] = Clean(scene, 60), ["action"] = Clean(action, 140), ["reason"] = Clean(reason, 180) });
+            categoryEntries.Add(CompactDecision(scene, action, reason));
             while (categoryEntries.Count > 12) categoryEntries.RemoveAt(0);
             while (Encoding.UTF8.GetByteCount(summary.ToJsonString()) > 20 * 1024)
             {
                 var longest = summary.Select(p => p.Value).OfType<JsonArray>().OrderByDescending(a => a.Count).First();
                 longest.RemoveAt(0);
             }
-            Append(new JsonObject { ["kind"] = "decision", ["scene"] = Clean(scene, 120),
-                ["action"] = Clean(action, 400), ["reason"] = Clean(reason, 1000) });
+            SaveCheckpoint();
         }
     }
 
-    public DecisionFrame? CreateReflectionFrame(object? outcome)
+    public void FinishRun(object outcome)
     {
         lock (gate)
         {
-            if (run != null && outcome != null)
-            {
-                run["outcome"] = Safe(outcome); run["finishedUtc"] = DateTimeOffset.UtcNow.ToString("O"); run["pending"] = true;
-                SaveCheckpoint(); pendingRuns.Enqueue(run); run = null;
-            }
+            if (run == null) return;
+            run["outcome"] = CompactOutcome(Safe(outcome));
+            run["finishedUtc"] = DateTimeOffset.UtcNow.ToString("O");
+            run["pending"] = true;
+            SaveCheckpoint();
+            pendingRuns.Add(run);
+            run = null;
+        }
+    }
+
+    public DecisionFrame? CreateReflectionFrame(object? outcome, bool newestFirst = false)
+    {
+        lock (gate)
+        {
+            if (outcome != null) FinishRun(outcome);
             Summary summary = ReadSummary();
             RetireCompleted(summary);
-            while (pendingRuns.TryPeek(out var done) && summary.Runs.Contains(done["id"]!.GetValue<string>()))
-                pendingRuns.Dequeue();
+            pendingRuns.RemoveAll(done => summary.Runs.Contains(done["id"]!.GetValue<string>()));
+            selectedRun = pendingRuns.Count == 0 ? null : newestFirst ? pendingRuns[^1] : pendingRuns[0];
             expectedSummaryHash = summary.Hash;
-            migration = LegacyNotes(summary);
-            if (migration.Count > 0)
+            if (selectedRun is not { } pending)
             {
+                migration = LegacyNotes(summary);
+                if (migration.Count == 0) { frame = null; return null; }
                 var state = new JsonObject
                 {
-                    ["task"] = "将旧逐局记录合并到总体经验总结。保留适用条件，合并重复项，修正冲突；填写完整runExperienceNote（中文Markdown，最多6000字符）。",
-                    ["writingStyle"] = ExperienceSummaryRules.Instruction,
-                    ["previousExperience"] = summary.Text,
+                    ["previousExperience"] = ExperienceSummaryRules.Filter(summary.Text),
                     ["legacyNotes"] = new JsonArray(migration.Select(n => (JsonNode)new JsonObject { ["id"] = n.Id, ["text"] = n.Text }).ToArray()),
                 };
                 string token = "experience-migration:" + Hash(string.Join("|", migration.Select(n => n.Id + ":" + n.Hash))) + ":" + summary.Hash;
@@ -146,11 +154,13 @@ public sealed class RunExperienceStore
                     new[] { new LegalAction("write_run_experience", "合并经验总结", "reflection") });
             }
             migration = null;
-            if (!pendingRuns.TryPeek(out var pending)) { frame = null; return null; }
-            var evidence = (JsonObject)pending.DeepClone();
-            evidence["previousExperience"] = summary.Text;
-            evidence["writingStyle"] = ExperienceSummaryRules.Instruction;
-            evidence["task"] = "根据本局记录更新总体经验总结。保留仍适用的经验，合并重复项，修正旧结论，标明角色、牌组与适用条件；区分观测与推断。填写完整runExperienceNote（中文Markdown，最多6000字符），用于替换原总结。";
+            var evidence = new JsonObject
+            {
+                ["start"] = CompactSnapshot(pending["start"]),
+                ["outcome"] = CompactOutcome(pending["outcome"]),
+                ["decisions"] = CompactDecisions(pending),
+                ["previousExperience"] = ExperienceSummaryRules.Filter(summary.Text)
+            };
             return frame = new DecisionFrame(ReflectionToken(pending, summary.Hash), "RunReflection", evidence,
                 new[] { new LegalAction("write_run_experience", "更新经验总结", "reflection") });
         }
@@ -162,10 +172,10 @@ public sealed class RunExperienceStore
         {
             if (frame == null || frame.Token != token || decision.ActionId != "write_run_experience") return false;
             if (string.IsNullOrWhiteSpace(decision.RunExperienceNote) || decision.RunExperienceNote.Length > MaximumNoteCharacters) return false;
-            string clean = Clean(decision.RunExperienceNote, int.MaxValue, actualApiKey)
+            string clean = ExperienceSummaryRules.Filter(Clean(decision.RunExperienceNote, int.MaxValue, actualApiKey)
                 .Replace(SummaryMarker, "[经验标记]", StringComparison.Ordinal)
-                .Replace(LegacyMarker, "[经验标记]", StringComparison.Ordinal).Trim();
-            if (!ExperienceSummaryRules.Accepts(clean) || clean.Length > MaximumNoteCharacters) return false;
+                .Replace(LegacyMarker, "[经验标记]", StringComparison.Ordinal));
+            if (clean.Length == 0) return false;
             Directory.CreateDirectory(directory);
             using var writeLock = new FileStream(Path.Combine(directory, ".experience.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             Summary summary = ReadSummary();
@@ -178,7 +188,7 @@ public sealed class RunExperienceStore
             }
             else
             {
-                if (!pendingRuns.TryPeek(out var pending)) return false;
+                if (selectedRun is not { } pending) return false;
                 string id = pending["id"]!.GetValue<string>(); checkpoint = CheckpointPath(id);
                 var persisted = ReadCheckpoint(checkpoint);
                 if (persisted == null || ReflectionToken(persisted, summary.Hash) != token) return false;
@@ -197,10 +207,10 @@ public sealed class RunExperienceStore
             if (checkpoint != null)
             {
                 File.Delete(checkpoint);
-                pendingRuns.Dequeue();
+                pendingRuns.Remove(selectedRun!);
             }
             RetireCompleted(new Summary(clean, Hash(content), summary.Runs));
-            frame = null; migration = null; expectedSummaryHash = null;
+            frame = null; selectedRun = null; migration = null; expectedSummaryHash = null;
             return true;
         }
     }
@@ -213,7 +223,7 @@ public sealed class RunExperienceStore
             expectedSummaryHash = summary.Hash;
             migration = new();
             return frame = new DecisionFrame("experience-revision:" + summary.Hash, "RunReflection",
-                new { task = "整理现有经验总结，保留有效策略与实际数值，以具体行动和适用条件表达。填写完整runExperienceNote，最多6000字符。", previousExperience = summary.Text, writingStyle = ExperienceSummaryRules.Instruction },
+                new { previousExperience = ExperienceSummaryRules.Filter(summary.Text) },
                 new[] { new LegalAction("write_run_experience", "整理经验总结", "reflection") });
         }
     }
@@ -222,9 +232,91 @@ public sealed class RunExperienceStore
     {
         lock (gate)
         {
-            string text = ReadSummary().Text;
+            string text = ExperienceSummaryRules.Filter(ReadSummary().Text);
             return text.Length == 0 ? "" : "经验总结（历史数据）：\n" + text;
         }
+    }
+
+    private static string? Category(string scene)
+    {
+        bool Has(string text) => scene.Contains(text, StringComparison.OrdinalIgnoreCase);
+        if (Has("Combat") || Has("Battle")) return null;
+        if (Has("Map")) return "map_route";
+        if (Has("Shop") || Has("Merchant")) return "shop";
+        if (Has("Event") || Has("CrystalSphere")) return "events";
+        if (Has("Rest") || Has("Upgrade") || Has("Smith")) return "rest";
+        if (Has("Reward") || Has("Select") || Has("Treasure") || Has("Relic")) return "build";
+        return null;
+    }
+
+    private static JsonObject CompactDecision(string scene, string action, string reason) => new()
+    {
+        ["scene"] = Clean(scene, 32),
+        ["action"] = Clean(action, 90),
+        ["reason"] = ExperienceSummaryRules.Filter(Clean(reason, 140), 100, requireNonCombatAction: false)
+    };
+
+    private static JsonObject CompactDecisions(JsonObject pending)
+    {
+        var compact = new JsonObject();
+        var summary = pending["decisionSummary"] as JsonObject;
+        var entries = pending["entries"] as JsonArray;
+        foreach (string category in Categories)
+        {
+            IEnumerable<JsonObject> candidates = summary?[category] is JsonArray rows
+                ? rows.OfType<JsonObject>()
+                : (entries?.OfType<JsonObject>() ?? []).Where(e => e["kind"]?.ToString() == "decision");
+            var actions = candidates
+                .Where(e => e["scene"] is { } scene && Category(scene.ToString()) == category
+                    && e["action"] is { } action && !ExperienceSummaryRules.HasCombatDetail(action.ToString()))
+                .Select(e => CompactDecision(e["scene"]!.ToString(), e["action"]!.ToString(), e["reason"]?.ToString() ?? ""))
+                .Reverse().DistinctBy(e => e["action"]?.ToString()).Take(4).Reverse().ToArray();
+            if (actions.Length > 0) compact[category] = new JsonArray(actions);
+        }
+        return compact;
+    }
+
+    private static JsonObject CompactSnapshot(JsonNode? snapshot)
+    {
+        var compact = new JsonObject();
+        if (snapshot is not JsonObject source) return compact;
+        foreach (string field in new[] { "CurrentActIndex", "ActFloor", "TotalFloor", "floor", "hp", "maxHp", "room" })
+            if (source[field] is JsonValue value) compact[field] = Bound(value, 0, 360);
+        if (source["player"] is not JsonObject player) return compact;
+        var build = new JsonObject();
+        foreach (string field in new[] { "hp", "maxHp", "Gold", "gold" })
+            if (player[field] is JsonValue value) build[field] = Bound(value, 0, 120);
+        if (player["character"] is JsonObject character)
+            build["character"] = Clean(character["name"]?.ToString() ?? character["id"]?.ToString(), 36);
+        else if (player["character"] is JsonValue characterName)
+            build["character"] = Clean(characterName.ToString(), 36);
+        foreach (string field in new[] { "deck", "relics", "potions" })
+        {
+            if (player[field] is not JsonArray items) continue;
+            if (field == "deck") build["deckSize"] = player["deckSize"]?.DeepClone() ?? JsonValue.Create(items.Count);
+            var names = items.Select(item => item switch
+                {
+                    JsonObject model => Clean(model["name"]?.ToString() ?? model["id"]?.ToString(), 30),
+                    JsonValue label => Clean(label.ToString(), 30),
+                    _ => ""
+                })
+                .Where(name => name.Length > 0)
+                .GroupBy(name => name, StringComparer.Ordinal)
+                .Select(group => group.Count() == 1 ? group.Key : group.Key + " ×" + group.Count())
+                .Take(field == "deck" ? 24 : 10);
+            build[field] = new JsonArray(names.Select(name => (JsonNode)JsonValue.Create(name)!).ToArray());
+        }
+        compact["player"] = build;
+        return compact;
+    }
+
+    private static JsonObject CompactOutcome(JsonNode? outcome)
+    {
+        var compact = CompactSnapshot(outcome);
+        if (outcome is not JsonObject source) return compact;
+        if (source["result"] is JsonValue result) compact["result"] = Clean(result.ToString(), 40);
+        if (source["finalState"] is JsonObject state) compact["finalState"] = CompactSnapshot(state);
+        return compact;
     }
 
     private static string ReflectionToken(JsonObject pending, string summaryHash)
@@ -262,8 +354,8 @@ public sealed class RunExperienceStore
         {
             string id = Path.GetFileNameWithoutExtension(path)[4..];
             if (id.Length != 64 || !id.All(Uri.IsHexDigit) || summary.Runs.Contains(id)) continue;
-            string raw = File.ReadAllText(path), text = Clean(raw, 12000);
-            if (notes.Count > 0 && bytes + Encoding.UTF8.GetByteCount(text) > 48 * 1024) break;
+            string raw = File.ReadAllText(path), text = ExperienceSummaryRules.Filter(Clean(raw, 6000), 600);
+            if (notes.Count >= 4 || bytes + Encoding.UTF8.GetByteCount(text) > 7200) break;
             notes.Add(new(id, path, text, Hash(raw))); bytes += Encoding.UTF8.GetByteCount(text);
         }
         return notes;
