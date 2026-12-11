@@ -68,6 +68,42 @@ await Test("pilot chat uses live facts and returns short plain text", async () =
         && !formatted.Contains("example.test", StringComparison.Ordinal), "short plain text");
 });
 
+await Test("pilot chat accepts plain Responses text as reply only", async () =>
+{
+    const string text = "**你好！** 可以问我当前局面。";
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(JsonResponse(new
+    {
+        output = new[] { new { type = "message", content = new[] { new { type = "output_text", text } } } }
+    }))));
+    using var client = new ProviderClient(http);
+    var config = Config();
+    config.ApiMode = "Responses";
+    config.UseJsonMode = false;
+    var frame = new DecisionFrame("greeting", "PilotChat", new { question = "你好" },
+        [new("reply", "只回答问题", "conversation"), new("map:2", "精英", "travel")]);
+    var reply = await client.DecideAsync(config, frame, CancellationToken.None);
+    Check(reply.ActionId == "reply" && reply.Reply == "你好！ 可以问我当前局面。", "plain text only produces a chat reply");
+    await Throws<ProviderFormatException>(() => client.DecideAsync(config, Frame(), CancellationToken.None));
+});
+
+await Test("pilot chat requires a valid legal ID for structured action proposals", async () =>
+{
+    var config = Config();
+    config.ApiMode = "Responses";
+    var frame = new DecisionFrame("proposal", "PilotChat", new { question = "建议去精英" },
+        [new("reply", "只回答问题", "conversation"), new("map:2", "精英", "travel")]);
+    async Task<ModelDecision> Send(string text)
+    {
+        using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(JsonResponse(new { output_text = text }))));
+        using var client = new ProviderClient(http);
+        return await client.DecideAsync(config, frame, CancellationToken.None);
+    }
+    var proposal = await Send("""{"actionId":"map:2","reply":"当前战力适合挑战精英。"}""");
+    Check(proposal.ActionId == "map:2", "valid proposal remains available for player approval");
+    await Throws<ModelProtocolException>(() => Send("""{"actionId":"map:9","reply":"走这里。"}"""));
+    await Throws<ProviderFormatException>(() => Send("""{"actionId":"map:2","reply":"""));
+});
+
 await Test("endpoint roots and full endpoints", () =>
 {
     foreach (var input in new[] { "https://example.test", "https://example.test/", "https://example.test/v1", "https://example.test/v1/", "https://example.test/v1/chat/completions", "https://example.test/v1/responses" })
