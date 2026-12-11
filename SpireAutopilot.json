@@ -3,20 +3,20 @@
   "name": "尖塔全程领航",
   "author": "ydxfkbg1630",
   "description": "自动领航或手动顾问，支持战斗路线、局外决策与本局记录。",
-  "version": "0.5.19",
+  "version": "0.5.20",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": true,
-  "min_game_version": "0.114.0",
+  "min_game_version": "0.115.0",
   "dependencies": [
     {
-      "workshop_id": "3790899961",
-      "min_version": "1.0.3",
-      "id": "CombatSolver"
+      "workshop_id": "3854193629",
+      "min_version": "1.0.10-spire.1",
+      "id": "CombatSolverSpireCompat"
     },
     {
       "workshop_id": "3747602295",
-      "min_version": "0.6.16",
+      "min_version": "0.6.18",
       "id": "STS2-RitsuLib"
     }
   ]

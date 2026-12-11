@@ -8,14 +8,16 @@
 
 ## 开始使用
 
-本版适配 Windows 原版单人游戏 **v0.114.0（Steam 公开测试分支）**。0.5.19 的验证组合为 **CombatSolver 1.0.9** 和 **RitsuLib 0.6.18**。Limitless 战斗求解和新版东尼算法动态牌的适配仍在进行。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
+本版适配 Windows 原版单人游戏 **v0.115.0（Steam 公开测试分支）**，搭配 **CombatSolver 领航兼容版 1.0.10-spire.1** 和 **RitsuLib 0.6.18**。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
 
-1. 订阅并启用[战斗路线求解器 CombatSolver](https://steamcommunity.com/sharedfiles/filedetails/?id=3790899961)、[RitsuLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295) 和本模组。手动安装可使用发布页的一体包，将其中三个模组文件夹放入游戏的 `mods/`。
+1. 订阅并启用[战斗路线求解器 · 尖塔领航兼容版](https://steamcommunity.com/sharedfiles/filedetails/?id=3854193629)、[RitsuLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295) 和本模组。游戏内只启用兼容版求解器即可。手动安装可使用发布页的一体包，将其中三个模组文件夹放入游戏的 `mods/`。
 2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。
 3. 点击「测试连接」，连接成功后点击「保存设置」。
 4. 开始或继续单人游戏。领航启动时默认开启，可随时按 **F9** 暂停或继续。
 
 需要一个可用的 OpenAI 兼容模型服务；模型调用费用由所选服务商计收。支持 Responses 与 Chat Completions，地址可填写服务根地址或完整接口地址。
+
+新版东尼算法动态牌和 Limitless 战斗规则仍在适配。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
 
 如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。按网关账户的额度计费；也可直接使用支持 Responses 的 Claude 网关。
 
