@@ -4,22 +4,28 @@
 
 让《杀戮尖塔 2》的单人爬塔自动进行。模型读取牌组、遗物、血量和地图，为你规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。战斗交给内置引擎，每局结束后更新同一份爬塔经验。
 
-[订阅创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [下载发布版](https://github.com/ydxfkbg1630/SpireAutopilot/releases) · [更新记录](CHANGELOG.md)
+[Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [全部版本](https://github.com/ydxfkbg1630/SpireAutopilot/releases) · [更新记录](CHANGELOG.md)
 
-## 开始使用
+## 选择版本
 
-**领航 0.5.26 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** GitHub 每个新版同时提供两个安装包，任选一个即可。文件名以 `-Workshop.zip` 结尾的是 Steam 工坊版，内置 CombatSolver。以 `-Windows.zip` 结尾的是玩家动力同款完整版，另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
+**领航 0.5.26 适配 Windows 版《杀戮尖塔 2》v0.115.0（Steam 公开测试分支）。** 两版都能自动走地图、处理事件、购物删牌、在火堆升级和挑选战后奖励，也都支持手动顾问与局内对话。选哪个版本，主要看你希望怎样打战斗。
 
-1. 在工坊订阅并启用[尖塔全程领航](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748)。此前为领航安装的独立求解器可在模组列表中停用。手动安装时，将 ZIP 内的 `SpireAutopilot` 文件夹放入游戏的 `mods/`。
-2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。
-3. 点击「测试连接」，连接成功后点击「保存设置」。
-4. 开始或继续单人游戏。领航启动时默认开启，可随时按 **F9** 暂停或继续。
+| 版本 | 战斗方式 | 0.5.26 安装包 |
+| --- | --- | --- |
+| **工坊版** | 默认用 CombatSolver 搜索并执行出牌路线，也可切换为自己的 API 模型。 | [下载工坊版 ZIP · 8.2 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.26/SpireAutopilot-0.5.26-Workshop.zip) |
+| **完整版（与玩家动力相同）** | 默认用本地 SpireAdvisor，内含六名角色（含愚者）的模型权重，也可切换到 CombatSolver 或自己的 API 模型。 | [下载完整版 ZIP · 623.3 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.26/SpireAutopilot-0.5.26-Windows.zip) |
+
+## 安装与首次设置
+
+1. **安装一个版本。** 使用 Steam 时，订阅「尖塔全程领航」这一项即可。手动安装时，任选上表一个 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods`。安装后的主文件路径是 `mods/SpireAutopilot/SpireAutopilot.dll`。从工坊订阅切换到手动安装时，先停用订阅版，再启用本地版。
+2. **连接模型。** 按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
+3. **开始或继续单人游戏。** 领航默认开启。按 **F9** 暂停或恢复，按 **F10** 查看当前进度与最近的决策。
 
 SpireAdvisor 在本机运行。地图、事件等局外决策及「我的 API 模型」使用玩家配置的服务，按服务商规则计费。接口地址支持服务根地址和完整接口地址，默认协议为 Responses。
 
-新版东尼算法动态牌和 Limitless 战斗规则仍在适配。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
+游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。新版东尼算法动态牌和 Limitless 战斗规则仍在适配。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
 
-在 GitHub 或玩家动力完整版中，如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。按网关账户的额度计费；也可直接使用支持 Responses 的 Claude 网关。
+使用完整版时，如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。调用按网关账户的额度计费。支持 Responses 的 Claude 网关也可直接连接。
 
 ## 领航与显示
 
