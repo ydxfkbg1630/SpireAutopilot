@@ -4,6 +4,9 @@ using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -34,11 +37,19 @@ public static class ShopPlanProbe
             game.TryHandleTutorial();
             return game.Capture()?.Scene == "NStandardMerchantRoom";
         }, "native shop room");
+        bool mirror = System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_MIRROR_FIXTURE") == "1";
+        if (mirror)
+        {
+            var slot = RunManager.Instance.MerchantSynchronizer.GetLocalInventory().RelicEntries[0];
+            typeof(MerchantRelicEntry).GetMethod("SetModel", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(slot, [ModelDb.Relic<DollysMirror>().ToMutable()]);
+        }
         Toggle();
-        await Until(() => player.Deck.Cards.Count == deckCount - 1 && game.Capture()?.Scene == "NMapScreen", "one plan, deletion, potion and departure");
+        await Until(() => player.Deck.Cards.Count == deckCount - (mirror ? 0 : 1) && game.Capture()?.Scene == "NMapScreen", "one plan, deletion, potion and departure");
         Toggle();
         int requests = Read<int>(host, "totalRequests");
-        if (requests != 1 || player.Gold >= gold || player.PotionSlots[0] == replaced || player.HasOpenPotionSlots ||
+        // The mirror triggers a separate copy-card choice with a reversible preview.
+        if (requests != (mirror ? 3 : 1) || player.Gold >= gold || player.PotionSlots[0] == replaced || player.HasOpenPotionSlots ||
             player.Relics.Count != relicCount + 1 || player.Deck.Cards.Contains(removalTarget))
             throw new InvalidOperationException($"Unexpected shop result: requests={requests}, gold={player.Gold}, potion={player.PotionSlots[0]?.Id}.");
         var receipt = new
@@ -46,7 +57,7 @@ public static class ShopPlanProbe
             requests, goldSpent = gold - player.Gold, deckDelta = player.Deck.Cards.Count - deckCount,
             removedCard = removalTarget.Id.ToString(), relicDelta = player.Relics.Count - relicCount,
             replacedPotion = replaced.Id.ToString(), newPotion = player.PotionSlots[0]?.Id.ToString(), mapOpened = true,
-            elapsedMilliseconds = start.ElapsedMilliseconds
+            elapsedMilliseconds = start.ElapsedMilliseconds, mirrorChoice = mirror
         };
 
         await RunManager.Instance.EnterRoomDebug(RoomType.Shop, showTransition: false);
