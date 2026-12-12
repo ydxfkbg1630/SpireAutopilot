@@ -36,7 +36,8 @@ public static class UpgradePlanProbe
         if (restRequests != 1 || restDelta != 1 || restTarget.CurrentUpgradeLevel != beforeRest[restTarget] + 1)
             throw new InvalidOperationException($"Unexpected rest-site result: requests={restRequests}, upgrades={restDelta}.");
 
-        await RunManager.Instance.EnterRoomDebug(RoomType.Treasure, showTransition: false);
+        // An unselected two-option event keeps the harness stationary between overlays.
+        await RunManager.Instance.EnterRoomDebug(RoomType.Event, model: ModelDb.Event<SapphireSeed>(), showTransition: false);
         var beforeMulti = Levels();
         var multiTargets = player.Deck.Cards.Where(card => card.IsUpgradable).TakeLast(2).ToArray();
         var multi = UpgradeTwo();
@@ -85,7 +86,6 @@ public static class UpgradePlanProbe
         if (!pauseResumed) throw new InvalidOperationException("F9 resume should finish both native upgrades.");
 
         // Reproduce the player's exact event, including its default selector preferences.
-        await RunManager.Instance.EnterRoomDebug(RoomType.Event, model: ModelDb.Event<SapphireSeed>(), showTransition: false);
         var run = RunManager.Instance.DebugOnlyGetState()!;
         var model = player.Deck.Cards.First(card => card.IsUpgradable).CanonicalInstance;
         var extraCards = Enumerable.Range(0, 55).Select(_ => run.CreateCard((CardModel)model, player)).ToArray();
@@ -106,7 +106,8 @@ public static class UpgradePlanProbe
         Toggle();
         await Until(() => game.Capture()?.Scene == "NMapScreen", "Sapphire Seed upgrade, event completion and map");
         Toggle();
-        if (Changes(beforeSeed) != 1 || Requests() - seedRequests != 1)
+        if (Changes(beforeSeed) != 1 || Requests() - seedRequests != 1 ||
+            player.Deck.Cards[lastTarget.DeckIndex].CurrentUpgradeLevel != lastTarget.UpgradeLevel + 1)
             throw new InvalidOperationException("Sapphire Seed must upgrade exactly one card and return to the map.");
 
         File.WriteAllText(Path.Combine(output, "upgrade-plan.json"), JsonSerializer.Serialize(new
