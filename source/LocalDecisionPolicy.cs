@@ -8,8 +8,7 @@ public static class LocalDecisionPolicy
     public static LegalAction? Choose(DecisionFrame frame)
     {
         // The room's forward arrow leaves the merchant. Inspect the stock first.
-        if (frame.Scene == "NStandardMerchantRoom" &&
-            frame.Actions.FirstOrDefault(action => action.Kind == "open_shop") is { } shop)
+        if (frame.Actions.FirstOrDefault(action => action.Kind == "open_shop") is { } shop)
             return shop;
         if (frame.Scene == "NCrystalSphereScreen")
         {

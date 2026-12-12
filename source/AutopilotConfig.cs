@@ -51,6 +51,17 @@ public sealed class AutopilotConfig
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private string? sourcePath;
+    private string? unreadableCredential;
+    internal string? CredentialNotice { get; private set; }
+
+    internal void PreserveCredentialFrom(AutopilotConfig previous)
+    {
+        if (ApiKey.Length == 0 && BaseUrl == previous.BaseUrl)
+        {
+            unreadableCredential = previous.unreadableCredential;
+            CredentialNotice = previous.CredentialNotice;
+        }
+    }
 
     public static AutopilotConfig Load(string path)
     {
@@ -60,16 +71,26 @@ public sealed class AutopilotConfig
         if (string.IsNullOrWhiteSpace(config.Strategy) || config.Strategy == PreviousDefaultStrategy)
             config.Strategy = DefaultStrategy;
         config.sourcePath = path;
-        var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
-        if (!string.IsNullOrEmpty(protectedKey)) config.ApiKey = WindowsSecret.Unprotect(protectedKey);
+        var protectedKey = root?["ApiKeyProtected"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(protectedKey))
+        {
+            try { config.ApiKey = WindowsSecret.Unprotect(protectedKey); }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or PlatformNotSupportedException)
+            {
+                config.unreadableCredential = protectedKey;
+                config.CredentialNotice = "模型设置已载入。请在当前账户重新填写 API Key 并保存。";
+            }
+        }
         return config;
     }
 
     public void Save(string path)
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
-        root["ApiKeyProtected"] = string.IsNullOrEmpty(ApiKey) ? "" : WindowsSecret.Protect(ApiKey);
+        if (ApiKey.Length == 0) root["ApiKeyProtected"] = unreadableCredential ?? "";
+        else root["ApiKeyProtected"] = WindowsSecret.Protect(ApiKey);
         Write(path, root);
+        if (ApiKey.Length > 0) { unreadableCredential = null; CredentialNotice = null; }
         sourcePath = path;
     }
 

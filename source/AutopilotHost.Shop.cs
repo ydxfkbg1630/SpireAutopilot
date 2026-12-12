@@ -9,6 +9,7 @@ public partial class AutopilotHost
         public int NextStep { get; set; }
         public string? RemovalTarget { get; set; }
         public int Completed { get; set; }
+        public Task<bool>? Purchase { get; set; }
         public bool Closed { get; set; }
         public HashSet<string> Purchased { get; } = new(StringComparer.Ordinal);
     }
@@ -93,8 +94,7 @@ public partial class AutopilotHost
     private void CancelApprovedShop()
     {
         proposedShop = null;
-        if (approvedShop is { RemovalTarget: not null } active)
-            refusedShopVisit = active.Plan.Visit;
+        refusedShopVisit = null;
         approvedShop = null;
     }
 
@@ -120,9 +120,8 @@ public partial class AutopilotHost
             proposedShop = null;
             ClearApproval();
             game.StopObservingPlayerChoice();
-            RejectShop(visit);
-            FinishEntry("货架已更新 · 由你操作");
-            return true;
+            FinishEntry("货架已更新，重新规划");
+            return false;
         }
         if (approvedShop?.Plan.Visit != visit) approvedShop = null;
         if (approvedShop == null && game.CurrentShop is { blocked: false, HasPurchasableOffers: false } empty &&
@@ -130,21 +129,28 @@ public partial class AutopilotHost
             StartApprovedShop(ShopPlan.Empty(empty), "本次货架已浏览完成");
         if (approvedShop is not { } active) return false;
 
-        if (active.RemovalTarget is { } cardKey && game.ShopActionPending)
+        if (active.Purchase is { IsCompletedSuccessfully: true } receipt)
         {
-            if (frame.Scene != "NDeckCardSelectScreen") return true;
+            if (receipt.Result) active.Completed++;
+            active.Purchase = null;
+            active.RemovalTarget = null;
+        }
+        if (active.RemovalTarget is { } cardKey && game.ShopActionPending && frame.Scene == "NDeckCardSelectScreen")
+        {
             var pick = frame.Actions.FirstOrDefault(action => action.Details is ShopCardChoice { selected: false } choice && choice.cardKey == cardKey);
             var confirm = frame.Actions.FirstOrDefault(action => action.Kind == "confirm");
             var chosen = game.SelectedShopCard == cardKey ? confirm : game.SelectedShopCard == null ? pick : null;
             if (chosen is { } action) RunShopAction(frame, action, active.Reason);
             else if (confirm != null || frame.Actions.Any(action => action.Kind == "select_card"))
             {
-                RejectShop(visit);
-                FinishEntry("删牌选择已更新 · 由你操作");
+                active.RemovalTarget = null;
+                return false;
             }
             return true;
         }
-        if (game.ShopActionPending) return true;
+        // A purchase can await a relic's reward, upgrade, or transform picker.
+        // Let the current overlay finish and retain the shopping plan for the return to stock.
+        if (game.ShopActionPending) return game.CurrentShop != null || game.AtMerchantEntrance;
         active.RemovalTarget = null;
 
         if (game.CurrentShop is { } stock)
@@ -180,7 +186,7 @@ public partial class AutopilotHost
                     RunShopAction(frame, buy, active.Reason))
                 {
                     active.NextStep++;
-                    active.Completed++;
+                    active.Purchase = game.LastShopPurchase;
                     active.Purchased.Add(offer.offerId);
                     active.RemovalTarget = step.RemoveCardId;
                 }
@@ -191,7 +197,7 @@ public partial class AutopilotHost
                 active.Closed = true;
             return true;
         }
-        if (active.Closed && frame.Scene == "NStandardMerchantRoom" &&
+        if (active.Closed && game.AtMerchantEntrance &&
             frame.Actions.FirstOrDefault(action => action.Kind == "continue") is { } proceed &&
             RunShopAction(frame, proceed, active.Reason))
         {
@@ -201,9 +207,12 @@ public partial class AutopilotHost
             approvedShop = null;
             refusedShopVisit = visit;
         }
-        else if (!active.Closed && frame.Scene == "NStandardMerchantRoom")
-            RejectShop(visit);
-        return true;
+        else if (!active.Closed && game.AtMerchantEntrance)
+        {
+            approvedShop = null;
+            return false;
+        }
+        return game.AtMerchantEntrance;
     }
 
     private static bool CanDiscard(int? slot, ShopSnapshot stock, ApprovedShop active) =>

@@ -10,12 +10,12 @@ public partial class AutopilotHost
     private string? finishedExperienceRun;
     private IRunState? observedExperienceState;
     private double experienceStorageRetryAt;
-    private bool reflectionQueued = true;
+    private readonly RunReflectionSchedule reflectionSchedule = new();
     private ReflectionJob? reflectionJob;
-    private HashSet<string> attemptedReflections = new(StringComparer.Ordinal);
 
     private sealed record ReflectionJob(CancellationTokenSource Cancellation, Task<ReflectionResult> Task);
-    private sealed record ReflectionResult(bool Saved = false, ProviderUsage? Usage = null, string? Problem = null);
+    private sealed record ReflectionResult(bool Saved = false, ProviderUsage? Usage = null,
+        string? Problem = null, bool Retryable = false, double? RetryAfterSeconds = null);
 
     private void UpdateRunExperience()
     {
@@ -25,6 +25,7 @@ public partial class AutopilotHost
             reflectionJob = null;
             completed.Cancellation.Dispose();
             var result = completed.Task.GetAwaiter().GetResult();
+            reflectionSchedule.Complete(clock, result.Saved, result.Retryable, result.RetryAfterSeconds);
             if (result.Usage != null) RecordUsage(result.Usage, showCurrent: false);
             if (result.Saved) Record("经验总结已更新。");
             else if (result.Problem != null) Record("经验待更新：" + result.Problem);
@@ -52,7 +53,7 @@ public partial class AutopilotHost
                             : LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
                         runExperience.FinishRun(new { result, finalState = CaptureExperienceState(state) });
                         finishedExperienceRun = runId;
-                        reflectionQueued = true;
+                        reflectionSchedule.Queue();
                     }
                     if (observedRun == runId) observedExperienceState = state;
                 }
@@ -64,14 +65,12 @@ public partial class AutopilotHost
             }
         }
 
-        if (reflectionJob != null || !reflectionQueued || !config.ReflectAfterRun || !ProviderConfigured)
+        if (reflectionJob != null || !config.ReflectAfterRun || !ProviderConfigured || !reflectionSchedule.TryStart(clock))
             return;
-        reflectionQueued = false;
         var settings = config;
-        var attempts = attemptedReflections;
         var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
-        reflectionJob = new(cancellation, Task.Run(() => WriteRunReflectionAsync(settings, attempts, token)));
+        reflectionJob = new(cancellation, Task.Run(() => WriteRunReflectionAsync(settings, token)));
     }
 
     private static object CaptureExperienceState(IRunState run)
@@ -92,14 +91,13 @@ public partial class AutopilotHost
         };
     }
 
-    private async Task<ReflectionResult> WriteRunReflectionAsync(AutopilotConfig settings, HashSet<string> attempts,
-        CancellationToken token)
+    private async Task<ReflectionResult> WriteRunReflectionAsync(AutopilotConfig settings, CancellationToken token)
     {
         try
         {
             token.ThrowIfCancellationRequested();
             var frame = runExperience.CreateReflectionFrame(null, newestFirst: true);
-            if (frame == null || !attempts.Add(frame.Token)) return new();
+            if (frame == null) return new();
             using var client = new ProviderClient();
             var decision = await client.DecideAsync(settings, frame, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -111,12 +109,19 @@ public partial class AutopilotHost
         {
             return new();
         }
+        catch (TimeoutException)
+        {
+            return new(Problem: "模型响应超时。", Retryable: true);
+        }
+        catch (ProviderTransientException error)
+        {
+            return new(Problem: "模型服务暂时繁忙。", Retryable: true, RetryAfterSeconds: error.RetryAfterSeconds);
+        }
         catch (Exception error)
         {
             return new(Problem: error switch
             {
                 ProviderConfigurationException => "请检查模型配置。",
-                TimeoutException => "模型响应超时。",
                 ModelProtocolException => "等待有效的经验正文。",
                 IOException or UnauthorizedAccessException => "等待经验目录可写。",
                 _ => "已保留本局记录（" + error.GetType().Name + "）。"
@@ -133,9 +138,11 @@ public partial class AutopilotHost
             previous.UseClaudeCode != current.UseClaudeCode || previous.UseJsonMode != current.UseJsonMode ||
             previous.ThinkingEnabled != current.ThinkingEnabled ||
             previous.RequestTimeoutSeconds != current.RequestTimeoutSeconds;
-        if (providerChanged) attemptedReflections = new(StringComparer.Ordinal);
         if (providerChanged || (!previous.ReflectAfterRun && current.ReflectAfterRun))
-            reflectionQueued = true;
+        {
+            reflectionJob?.Cancellation.Cancel();
+            reflectionSchedule.Reset();
+        }
     }
 
     private void StopRunReflection()

@@ -9,6 +9,9 @@ public partial class AutopilotPanel : CanvasLayer
     private TabContainer tabs=null!;
     private VBoxContainer connection=null!;
     private Button connectionToggle=null!;
+    private Button testButton=null!;
+    private Label connectionFeedback=null!;
+    internal event Action? ConnectionEdited;
     private LineEdit url=null!,key=null!,model=null!;
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
     private OptionButton battleMethod = null!;
@@ -31,7 +34,7 @@ public partial class AutopilotPanel : CanvasLayer
         var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
         var header=new HBoxContainer();root.AddChild(header);var title=new Label{Text="尖塔领航",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};title.AddThemeFontSizeOverride("font_size",23);header.AddChild(title);var close=new Button{Text="收起 F8"};close.Pressed+=body.Hide;header.AddChild(close);
         status=Wrap("就绪");status.MaxLinesVisible=2;root.AddChild(status);
-        var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetStatus(ex.Message,false);}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
+        var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetConnectionFeedback("保存设置时出错：" + ex.Message);status.Text=connectionFeedback.Text;}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
         tabs=new TabContainer{CustomMinimumSize=new(540,450),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};root.AddChild(tabs);
         var live = Page("直播");
         var runModeRow = Row(live, "领航模式");
@@ -75,9 +78,27 @@ public partial class AutopilotPanel : CanvasLayer
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
         var models=Page("模型");model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
-        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,"API Key · Windows 账户加密保存",config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};var testButton=new Button{Text="测试连接"};testButton.Pressed+=async()=>await test();models.AddChild(testButton);
+        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,"API Key · Windows 账户加密保存",config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};
+        testButton = new Button { Text = "测试连接" };
+        testButton.Pressed += async () => await test();
+        models.AddChild(testButton);
+        connectionFeedback = Wrap(config.CredentialNotice ?? "");
+        connectionFeedback.Visible = connectionFeedback.Text.Length > 0;
+        models.AddChild(connectionFeedback);
+        void ConnectionChanged()
+        {
+            ConnectionEdited?.Invoke();
+            SetConnectionFeedback("连接设置有改动，点击「保存设置」后生效。");
+        }
+        model.TextChanged += _ => ConnectionChanged();
+        url.TextChanged += _ => ConnectionChanged();
+        key.TextChanged += _ => ConnectionChanged();
+        mode.ItemSelected += _ => ConnectionChanged();
+        thinking.ItemSelected += _ => ConnectionChanged();
+        claudeCode.Toggled += _ => ConnectionChanged();
+
         models.AddChild(new HSeparator());models.AddChild(new Label{Text="经验总结"});reflectAfterRun=Check(models,"每局更新经验总结",config.ReflectAfterRun);useRunExperience=Check(models,"决策时参考经验",config.UseRunExperience);models.AddChild(Wrap("每局结束后在后台更新同一份经验总结，记录路线、事件、商店、奖励和构筑。"));var experienceFolder=new Button{Text="打开经验目录"};experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
-        var advanced=Page("高级");persistentSession=Check(advanced,"持续会话（复用历史前缀）",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"扩展场景使用原生按钮语义",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);advanced.AddChild(new HSeparator());advanced.AddChild(new Label{Text="本次请求详情"});usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
+        var advanced=Page("高级");persistentSession=Check(advanced,"持续会话（复用历史前缀）",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"扩展场景使用原生按钮语义",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);timeout.ValueChanged += _ => ConnectionChanged();sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);advanced.AddChild(new HSeparator());advanced.AddChild(new Label{Text="本次请求详情"});usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
         var inspectContext=new Button{Text="查看本次模型上下文"};inspectContext.Pressed+=()=>{string path=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_model_context.json");if(System.IO.File.Exists(path))OS.ShellOpen(path);else SetStatus("下次模型请求后可查看上下文",false);};advanced.AddChild(inspectContext);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
@@ -85,6 +106,19 @@ public partial class AutopilotPanel : CanvasLayer
         VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
     }
     private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+    internal void SetConnectionFeedback(string message, bool testing = false)
+    {
+        connectionFeedback.Text = message;
+        connectionFeedback.Visible = message.Length > 0;
+        testButton.Disabled = testing;
+    }
+
+    internal void AcceptSavedConfig(AutopilotConfig saved)
+    {
+        initial = saved;
+        SetConnectionFeedback(saved.CredentialNotice ?? "设置已保存，下次启动会自动载入。");
+    }
+
     private void ApplyDisplayPreferences()
     {
         int count = (int)recentRounds.Value;

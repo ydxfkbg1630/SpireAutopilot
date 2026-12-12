@@ -41,6 +41,9 @@ public sealed partial class GameAdapter
     internal ShopSnapshot? CurrentShop { get; private set; }
     internal string? SelectedShopCard { get; private set; }
     internal bool ShopActionPending => nativeTasks.Any(task => !task.IsCompleted);
+    internal Task<bool>? LastShopPurchase { get; private set; }
+    internal bool AtMerchantEntrance => MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext.ActiveScreenContext.Instance
+        .GetCurrentScreen() is MegaCrit.Sts2.Core.Nodes.Rooms.NMerchantRoom;
 
     private ShopSnapshot CaptureShop(NMerchantInventory inventory, Player player)
     {
@@ -73,7 +76,7 @@ public sealed partial class GameAdapter
             string name = kind == "remove" ? "删除一张卡牌" : ModelTitle(model);
             object? item = SnapshotModel(model);
             string? actionId = null;
-            string offerId = $"offer:{slot.GetInstanceId()}:{ShopObjectKey(model ?? entry)}";
+            string offerId = $"offer:{ShopObjectKey(entry)}:{ShopObjectKey(model ?? entry)}";
             bool allowed = model is not PotionModel potion || Hook.ShouldProcurePotion(player.RunState, player.Creature.CombatState, potion, player);
             if (allowed && !blocked && entry.IsStocked && price <= player.Gold &&
                 (kind != "potion" || player.HasOpenPotionSlots))
@@ -81,7 +84,7 @@ public sealed partial class GameAdapter
                 string actionKind = kind == "remove" ? "remove_card" : "purchase";
                 Add(slot, $"购买：{name}（{price} 金币）", actionKind,
                     new { cost = price, item, entryType, offerId },
-                    () => nativeTasks.Add(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry)));
+                    () => nativeTasks.Add(LastShopPurchase = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry)));
                 actionId = actionKind + ":" + slot.GetInstanceId();
             }
             offers.Add(new ShopOffer(offerId, slot.GetInstanceId(), kind, name, Text(Member(model, "Id")),
