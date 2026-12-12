@@ -1,4 +1,6 @@
-﻿using System.Runtime.InteropServices;
+﻿#if !SPIRE_AUTOPILOT_WORKSHOP
+using System.Runtime.InteropServices;
+#endif
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +15,11 @@ public sealed class AutopilotConfig
     [JsonIgnore] public string ApiKey { get; set; } = "";
     public string Model { get; set; } = "";
     public string ApiMode { get; set; } = "Responses";
+#if SPIRE_AUTOPILOT_WORKSHOP
+    [JsonIgnore] public bool UseClaudeCode { get => false; set { } }
+#else
     public bool UseClaudeCode { get; set; }
+#endif
     public bool PersistentSession { get; set; } = true;
     public int SessionMaxTurns { get; set; } = 12;
     public int SessionMaxInputBytes { get; set; } = 102400;
@@ -26,7 +32,16 @@ public sealed class AutopilotConfig
     public double DecisionDelaySeconds { get; set; } = 1;
     public double CardChoicePreviewSeconds { get; set; } = 3;
     public bool AutoCombat { get; set; } = true;
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private CombatMethod battleMethod = CombatMethod.CombatSolver;
+    public CombatMethod BattleMethod
+    {
+        get => battleMethod;
+        set => battleMethod = value == CombatMethod.ApiModel ? value : CombatMethod.CombatSolver;
+    }
+#else
     public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
+#endif
     public string[] AdvisorAllowedScopes { get; set; } = [];
     public bool ReflectAfterRun { get; set; } = true;
     public bool UseRunExperience { get; set; } = true;
@@ -51,27 +66,78 @@ public sealed class AutopilotConfig
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private string? sourcePath;
+    private string? unreadableCredential;
+    internal string? CredentialNotice { get; private set; }
+
+    internal void PreserveCredentialFrom(AutopilotConfig previous)
+    {
+        if (ApiKey.Length == 0 && BaseUrl == previous.BaseUrl)
+        {
+            unreadableCredential = previous.unreadableCredential;
+            CredentialNotice = previous.CredentialNotice;
+        }
+    }
 
     public static AutopilotConfig Load(string path)
     {
-        if (!File.Exists(path)) return new AutopilotConfig { sourcePath = path };
-        var root = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException("配置内容为空。");
-        var config = root.Deserialize<AutopilotConfig>(JsonOptions) ?? new AutopilotConfig();
+        var root = File.Exists(path)
+            ? JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException("配置内容为空。")
+            : null;
+        var config = root?.Deserialize<AutopilotConfig>(JsonOptions) ?? new AutopilotConfig();
         if (string.IsNullOrWhiteSpace(config.Strategy) || config.Strategy == PreviousDefaultStrategy)
             config.Strategy = DefaultStrategy;
         config.sourcePath = path;
-        var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
-        if (!string.IsNullOrEmpty(protectedKey)) config.ApiKey = WindowsSecret.Unprotect(protectedKey);
+        var protectedKey = root?["ApiKeyProtected"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(protectedKey))
+        {
+            try
+            {
+#if SPIRE_AUTOPILOT_WORKSHOP
+                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+                config.ApiKey = WorkshopCredential.Unprotect(protectedKey);
+#else
+                config.ApiKey = WindowsSecret.Unprotect(protectedKey);
+#endif
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or PlatformNotSupportedException)
+            {
+                config.unreadableCredential = protectedKey;
+                config.CredentialNotice = "模型设置已载入。请在当前账户重新填写 API Key 并保存。";
+            }
+        }
+#if SPIRE_AUTOPILOT_WORKSHOP
+        else if (protectedKey is null) config.ApiKey = ReadEnvironmentKey();
+#endif
         return config;
     }
 
     public void Save(string path)
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
-        root["ApiKeyProtected"] = string.IsNullOrEmpty(ApiKey) ? "" : WindowsSecret.Protect(ApiKey);
+        if (ApiKey.Length == 0) root["ApiKeyProtected"] = unreadableCredential ?? "";
+#if SPIRE_AUTOPILOT_WORKSHOP
+        else if (ApiKey == ReadEnvironmentKey()) root.Remove("ApiKeyProtected");
+        else if (OperatingSystem.IsWindows()) root["ApiKeyProtected"] = WorkshopCredential.Protect(ApiKey);
+        else throw new PlatformNotSupportedException("请将 API Key 设置为 SPIRE_AUTOPILOT_API_KEY 环境变量后启动游戏。");
+#else
+        else root["ApiKeyProtected"] = WindowsSecret.Protect(ApiKey);
+#endif
         Write(path, root);
+        if (ApiKey.Length > 0) { unreadableCredential = null; CredentialNotice = null; }
         sourcePath = path;
     }
+
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private static string ReadEnvironmentKey()
+    {
+        const string variable = "SPIRE_AUTOPILOT_API_KEY";
+        var key = Environment.GetEnvironmentVariable(variable)?.Trim();
+        if (string.IsNullOrEmpty(key) && OperatingSystem.IsWindows())
+            key = Environment.GetEnvironmentVariable(variable, EnvironmentVariableTarget.User)?.Trim();
+        return key ?? "";
+    }
+
+#endif
 
     internal void SaveDisplayPreferences(int count, bool reasons)
     {
@@ -99,9 +165,10 @@ public sealed class AutopilotConfig
     }
 }
 
-// DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
 public enum CombatMethod { CombatSolver, ApiModel, SpireAdvisor }
 
+#if !SPIRE_AUTOPILOT_WORKSHOP
+// DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
 internal static class WindowsSecret
 {
     [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Length; public IntPtr Data; }
@@ -150,3 +217,4 @@ internal static class WindowsSecret
         }
     }
 }
+#endif

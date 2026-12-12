@@ -9,14 +9,21 @@ public partial class AutopilotPanel : CanvasLayer
     private TabContainer tabs=null!;
     private VBoxContainer connection=null!;
     private Button connectionToggle=null!;
+    private Button testButton=null!;
+    private Label connectionFeedback=null!;
+    internal event Action? ConnectionEdited;
     private LineEdit url=null!,key=null!,model=null!;
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
     private OptionButton battleMethod = null!;
     private Label battleStatus = null!;
     private SpinBox recentRounds=null!;
     private TextEdit strategy=null!;
-    private SpinBox timeout=null!,delay=null!,cardPreview=null!,workerLimit=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
-    private CheckBox autoCombat=null!,fallback=null!,jsonMode=null!,lightweightDiagnostics=null!,persistentSession=null!,localActions=null!,broadcast=null!,maxSpeed=null!,reflectAfterRun=null!,useRunExperience=null!,claudeCode=null!;
+    private SpinBox timeout=null!,delay=null!,cardPreview=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
+    private CheckBox autoCombat=null!,fallback=null!,jsonMode=null!,lightweightDiagnostics=null!,persistentSession=null!,localActions=null!,broadcast=null!,maxSpeed=null!,reflectAfterRun=null!,useRunExperience=null!;
+#if !SPIRE_AUTOPILOT_WORKSHOP
+    private CheckBox claudeCode = null!;
+    private SpinBox workerLimit = null!;
+#endif
     private AutopilotConfig initial=null!;
     private SolverParametersPanel solverParameters=null!;
     private Action<AutopilotConfig> save=null!;
@@ -31,7 +38,7 @@ public partial class AutopilotPanel : CanvasLayer
         var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
         var header=new HBoxContainer();root.AddChild(header);var title=new Label{Text="尖塔领航",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};title.AddThemeFontSizeOverride("font_size",23);header.AddChild(title);var close=new Button{Text="收起 F8"};close.Pressed+=body.Hide;header.AddChild(close);
         status=Wrap("就绪");status.MaxLinesVisible=2;root.AddChild(status);
-        var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetStatus(ex.Message,false);}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
+        var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetConnectionFeedback("保存设置时出错：" + ex.Message);status.Text=connectionFeedback.Text;}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
         tabs=new TabContainer{CustomMinimumSize=new(540,450),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};root.AddChild(tabs);
         var live = Page("直播");
         var runModeRow = Row(live, "领航模式");
@@ -56,8 +63,13 @@ public partial class AutopilotPanel : CanvasLayer
         broadcast = Check(live, "打开设置时显示直播页", config.BroadcastMode);
         Section(live, "游戏操作");
         autoCombat = Check(live, "自动战斗", config.AutoCombat);
+#if SPIRE_AUTOPILOT_WORKSHOP
+        battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver（内置）", "我的 API 模型"],
+            config.BattleMethod == CombatMethod.ApiModel ? 1 : 0);
+#else
         battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver（内置）", "我的 API 模型", "SpireAdvisor"],
             Math.Clamp((int)config.BattleMethod, 0, 2));
+#endif
         battleStatus = Wrap("");
         battleStatus.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
         live.AddChild(battleStatus);
@@ -75,16 +87,129 @@ public partial class AutopilotPanel : CanvasLayer
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
         var models=Page("模型");model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
-        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,"API Key · Windows 账户加密保存",config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};var testButton=new Button{Text="测试连接"};testButton.Pressed+=async()=>await test();models.AddChild(testButton);
-        models.AddChild(new HSeparator());models.AddChild(new Label{Text="经验总结"});reflectAfterRun=Check(models,"每局更新经验总结",config.ReflectAfterRun);useRunExperience=Check(models,"决策时参考经验",config.UseRunExperience);models.AddChild(Wrap("每局结束后在后台更新同一份经验总结，记录路线、事件、商店、奖励和构筑。"));var experienceFolder=new Button{Text="打开经验目录"};experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
-        var advanced=Page("高级");persistentSession=Check(advanced,"持续会话（复用历史前缀）",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"扩展场景使用原生按钮语义",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);advanced.AddChild(new HSeparator());advanced.AddChild(new Label{Text="本次请求详情"});usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
-        var inspectContext=new Button{Text="查看本次模型上下文"};inspectContext.Pressed+=()=>{string path=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_model_context.json");if(System.IO.File.Exists(path))OS.ShellOpen(path);else SetStatus("下次模型请求后可查看上下文",false);};advanced.AddChild(inspectContext);
+        connectionToggle = new Button { Text = "展开连接设置" };
+        models.AddChild(connectionToggle);
+        connection = new VBoxContainer();
+        models.AddChild(connection);
+        url = Field(connection, "接口地址", config.BaseUrl, "https://api.openai.com/v1");
+        key = Field(connection, "API Key · Windows 账户加密保存", config.ApiKey, "sk-…");
+        key.Secret = true;
+        connection.AddChild(new Label { Text = "协议" });
+        mode = new OptionButton();
+        mode.AddItem("Responses");
+        mode.AddItem("Chat Completions");
+        mode.Select(config.ApiMode == "Responses" ? 0 : 1);
+        connection.AddChild(mode);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        claudeCode = Check(connection, "通过本机 Claude Code 连接", config.UseClaudeCode);
+#endif
+        connection.Hide();
+        connectionToggle.Pressed += () =>
+        {
+            connection.Visible = !connection.Visible;
+            connectionToggle.Text = connection.Visible ? "收起连接设置" : "展开连接设置";
+        };
+        testButton = new Button { Text = "测试连接" };
+        testButton.Pressed += async () => await test();
+        models.AddChild(testButton);
+        connectionFeedback = Wrap(config.CredentialNotice ?? "");
+        connectionFeedback.Visible = connectionFeedback.Text.Length > 0;
+        models.AddChild(connectionFeedback);
+        void ConnectionChanged()
+        {
+            ConnectionEdited?.Invoke();
+            SetConnectionFeedback("连接设置有改动，点击「保存设置」后生效。");
+        }
+        model.TextChanged += _ => ConnectionChanged();
+        url.TextChanged += _ => ConnectionChanged();
+        key.TextChanged += _ => ConnectionChanged();
+        mode.ItemSelected += _ => ConnectionChanged();
+        thinking.ItemSelected += _ => ConnectionChanged();
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        claudeCode.Toggled += _ => ConnectionChanged();
+#endif
+
+        models.AddChild(new HSeparator());
+        models.AddChild(new Label { Text = "经验总结" });
+        reflectAfterRun = Check(models, "每局更新经验总结", config.ReflectAfterRun);
+        useRunExperience = Check(models, "决策时参考经验", config.UseRunExperience);
+        models.AddChild(Wrap("每局结束后在后台更新同一份经验总结，记录路线、事件、商店、奖励和构筑。"));
+#if SPIRE_AUTOPILOT_WORKSHOP
+        var experienceFolder = new Button { Text = "复制经验目录路径" };
+        experienceFolder.Pressed += () =>
+        {
+            DisplayServer.ClipboardSet(System.IO.Path.Combine(OS.GetUserDataDir(), "spire_autopilot_run_experience"));
+            SetStatus("已复制经验目录路径", false);
+        };
+#else
+        var experienceFolder = new Button { Text = "打开经验目录" };
+        experienceFolder.Pressed += () =>
+        {
+            try
+            {
+                string folder = System.IO.Path.Combine(OS.GetUserDataDir(), "spire_autopilot_run_experience");
+                System.IO.Directory.CreateDirectory(folder);
+                var result = OS.ShellOpen(folder);
+                if (result != Error.Ok) SetStatus("打开经验目录：" + result, false);
+            }
+            catch (Exception ex) { SetStatus("经验目录：" + ex.Message, false); }
+        };
+#endif
+        models.AddChild(experienceFolder);
+
+        var advanced = Page("高级");
+        persistentSession = Check(advanced, "持续会话（复用历史前缀）", config.PersistentSession);
+        jsonMode = Check(advanced, "要求标准 JSON 决策", config.UseJsonMode);
+        fallback = Check(advanced, "扩展场景使用原生按钮语义", config.AllowNativeUiFallback);
+        lightweightDiagnostics = Check(advanced, "精简求解器日志", config.LightweightSolverDiagnostics);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        workerLimit = Number(advanced, "求解器线程上限（0 跟随原设）", 0, 16, 1, config.SolverWorkerLimit);
+#endif
+        timeout = Number(advanced, "模型请求超时（秒）", 5, 300, 1, config.RequestTimeoutSeconds);
+        timeout.ValueChanged += _ => ConnectionChanged();
+        sessionTurns = Number(advanced, "会话轮数上限", 2, 32, 1, config.SessionMaxTurns);
+        sessionKilobytes = Number(advanced, "会话输入预算（KiB）", 16, 512, 16, config.SessionMaxInputBytes / 1024d);
+        sessionRatio = Number(advanced, "历史长度 / 当前完整局面", 1.25, 4, .25, config.SessionMaxHistoryRatio);
+        advanced.AddChild(new HSeparator());
+        advanced.AddChild(new Label { Text = "本次请求详情" });
+        usageDetails = Wrap("等待请求");
+        advanced.AddChild(usageDetails);
+#if SPIRE_AUTOPILOT_WORKSHOP
+        var inspectContext = new Button { Text = "复制模型上下文文件路径" };
+        inspectContext.Pressed += () =>
+        {
+            DisplayServer.ClipboardSet(System.IO.Path.Combine(OS.GetUserDataDir(), "spire_autopilot_model_context.json"));
+            SetStatus("已复制模型上下文文件路径", false);
+        };
+#else
+        var inspectContext = new Button { Text = "查看本次模型上下文" };
+        inspectContext.Pressed += () =>
+        {
+            string path = System.IO.Path.Combine(OS.GetUserDataDir(), "spire_autopilot_model_context.json");
+            if (System.IO.File.Exists(path)) OS.ShellOpen(path);
+            else SetStatus("下次模型请求后可查看上下文", false);
+        };
+#endif
+        advanced.AddChild(inspectContext);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
     }
     private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+    internal void SetConnectionFeedback(string message, bool testing = false)
+    {
+        connectionFeedback.Text = message;
+        connectionFeedback.Visible = message.Length > 0;
+        testButton.Disabled = testing;
+    }
+
+    internal void AcceptSavedConfig(AutopilotConfig saved)
+    {
+        initial = saved;
+        SetConnectionFeedback(saved.CredentialNotice ?? "设置已保存，下次启动会自动载入。");
+    }
+
     private void ApplyDisplayPreferences()
     {
         int count = (int)recentRounds.Value;
@@ -119,17 +244,56 @@ public partial class AutopilotPanel : CanvasLayer
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(new Label{Text=title});var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
     private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed};parent.AddChild(box);return box;}
     private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=new HBoxContainer();parent.AddChild(row);row.AddChild(new Label{Text=title,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill});var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
-    public AutopilotConfig ReadConfig()=>new(){BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    public AutopilotConfig ReadConfig() => new()
+    {
+        BaseUrl = url.Text.Trim(),
+        ApiKey = key.Text.Trim(),
+        Model = model.Text.Trim(),
+        ApiMode = mode.Selected == 0 ? "Responses" : "ChatCompletions",
+        AdvisorMode = navigationMode.Selected == 1,
+        BattleMethod = (CombatMethod)battleMethod.Selected,
+        RecentDecisionCount = (int)recentRounds.Value,
+        ShowDecisionReasons = decisionFormat.Selected == 0,
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        UseClaudeCode = claudeCode.ButtonPressed,
+        SolverWorkerLimit = (int)workerLimit.Value,
+#endif
+        PersistentSession = persistentSession.ButtonPressed,
+        SessionMaxTurns = (int)sessionTurns.Value,
+        SessionMaxInputBytes = (int)sessionKilobytes.Value * 1024,
+        SessionMaxHistoryRatio = sessionRatio.Value,
+        LocalMechanicalActions = localActions.ButtonPressed,
+        Strategy = strategy.Text.Trim(),
+        RequestTimeoutSeconds = (int)timeout.Value,
+        DecisionDelaySeconds = delay.Value,
+        CardChoicePreviewSeconds = cardPreview.Value,
+        AutoCombat = autoCombat.ButtonPressed,
+        ReflectAfterRun = reflectAfterRun.ButtonPressed,
+        UseRunExperience = useRunExperience.ButtonPressed,
+        SolverMaxSpeed = maxSpeed.ButtonPressed,
+        BroadcastMode = broadcast.ButtonPressed,
+        LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,
+        AllowNativeUiFallback = fallback.ButtonPressed,
+        Temperature = initial.Temperature,
+        ThinkingEnabled = thinking.Selected == 0 ? null : thinking.Selected == 1,
+        UseJsonMode = jsonMode.ButtonPressed,
+    };
     internal event Action? ResetAdvisorPermissions;
-    internal Func<string>? ReadSpireAdvisorStatus { get; set; }
     internal void SetApproval(string text, Action<ApprovalChoice>? answer) => monitor.SetApproval(text, answer);
+#if SPIRE_AUTOPILOT_WORKSHOP
+    internal void RefreshBattleStatus() => SetBattleStatus("");
+#else
+    internal Func<string>? ReadSpireAdvisorStatus { get; set; }
     internal void RefreshBattleStatus() => SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
+#endif
     private void SetBattleStatus(string status)
     {
         var hint = battleMethod.Selected switch
         {
             1 => "按回合规划出牌，默认参考农神实战。此模式可能大幅增加 API 用量和费用。",
+#if !SPIRE_AUTOPILOT_WORKSHOP
             2 => string.IsNullOrEmpty(status) ? "默认使用内置 SpireAdvisor，在本机运行。" : status,
+#endif
             _ => "使用领航内置的战斗求解器。"
         };
         if (battleStatus.Text != hint) battleStatus.Text = hint;

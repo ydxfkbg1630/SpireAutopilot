@@ -7,7 +7,10 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.24</Version>
+    <Version Condition="'$(SpireWorkshopBuild)' != 'true'">0.5.26</Version>
+    <Version Condition="'$(SpireWorkshopBuild)' == 'true'">0.5.26</Version>
+    <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
+    <GodotDisabledSourceGenerators Condition="'$(SpireWorkshopBuild)' == 'true'">GodotPluginsInitializer</GodotDisabledSourceGenerators>
     <EnableDiagnostics Condition="'$(EnableDiagnostics)' == ''">false</EnableDiagnostics>
     <DefineConstants Condition="'$(EnableDiagnostics)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
@@ -16,6 +19,7 @@
     <EmbeddedResource Include="../assets/dsh-pet/*" LogicalName="SpireAutopilot.DshPet.%(Filename)%(Extension)" />
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="*Probe.cs;CompatibilityFactEvidence.cs" Condition="'$(EnableDiagnostics)' != 'true'" />
+    <Compile Remove="SpireAdvisorBridge.cs;ClaudeCodeTransport.cs;SolverMemoryGuard.cs;SolverThroughput.cs" Condition="'$(SpireWorkshopBuild)' == 'true'" />
     <Reference Include="sts2" HintPath="$(GameData)/sts2.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(GameData)/0Harmony.dll" Private="false" />
     <Reference Include="GodotSharp" HintPath="$(GameData)/GodotSharp.dll" Private="false" />

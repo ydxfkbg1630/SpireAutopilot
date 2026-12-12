@@ -37,7 +37,14 @@ public sealed partial class GameAdapter
     private object CaptureRestSite(Node scene, Player player)
     {
         var options = new List<RestOption>();
-        foreach (var button in Walk(scene).OfType<NRestSiteButton>().Where(b => Enabled(b) && b.Option.IsEnabled))
+        var buttons = Walk(scene).OfType<NRestSiteButton>().Where(LiveVisible).ToArray();
+        if (buttons.Any(b => Member(b, "_executingOption") is true))
+        {
+            selectionWaiting = true;
+            Status = "等待休息点选项结算。";
+            return new { resolving = true };
+        }
+        foreach (var button in buttons.Where(b => Enabled(b) && b.Option.IsEnabled && Member(b, "_isUnclickable") is not true))
         {
             var option = button.Option;
             var entry = new RestOption("rest:" + button.GetInstanceId(), option.OptionId, Text(option.Title),
@@ -46,9 +53,16 @@ public sealed partial class GameAdapter
             Add(button, entry.Name, "rest", new { option = entry.OptionId, description = entry.Description }, () => Click(button));
         }
         AddProgressButtons(scene);
+        if (actions.Count == 0)
+        {
+            selectionWaiting = true;
+            Status = "等待休息点按钮就绪。";
+        }
         if (RestVisit is not { } visit || !options.Any(option => option.OpensUpgrade))
             return new { restOptions = options };
 
+        if (actions.FirstOrDefault(action => action.Kind == "continue") is { } proceed)
+            options.Add(new RestOption(proceed.Id, "PROCEED", proceed.Label, "结束本次休息并返回地图", false));
         return CurrentUpgrade = new UpgradeSnapshot(visit, options, UpgradeCandidates(player, player.Deck.Cards),
             1, [], false, null);
     }
@@ -59,6 +73,11 @@ public sealed partial class GameAdapter
         var candidates = UpgradeCandidates(player, Items(Member(screen, "_cards")).OfType<CardModel>());
         // The native upgrade screen opens its confirmation at MaxSelect, including multi-card effects.
         int required = Member(prefs, "MaxSelect") is int count ? count : 0;
+        if (!preview && candidates.Count > 0 && actions.All(action => action.Kind != "select_card"))
+        {
+            selectionWaiting = true;
+            Status = "等候升级卡牌就绪。";
+        }
         return CurrentUpgrade = new UpgradeSnapshot("upgrade:" + screen.GetInstanceId(), [], candidates, required,
             selected.Select(ShopObjectKey).ToArray(), preview, preview ? null :
                 actions.FirstOrDefault(action => action.Kind == "cancel_selection")?.Id);

@@ -11,10 +11,6 @@ internal static class ClaudeCodeTransport
     private const int MaximumCliOutput = 2 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    internal static bool IsBalanceError(string message) =>
-        new[] { "预扣费额度", "余额不足", "额度不足", "insufficient balance", "credit balance", "insufficient_quota" }
-            .Any(term => message.Contains(term, StringComparison.OrdinalIgnoreCase));
-
     internal static (string System, string Prompt) PromptParts(Dictionary<string, object?> request)
     {
         var input = JsonSerializer.SerializeToElement(request["input"]);
@@ -140,7 +136,7 @@ internal static class ClaudeCodeTransport
 
     internal static Exception ClassifyError(string message)
     {
-        if (IsBalanceError(message)) return new ProviderConfigurationException("Claude 网关余额低于请求预扣额。请补充余额后继续。");
+        if (ProviderClient.IsBalanceError(message)) return new ProviderConfigurationException("Claude 网关余额低于请求预扣额。请补充余额后继续。");
         if (message.Contains("429", StringComparison.Ordinal) || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
             return new ProviderTransientException("Claude 接口限流。", 429);
         if (message.Contains("403", StringComparison.Ordinal) || message.Contains("401", StringComparison.Ordinal)

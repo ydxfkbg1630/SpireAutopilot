@@ -1,4 +1,5 @@
 ﻿using System.Security.Cryptography;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Godot;
@@ -17,6 +18,7 @@ using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
@@ -153,13 +155,21 @@ public sealed partial class GameAdapter
         {
             extra = CaptureShop(inventory, player);
         }
-        else if (Walk(scene).OfType<NEventOptionButton>().Any() || sceneType == "NEventRoom")
+        else if (scene is NMerchantRoom merchantRoom)
         {
-            extra = CaptureEvent(scene);
+            var merchant = merchantRoom.MerchantButton;
+            if (Enabled(merchant))
+                Add(merchant, "查看商店商品", "open_shop", null, merchantRoom.OpenInventory);
+            AddProgressButtons(scene);
+            extra = new { text = VisibleTexts(scene) };
         }
-        else if (sceneType == "NRestSiteRoom")
+        else if (scene is NRestSiteRoom)
         {
             extra = CaptureRestSite(scene, player);
+        }
+        else if (sceneType == "NEventRoom" || Walk(scene).OfType<NEventOptionButton>().Any(LiveVisible))
+        {
+            extra = CaptureEvent(scene);
         }
         else
         {
@@ -291,6 +301,25 @@ public sealed partial class GameAdapter
                     if (scene is NCardGridSelectionScreen && grid != null) grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
                     else holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 });
+            }
+            // A large deck has native holders for only the visible rows. The same
+            // selection callback accepts any card in the grid's filtered list.
+            if (scene is NDeckCardSelectScreen or NDeckUpgradeSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen &&
+                grid != null && actions.Any(action => action.Kind == "select_card"))
+            {
+                var displayed = holders.Select(holder => holder.CardModel).ToHashSet(ReferenceEqualityComparer.Instance);
+                var pick = scene.GetType().GetMethod("OnCardClicked", BindingFlags.NonPublic | BindingFlags.Instance,
+                    null, [typeof(CardModel)], null);
+                if (pick != null)
+                    foreach (var card in grid.SortedCards.Where(card => !displayed.Contains(card)))
+                    {
+                        bool isSelected = selected.Contains(card);
+                        string key = ShopObjectKey(card);
+                        var details = new ShopCardChoice(SnapshotCard(card), isSelected, key);
+                        string id = $"select_card:{grid.GetInstanceId()}:{key}";
+                        actions.Add(new LegalAction(id, (isSelected ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", details));
+                        dispatch[id] = () => pick.Invoke(scene, [card]);
+                    }
             }
         }
         foreach (var button in Walk(selectionScope).OfType<NClickableControl>().Where(Enabled))

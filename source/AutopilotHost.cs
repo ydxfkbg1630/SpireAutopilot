@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Godot;
 
@@ -21,7 +21,9 @@ public partial class AutopilotHost : Node
     private string? lastJournalError;
     private double nextJournalWrite;
     private readonly CombatBridge combat = new();
+#if !SPIRE_AUTOPILOT_WORKSHOP
     private readonly SpireAdvisorBridge spireAdvisor = new();
+#endif
     private readonly GameAdapter game = new();
     private readonly ProviderClient battleProvider = new();
     private ApiCombatSession apiCombat = null!;
@@ -54,7 +56,11 @@ public partial class AutopilotHost : Node
     private double lastActionTime;
     private string? retryToken;
     private int retryCount;
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot_workshop.json");
+#else
     private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot.json");
+#endif
     public override void _Ready()
     {
         try { config = AutopilotConfig.Load(ConfigPath); }
@@ -80,12 +86,17 @@ public partial class AutopilotHost : Node
         panel = new AutopilotPanel();
         AddChild(panel);
         panel.Initialize(config, SaveConfig, Toggle, TestConnection);
+        panel.ConnectionEdited += CancelConnectionTest;
         panel.ResetAdvisorPermissions += ResetPermissions;
         panel.ChatAsked += AskChatAsync;
         panel.ChatCleared += ClearChat;
         panel.ChatAdopted += AdoptChatProposal;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         panel.ReadSpireAdvisorStatus = () => spireAdvisor.Status;
+#endif
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
+#endif
         panel.RefreshBattleStatus();
         combat.SetAutomaticDeploymentAllowed(false);
         combat.PlayerCombatAction += RecordPlayerCombatAction;
@@ -163,27 +174,39 @@ public partial class AutopilotHost : Node
     private void SaveModelContext(JsonObject receipt)
     {
         string path = Path.Combine(OS.GetUserDataDir(), "spire_autopilot_model_context.json");
-        string temporary = path + ".tmp";
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, Redact(receipt.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
             File.Move(temporary, path, true);
         }
-        catch (IOException error) { GD.PrintErr("[SpireAutopilot] Context receipt: " + error.GetType().Name); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            GD.PrintErr("[SpireAutopilot] Context receipt: " + error.GetType().Name);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private void SaveConfig(AutopilotConfig value)
     {
         value.AdvisorAllowedScopes = AllowedScopes;
+        value.PreserveCredentialFrom(config);
         value.Save(ConfigPath);
+        CancelConnectionTest();
+        panel.AcceptSavedConfig(value);
         bool resume = enabled;
         Pause("设置已保存");
         provider.ResetSession();
         decisionContext.Reset();
         OnReflectionSettingsChanged(config, value);
         config = value;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
+#endif
         ClearChat();
         advisedToken = null;
         if (resume) EnableDefault();
@@ -191,7 +214,17 @@ public partial class AutopilotHost : Node
     private void Toggle()
     {
         if (enabled) { Pause("已暂停，可手动操作；F9 继续。"); return; }
-        try { var next = panel.ReadConfig(); next.AdvisorAllowedScopes = AllowedScopes; next.Save(ConfigPath); config = next; }
+        try
+        {
+            var next = panel.ReadConfig();
+            next.AdvisorAllowedScopes = AllowedScopes;
+            next.PreserveCredentialFrom(config);
+            next.Save(ConfigPath);
+            CancelConnectionTest();
+            panel.AcceptSavedConfig(next);
+            OnReflectionSettingsChanged(config, next);
+            config = next;
+        }
         catch (Exception ex) { SetStatus("配置保存失败：" + ex.Message); return; }
         if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel)
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
@@ -212,6 +245,7 @@ public partial class AutopilotHost : Node
     }
     private void Pause(string reason)
     {
+        Record("领航暂停 · " + reason);
         enabled = false;
         generation++;
         bool cancelled = modelThinking;
@@ -225,7 +259,9 @@ public partial class AutopilotHost : Node
         game.StopObservingPlayerChoice();
         solverBattle = null;
         combat.PauseOwnedAutomation();
+#if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
+#endif
         apiCombat.Reset();
         combatAdviceKey = null;
         combatEntry = 0;
@@ -339,7 +375,14 @@ public partial class AutopilotHost : Node
         combat.SetAutomaticDeploymentAllowed(!config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
         if (!config.AutoCombat || !game.InCombat)
         {
-            if (solverBattle != null) { combat.PauseOwnedAutomation(); spireAdvisor.Reset(); apiCombat.Reset(); }
+            if (solverBattle != null)
+            {
+                combat.PauseOwnedAutomation();
+#if !SPIRE_AUTOPILOT_WORKSHOP
+                spireAdvisor.Reset();
+#endif
+                apiCombat.Reset();
+            }
             solverBattle = null;
             combatAdviceKey = null;
             combatEntry = 0;
@@ -361,6 +404,7 @@ public partial class AutopilotHost : Node
                 ClearApproval();
             return;
         }
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor)
         {
             var suggestion = spireAdvisor.Update();
@@ -378,6 +422,7 @@ public partial class AutopilotHost : Node
             else if (currentProposal?.Key.StartsWith("combat:spireadvisor:", StringComparison.Ordinal) == true) ClearApproval();
             return;
         }
+#endif
         if (config.AdvisorMode)
         {
             var advice = combat.UpdateAdvice();
@@ -423,7 +468,9 @@ public partial class AutopilotHost : Node
             var progress = config.BattleMethod switch
             {
                 CombatMethod.ApiModel => apiCombat.Progress,
+#if !SPIRE_AUTOPILOT_WORKSHOP
                 CombatMethod.SpireAdvisor => spireAdvisor.Progress,
+#endif
                 _ => combat.GetProgress()
             };
             panel.SetSolverProgress(progress);
@@ -463,36 +510,39 @@ public partial class AutopilotHost : Node
         // Only scene/action labels are logged. Provider request headers and credentials stay private.
         GD.Print("[SpireAutopilot] " + text);
     }
+    private CancellationTokenSource? connectionTest;
+
+    private void CancelConnectionTest()
+    {
+        var previous = connectionTest;
+        connectionTest = null;
+        previous?.Cancel();
+    }
+
     private async Task TestConnection()
     {
-        if (busy) return;
-        busy = true;
-        long testGeneration = generation;
+        CancelConnectionTest();
         using var cts = new CancellationTokenSource();
-        pending = cts;
+        connectionTest = cts;
+        var candidate = panel.ReadConfig();
+        panel.SetConnectionFeedback("正在测试模型连接…", testing: true);
         try
         {
-            var candidate = panel.ReadConfig();
-            BeginCurrent("连接", "正在测试模型", "connection:" + clock);
-            SetStatus("正在测试模型连接…");
             string result = await provider.TestAsync(candidate, cts.Token);
-            if (!exiting && generation == testGeneration)
-            {
-                string safeResult = string.IsNullOrEmpty(candidate.ApiKey) ? result : result.Replace(candidate.ApiKey, "[密钥已隐藏]");
-                SetStatus(safeResult);
-                BeginCurrent("连接", "连接成功", "connection-result:" + clock);
-                panel.SetCurrentDetails(safeResult);
-            }
+            if (ReferenceEquals(connectionTest, cts) && !exiting)
+                panel.SetConnectionFeedback(result + "。点击「保存设置」应用当前配置。");
         }
-        catch (OperationCanceledException)
-        {
-            if (!exiting && generation == testGeneration) { BeginCurrent("连接", "连接测试已取消", "connection-cancelled"); SetStatus("连接测试已取消。"); }
-        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!exiting && generation == testGeneration) { BeginCurrent("连接", "请检查连接设置", "connection-error:" + clock); panel.SetCurrentDetails(Redact(ex.Message)); SetStatus("连接测试：" + ex.Message); }
+            if (ReferenceEquals(connectionTest, cts) && !exiting)
+            {
+                string message = string.IsNullOrEmpty(candidate.ApiKey) ? ex.Message
+                    : ex.Message.Replace(candidate.ApiKey, "[密钥已隐藏]", StringComparison.Ordinal);
+                panel.SetConnectionFeedback("连接测试：" + Redact(message));
+            }
         }
-        finally { pending = null; busy = false; }
+        finally { if (ReferenceEquals(connectionTest, cts)) connectionTest = null; }
     }
     private async Task TickAsync()
     {
@@ -518,7 +568,9 @@ public partial class AutopilotHost : Node
                     : config.BattleMethod switch
                     {
                         CombatMethod.ApiModel => apiCombat.Progress.Phase,
+#if !SPIRE_AUTOPILOT_WORKSHOP
                         CombatMethod.SpireAdvisor => spireAdvisor.Progress.Phase,
+#endif
                         _ => combat.Status
                     });
                 return;
@@ -839,13 +891,16 @@ public partial class AutopilotHost : Node
     public override void _ExitTree()
     {
         exiting = true;
+        CancelConnectionTest();
         combat.PlayerCombatAction -= RecordPlayerCombatAction;
         journal?.Flush();
         ClearChat();
         chatProvider.Dispose();
         shopProvider.Dispose();
         upgradeProvider.Dispose();
+#if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
+#endif
         apiCombat.Dispose();
         battleProvider.Dispose();
         generation++;

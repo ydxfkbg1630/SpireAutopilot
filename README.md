@@ -2,13 +2,13 @@
 
 # 尖塔全程领航 · SpireAutopilot
 
-让《杀戮尖塔 2》的单人爬塔自动进行。战斗默认由内置 SpireAdvisor 接管，模型负责地图、事件、奖励、商店、休息与选牌。每局结束后更新同一份经验总结。
+让《杀戮尖塔 2》的单人爬塔自动进行。模型读取牌组、遗物、血量和地图，为你规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。战斗交给内置引擎，每局结束后更新同一份爬塔经验。
 
 [订阅创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [下载发布版](https://github.com/ydxfkbg1630/SpireAutopilot/releases) · [更新记录](CHANGELOG.md)
 
 ## 开始使用
 
-本版适配 Windows 原版单人游戏 **v0.115.0（Steam 公开测试分支）**。SpireAdvisor、六名原版角色的权重以及 CombatSolver 随领航一同安装。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
+**领航 0.5.26 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** 工坊订阅版内置 CombatSolver。GitHub 与玩家动力的完整版另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
 
 1. 在工坊订阅并启用[尖塔全程领航](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748)。此前为领航安装的独立求解器可在模组列表中停用。手动安装时，将 ZIP 内的 `SpireAutopilot` 文件夹放入游戏的 `mods/`。
 2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。
@@ -19,7 +19,7 @@ SpireAdvisor 在本机运行。地图、事件等局外决策及「我的 API �
 
 新版东尼算法动态牌和 Limitless 战斗规则仍在适配。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
 
-如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。按网关账户的额度计费；也可直接使用支持 Responses 的 Claude 网关。
+在 GitHub 或玩家动力完整版中，如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。按网关账户的额度计费；也可直接使用支持 Responses 的 Claude 网关。
 
 ## 领航与显示
 
@@ -41,8 +41,8 @@ SpireAdvisor 在本机运行。地图、事件等局外决策及「我的 API �
 
 在 **F8 → 直播 → 战斗方式** 选择战斗来源。
 
-- **SpireAdvisor（默认）** 在本机使用原版角色的对应权重，决策和操作进度显示在领航窗口。
-- **CombatSolver** 随领航安装，由求解器计算并执行出牌路线。
+- **SpireAdvisor（完整版默认）** 在本机使用原版角色的对应权重，决策和操作进度显示在领航窗口。
+- **CombatSolver（工坊版默认）** 随领航安装，由求解器计算并执行出牌路线。
 - **我的 API 模型** 每回合读取牌堆、药水、遗物和双方状态，一次规划出牌、目标及结算时的选牌。沿用整局模型策略。此模式可能大幅增加 API 用量和费用。
 
 ## 经验与策略
@@ -51,7 +51,7 @@ SpireAdvisor 在本机运行。地图、事件等局外决策及「我的 API �
 
 每局结算后，模型结合本局结果修订同一份 `experience.md`，供后续游戏参考。
 
-「模型」页提供「每局更新经验总结」「决策时参考经验」开关，以及「打开经验目录」按钮。经验更新也会产生模型调用。
+「模型」页提供「每局更新经验总结」「决策时参考经验」开关，以及经验目录入口。经验更新也会产生模型调用。
 
 ## 求解器设置
 
@@ -61,7 +61,7 @@ F8 →「求解器」集中管理 CombatSolver 参数，可按名称或分类查
 
 ## 数据与支持
 
-API Key 使用当前 Windows 账户加密保存。配置和经验保存在游戏用户数据目录，个人接口信息由玩家在本地填写。
+在 F8 点击「保存设置」后，领航使用当前 Windows 账户加密保存 API Key。两个发行渠道分别保存连接设置。首次切换渠道时，在该渠道填写并保存一次即可。工坊版也支持沿用此前配置的 `SPIRE_AUTOPILOT_API_KEY` 环境变量。配置和经验位于游戏用户数据目录。
 
 遇到兼容或运行问题，可在 [GitHub Issues](https://github.com/ydxfkbg1630/SpireAutopilot/issues) 提交游戏与模组版本、复现步骤和脱敏错误摘要。
 

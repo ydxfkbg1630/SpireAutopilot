@@ -70,7 +70,7 @@ public partial class AutopilotHost
         {
             if (!RunUpgradeAction(frame, first, active.Reason))
             {
-                ReturnUpgradeToPlayer(snapshot.Scope, "局面已更新 · 由你操作");
+                ReplanUpgrade("局面已更新，重新读取升级选项");
                 return;
             }
             if (proposal.Plan.CancelActionId != null)
@@ -86,9 +86,18 @@ public partial class AutopilotHost
 
     private void CancelApprovedUpgrade()
     {
-        if (approvedUpgrade is { } active) manualUpgradeScope = active.Rest ?? active.Selection;
+        manualUpgradeScope = null;
         proposedUpgrade = null;
         approvedUpgrade = null;
+    }
+
+    private void ReplanUpgrade(string reason)
+    {
+        CancelApprovedUpgrade();
+        ClearApproval();
+        game.StopObservingPlayerChoice();
+        FinishEntry(reason);
+        SetStatus(reason);
     }
 
     private void ReturnUpgradeToPlayer(string? scope, string reason)
@@ -107,7 +116,7 @@ public partial class AutopilotHost
         var current = game.CurrentUpgrade;
         string? rest = frame.Scene == "NMapScreen" ? null : game.RestVisit;
         if (proposedUpgrade is { } proposal && proposal.Token != frame.Token)
-            ReturnUpgradeToPlayer(proposal.SceneScope, "局面已更新 · 由你操作");
+            ReplanUpgrade("局面已更新，重新读取升级选项");
         if (manualUpgradeScope != null)
         {
             if (manualUpgradeScope == current?.Scope ||
@@ -124,27 +133,24 @@ public partial class AutopilotHost
             return true;
         }
 
-        // A rest-site's native continue arrow only appears after the option has resolved.
-        if (active.Rest != null && active.Rest == rest && frame.Scene == "NRestSiteRoom" &&
-            frame.Actions is [{ Kind: "continue" } proceed] &&
-            (!active.Plan.OpensUpgrade || active.Confirmed && game.UpgradeLevelsIncreased(active.Plan.Cards)))
+        bool upgraded = active.Confirmed && game.UpgradeLevelsIncreased(active.Plan.Cards);
+        if (active.Rest != null && active.Rest == rest && frame.Scene == "NRestSiteRoom")
         {
-            if (RunUpgradeAction(frame, proceed.Id, active.Reason))
+            if (active.Plan.OpensUpgrade && !upgraded && current == null &&
+                frame.Actions.All(action => action.Kind != "continue")) return true;
+            if (frame.Actions is [{ Kind: "continue" } proceed])
             {
-                approvedUpgrade = null;
-                FinishEntry(active.Plan.OpensUpgrade ? "升级完成" : "休息点已完成");
+                if (RunUpgradeAction(frame, proceed.Id, active.Reason))
+                {
+                    approvedUpgrade = null;
+                    FinishEntry(upgraded ? "升级完成" : "休息点已完成");
+                }
+                return true;
             }
-            return true;
         }
 
-        bool upgraded = active.Confirmed && game.UpgradeLevelsIncreased(active.Plan.Cards);
-        if (active.Plan.OpensUpgrade && !upgraded)
-        {
-            ReturnUpgradeToPlayer(active.Rest, "升级流程已变化 · 由你操作");
-            return active.Rest != null && active.Rest == rest && frame.Scene == "NRestSiteRoom";
-        }
         approvedUpgrade = null;
-        FinishEntry(upgraded ? "升级完成" : "休息点选项已执行");
+        FinishEntry(upgraded ? "升级完成" : active.Rest != null ? "休息点选项已执行" : "重新读取当前选项");
         return false;
     }
 
@@ -155,7 +161,7 @@ public partial class AutopilotHost
             !active.Plan.Cards.All(target => current.Candidates.Any(card =>
                 card.CardKey == target.CardKey && card.UpgradeLevel == target.UpgradeLevel)))
         {
-            ReturnUpgradeToPlayer(active.Rest ?? active.Selection, "升级目标已更新 · 由你操作");
+            ReplanUpgrade("升级目标已更新，按当前牌组重新规划");
             return;
         }
         var next = active.Plan.Cards.FirstOrDefault(card => !active.Selected.Contains(card.CardKey));
@@ -164,7 +170,7 @@ public partial class AutopilotHost
             var pick = frame.Actions.FirstOrDefault(action =>
                 action.Details is ShopCardChoice { selected: false } choice && choice.cardKey == next.CardKey);
             if (pick == null)
-                ReturnUpgradeToPlayer(active.Rest ?? active.Selection, "升级目标已变化 · 由你操作");
+                ReplanUpgrade("升级目标已变化，按当前选牌重新规划");
             else if (RunUpgradeAction(frame, pick.Id, active.Reason))
                 active.Selected.Add(next.CardKey);
         }

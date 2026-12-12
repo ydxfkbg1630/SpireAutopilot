@@ -111,6 +111,9 @@ await Test("endpoint roots and full endpoints", () =>
         Check(ProviderClient.BuildEndpoint(input, false).AbsoluteUri == "https://example.test/v1/chat/completions", input);
         Check(ProviderClient.BuildEndpoint(input, true).AbsoluteUri == "https://example.test/v1/responses", input);
     }
+    Check(ProviderClient.BuildEndpoint("https://api.deepseek.com", true).AbsolutePath == "/responses", "DeepSeek official root");
+    Check(ProviderClient.BuildEndpoint("https://example.test/responses", true).AbsolutePath == "/responses", "explicit root endpoint");
+    Check(ProviderClient.BuildEndpoint("https://example.test", true).AbsolutePath == "/v1/responses", "generic gateway root");
     Check(ProviderClient.BuildEndpoint("http://localhost:8080/proxy/v2", false).AbsolutePath == "/proxy/v2/chat/completions", "custom prefix");
     return Task.CompletedTask;
 });
@@ -157,6 +160,26 @@ await Test("Responses request and nested output_text", async () =>
     Check((await client.DecideAsync(config, Frame(), CancellationToken.None)).ActionId == "map:2", "response decision");
 });
 
+await Test("JSON mode instructs each actual user turn including a server continuation", async () =>
+{
+    var config = Config(); config.ApiMode = "Responses"; config.UseJsonMode = true;
+    config.BaseUrl = "https://api.openai.com/v1"; config.PersistentSession = true;
+    int calls = 0;
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var root = body.RootElement;
+        Check(root.GetProperty("text").GetProperty("format").GetProperty("type").GetString() == "json_object", "format");
+        var last = root.GetProperty("input").EnumerateArray().Last();
+        Check(last.GetProperty("role").GetString() == "user" && last.GetProperty("content").GetString()!.Contains("Return JSON."), "JSON instruction in actual latest input");
+        if (++calls == 2) Check(root.GetProperty("previous_response_id").GetString() == "resp1", "continuation");
+        return JsonResponse(new { id = "resp" + calls, output_text = "{\"actionId\":\"map:1\"}" });
+    }));
+    using var client = new ProviderClient(http);
+    await client.DecideAsync(config, Frame(), CancellationToken.None);
+    await client.DecideAsync(config, Frame(), CancellationToken.None);
+});
+
 await Test("Responses event stream uses the completed envelope and its usage", async () =>
 {
     var config = Config(); config.ApiMode = "Responses";
@@ -174,7 +197,7 @@ await Test("Responses event stream uses the completed envelope and its usage", a
         """;
     using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
     {
-        Content = new StringContent(stream.Replace("\n", "\r\n", StringComparison.Ordinal), Encoding.UTF8, "text/event-stream")
+        Content = new StringContent(stream.ReplaceLineEndings("\r\n"), Encoding.UTF8, "text/event-stream")
     })));
     using var client = new ProviderClient(http);
     var result = await client.DecideAsync(config, Frame(), CancellationToken.None);

@@ -76,14 +76,43 @@ queued = new RunExperienceStore(queuedDirectory);
 queued.BeginRun("second-active", new { hp = 1 });
 var oldest = queued.CreateReflectionFrame(new { result = "victory", floor = 50 })!;
 Check(oldest.Token == firstPending.Token, "older pending reflection survives new finished run and restart");
+var schedule = new RunReflectionSchedule();
+schedule.Queue();
+Check(schedule.TryStart(100), "first finished run schedules an immediate reflection");
+schedule.Complete(100, saved: false, retryable: true);
+schedule.Queue();
+Check(!schedule.TryStart(114.99) && !File.Exists(Path.Combine(queuedDirectory, "experience.md")),
+    "ordinary polling honors the delay after a transient provider failure");
+Check(schedule.TryStart(115) && queued.CreateReflectionFrame(null)?.Token == oldest.Token,
+    "one delayed retry resumes the same oldest finished run");
 Check(queued.CommitReflection(oldest.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "商店保留删牌资金。"), null), "commit oldest pending");
+schedule.Complete(115, saved: true, retryable: false);
 Check(queued.HasPendingReflection, "next pending remains after oldest commit");
+Check(schedule.TryStart(115), "saving the oldest reflection immediately schedules the next run");
 var secondPending = queued.CreateReflectionFrame(null)!;
 Check(((JsonObject)secondPending.State)["previousExperience"]!.GetValue<string>() == "商店保留删牌资金。", "next reflection receives the previous complete summary");
 Check(((JsonObject)secondPending.State)["start"]!["hp"]!.GetValue<int>() == 80
     && ((JsonObject)secondPending.State)["decisions"]!.ToJsonString().Contains("second-run-purchase"), "new run retains its own initial state and decisions");
 Check(queued.CommitReflection(secondPending.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "奖励优先选择防御牌。"), null), "commit second pending");
+schedule.Complete(115, saved: true, retryable: false);
 Check(Directory.GetFiles(queuedDirectory, "*.md").Length == 1 && !queued.HasPendingReflection, "queued runs update the same summary");
+Check(schedule.TryStart(115) && queued.CreateReflectionFrame(null) is null, "draining detects the empty queue");
+schedule.Complete(115, saved: false, retryable: false);
+Check(!schedule.TryStart(116), "empty queue stops background reflection");
+
+queued.BeginRun("third-finished", new { hp = 65 });
+var deferred = queued.CreateReflectionFrame(new { result = "defeat", floor = 17 })!;
+schedule.Queue();
+Check(schedule.TryStart(200), "a newly finished run reactivates reflection");
+schedule.Complete(200, saved: false, retryable: true, retryAfterSeconds: 30);
+Check(!schedule.TryStart(229.99) && schedule.TryStart(230), "rate limit retry honors the provider's longer wait");
+schedule.Complete(230, saved: false, retryable: true);
+Check(!schedule.TryStart(300) && queued.CreateReflectionFrame(null)?.Token == deferred.Token,
+    "two failed attempts leave the finished run pending without a repeated request");
+schedule.Reset();
+Check(schedule.TryStart(300), "reconfiguration resumes a pending run immediately");
+schedule.Complete(300, saved: false, retryable: false);
+Check(!schedule.TryStart(400), "terminal provider errors leave the reflection scheduler idle");
 string corruptDir=Path.Combine(directory,"corrupt");Directory.CreateDirectory(corruptDir);string corruptFile=Path.Combine(corruptDir,"checkpoint-"+new string('a',64)+".json");byte[] corruptBytes=Encoding.UTF8.GetBytes("{broken");File.WriteAllBytes(corruptFile,corruptBytes);var recovered=new RunExperienceStore(corruptDir);Check(!recovered.HasPendingReflection,"corrupt checkpoint does not abort construction");
 Check(recovered.RestoreDiagnostic != null && Directory.GetFiles(corruptDir,"*.invalid-*").Any(p=>File.ReadAllBytes(p).SequenceEqual(corruptBytes)),"corrupt original bytes preserved and diagnosed");
 string restoreDir=Path.Combine(directory,"restore");var seedRestore=new RunExperienceStore(restoreDir);seedRestore.BeginRun("restore",new{hp=77});seedRestore.CreateReflectionFrame(new{result="victory"});string restorePath=Directory.GetFiles(restoreDir,"checkpoint-*.json").Single();byte[] validRestore=File.ReadAllBytes(restorePath);File.WriteAllBytes(restorePath+".tmp",validRestore);File.WriteAllText(restorePath,"{broken");var tmpRestore=new RunExperienceStore(restoreDir);Check(tmpRestore.HasPendingReflection && tmpRestore.RestoreDiagnostic!.Contains("副本恢复"),"valid temp recovers pending");Check(File.ReadAllBytes(restorePath).SequenceEqual(validRestore),"recovered checkpoint bytes exact");

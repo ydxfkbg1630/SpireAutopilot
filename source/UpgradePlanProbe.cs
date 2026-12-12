@@ -4,6 +4,8 @@ using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Events;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Rooms;
@@ -76,18 +78,31 @@ public static class UpgradePlanProbe
             game.CurrentUpgrade is { SelectedCardKeys.Count: 1 }, "first planned card selected");
         Toggle();
         Toggle();
-        await host.ToSignal(host.GetTree().CreateTimer(.55), SceneTreeTimer.SignalName.Timeout);
-        bool pauseHeld = Requests() == restRequests + multiRequests + 2 && Changes(beforePause) == 0
-            && !pausedSelection.IsCompleted && game.Capture()?.Scene == "NDeckUpgradeSelectScreen"
-            && game.CurrentUpgrade is { SelectedCardKeys.Count: 1 };
+        await Until(() => pausedSelection.IsCompleted, "F9 resume finishes the partially selected plan");
+        await pausedSelection;
+        bool pauseResumed = Changes(beforePause) == 2;
         Toggle();
-        if (!pauseHeld) throw new InvalidOperationException("Resuming must leave the partially selected upgrade to the player.");
+        if (!pauseResumed) throw new InvalidOperationException("F9 resume should finish both native upgrades.");
+
+        // Reproduce the player's exact event, including its default selector preferences.
+        await RunManager.Instance.EnterRoomDebug(RoomType.Event, model: ModelDb.Event<SapphireSeed>(), showTransition: false);
+        await Until(() => game.Capture()?.Actions.Count(action => action.Kind == "event") == 2, "Sapphire Seed options");
+        var seed = game.Capture()!;
+        await game.ExecuteAsync(seed.Token, seed.Actions.First(action => action.Kind == "event").Id);
+        await Until(() => game.Capture()?.Scene == "NDeckUpgradeSelectScreen", "Sapphire Seed native upgrade");
+        var beforeSeed = Levels();
+        int seedRequests = Requests();
+        Toggle();
+        await Until(() => game.Capture()?.Scene == "NMapScreen", "Sapphire Seed upgrade, event completion and map");
+        Toggle();
+        if (Changes(beforeSeed) != 1 || Requests() - seedRequests != 1)
+            throw new InvalidOperationException("Sapphire Seed must upgrade exactly one card and return to the map.");
 
         File.WriteAllText(Path.Combine(output, "upgrade-plan.json"), JsonSerializer.Serialize(new
         {
             rest = new { requests = restRequests, upgrades = restDelta, target = restTarget.Id.ToString(), mapOpened = true },
             multi = new { requests = multiRequests, upgrades = multiDelta, targets = multiTargets.Select(card => card.Id.ToString()) },
-            rejectionHeld, pauseHeld
+            rejectionHeld, pauseResumed, sapphireSeed = new { upgrades = Changes(beforeSeed), requests = Requests() - seedRequests, mapOpened = true }
         }));
 
         Dictionary<MegaCrit.Sts2.Core.Models.CardModel, int> Levels() => player.Deck.Cards.ToDictionary(card => card, card => card.CurrentUpgradeLevel);
