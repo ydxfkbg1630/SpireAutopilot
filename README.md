@@ -8,7 +8,7 @@
 
 ## 开始使用
 
-**领航 0.5.26 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** 工坊订阅版内置 CombatSolver。GitHub 与玩家动力的完整版另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
+**领航 0.5.26 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** GitHub 每个新版同时提供两个安装包，任选一个即可。文件名以 `-Workshop.zip` 结尾的是 Steam 工坊版，内置 CombatSolver。以 `-Windows.zip` 结尾的是玩家动力同款完整版，另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
 
 1. 在工坊订阅并启用[尖塔全程领航](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748)。此前为领航安装的独立求解器可在模组列表中停用。手动安装时，将 ZIP 内的 `SpireAutopilot` 文件夹放入游戏的 `mods/`。
 2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。

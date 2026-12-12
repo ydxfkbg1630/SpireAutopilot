@@ -52,7 +52,7 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
 
-完整版源码位于 `main` 分支，0.5.26 工坊源码位于 `workshop/0.5.26` 分支。切换到工坊分支后，以游戏目录、求解器项目和输出目录为参数执行 `tools/Build-Workshop.ps1`。下列命令适用于完整版分支。
+完整版源码位于 `main`，每个新版的工坊源码保存在 `workshop/<版本>` 分支。两个分支各自运行 `tools/Build-Workshop.ps1`。工坊分支传入游戏目录、求解器项目和输出目录，生成与 Steam 上传内容相同的文件。下列命令适用于完整版分支。
 
 完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、SpireNet 2.2 的六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 和 SpireNet 从各自官方 Release 获取，Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
 
@@ -63,12 +63,24 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
     -AdvisorArchive './downloads/SpireAdvisor-v1.9.0-STS2-v0.115.0.zip' `
     -AdvisorWeights './downloads/weights' `
     -AdvisorRuntimeAssets './downloads/runtime' `
-    -Output './artifacts/workshop'
+    -Output './artifacts/full'
 ```
 
 `downloads/runtime/` 放置 Python 嵌入式压缩包，`downloads/runtime/wheels/` 放置推理环境的 wheel 文件，具体版本见 `tools/Build-SpireAdvisorRuntime.py`。
 
-`artifacts/workshop/content/` 可直接作为工坊上传目录。手动安装时将该目录的文件放入 `mods/SpireAutopilot/`。领航负责加载内置组件，工坊只有一个条目。
+在工坊分支构建时，将 `-Output` 指向独立的 `artifacts/workshop` 目录。它的 `content/` 子目录可直接提交 Steam。完成两个渠道的构建后，在完整版分支用两个 `content/` 目录打包。以下路径均相对于当前目录。
+
+```powershell
+py -3 tools/Package-Release.py --full ./artifacts/full/content --workshop ./artifacts/workshop/content --output ./artifacts/release
+```
+
+脚本核对版本和渠道文件，生成带同一 `SpireAutopilot/` 安装目录的两个 ZIP。GitHub 的同一版本标签下同时发布这两个附件，玩家动力使用其中的完整版。推送标签后，在仓库根目录执行以下命令，`$notes` 指向本次发布说明。
+
+```powershell
+$version = (Get-Content -Raw SpireAutopilot.json | ConvertFrom-Json).version
+$prefix = "./artifacts/release/SpireAutopilot-$version"
+gh release create "v$version" "$prefix-Windows.zip" "$prefix-Workshop.zip" --verify-tag --title "SpireAutopilot $version" --notes-file $notes
+```
 
 ## 诊断构建
 
