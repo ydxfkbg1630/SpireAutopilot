@@ -4,6 +4,7 @@ namespace SpireAutopilot;
 
 public partial class DshPetBubble : HBoxContainer
 {
+    internal const int BaseSide = 88;
     private static readonly Color BubbleFill = new("#ece8da");
     private static readonly Color BubbleEdge = new("#baa890");
     private static readonly Color BubbleTitle = new("#315963");
@@ -35,8 +36,8 @@ public partial class DshPetBubble : HBoxContainer
         portrait = new DshPetPortrait
         {
             Name = "PetPortrait",
-            CustomMinimumSize = new Vector2(88, 88),
-            SizeFlagsVertical = SizeFlags.ShrinkBegin,
+            CustomMinimumSize = new Vector2(BaseSide, BaseSide),
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
             MouseFilter = MouseFilterEnum.Ignore,
             TextureFilter = TextureFilterEnum.Linear
         };
@@ -45,7 +46,7 @@ public partial class DshPetBubble : HBoxContainer
         {
             Name = "PetSpeech",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ShrinkBegin,
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
             MouseFilter = MouseFilterEnum.Ignore
         };
         bubble.AddThemeConstantOverride("margin_left", 12);
@@ -58,7 +59,7 @@ public partial class DshPetBubble : HBoxContainer
         bubble.Draw += () =>
         {
             bubble.DrawStyleBox(shape, new Rect2(Vector2.Zero, bubble.Size));
-            float y = Mathf.Min(bubble.Size.Y * .5f, 44);
+            float y = bubble.Size.Y * .5f;
             Vector2[] tail = [new(1, y - 4), new(-7, y + 2), new(1, y + 5)];
             bubble.DrawColoredPolygon(tail, BubbleFill);
             bubble.DrawPolyline(tail, BubbleEdge, 1, true);

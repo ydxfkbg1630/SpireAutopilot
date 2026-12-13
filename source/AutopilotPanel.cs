@@ -16,7 +16,7 @@ public partial class AutopilotPanel : CanvasLayer
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
     private OptionButton battleMethod = null!;
     private Label battleStatus = null!;
-    private SpinBox recentRounds=null!;
+    private SpinBox recentRounds=null!,petSize=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
     private CheckBox autoCombat=null!,fallback=null!,jsonMode=null!,lightweightDiagnostics=null!,persistentSession=null!,localActions=null!,broadcast=null!,maxSpeed=null!,reflectAfterRun=null!,useRunExperience=null!;
@@ -32,31 +32,61 @@ public partial class AutopilotPanel : CanvasLayer
     public void Initialize(AutopilotConfig config,Action<AutopilotConfig> onSave,Action onToggle,Func<Task> onTest)
     {
         initial=config;save=onSave;runToggle=onToggle;test=onTest;Layer=110;
-        monitor=new AutopilotMonitor();monitor.Initialize();monitor.ChatRequested += ToggleChat;AddChild(monitor);
-        var badge=new Button{Text="领航 F8",CustomMinimumSize=new(110,34),Theme=AutopilotTheme.Create()};badge.SetAnchorsPreset(Control.LayoutPreset.TopRight);badge.OffsetLeft=-135;badge.OffsetRight=-25;badge.OffsetTop=155;badge.OffsetBottom=189;badge.Pressed+=ToggleVisible;AddChild(badge);
+        monitor = new AutopilotMonitor();
+        monitor.Initialize();
+        monitor.ChatRequested += ToggleChat;
+        monitor.SettingsRequested += ShowPanel;
+        monitor.SupportRequested += () => OpenSupport();
+        monitor.ModeRequested += advisor => ModeRequested?.Invoke(advisor);
+        monitor.RunRequested += runToggle;
+        monitor.SetMode(config.AdvisorMode);
+        AddChild(monitor);
         body=new PanelContainer{Position=new Vector2(30,105),Size=new Vector2(580,620),Theme=AutopilotTheme.Create(),MouseFilter=Control.MouseFilterEnum.Stop};body.AddThemeStyleboxOverride("panel",AutopilotTheme.Panel(17));AddChild(body);
         var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
-        var header=new HBoxContainer();root.AddChild(header);var title=new Label{Text="尖塔领航",SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};title.AddThemeFontSizeOverride("font_size",23);header.AddChild(title);var close=new Button{Text="收起 F8"};close.Pressed+=body.Hide;header.AddChild(close);
+        var header = Row(root, "尖塔领航");
+        header.GetChild<Label>(0).AddThemeFontSizeOverride("font_size", 23);
+        var support = new Button { Text = "公告与反馈" };
+        support.Pressed += () => OpenSupport();
+        header.AddChild(support);
+        var close = new Button { Text = "收起", TooltipText = "F8" };
+        close.Pressed += body.Hide;
+        header.AddChild(close);
         status=Wrap("就绪");status.MaxLinesVisible=2;root.AddChild(status);
-        var actions=new HBoxContainer();root.AddChild(actions);toggle=new Button{Text="开始领航 F9"};toggle.Pressed+=()=>runToggle();actions.AddChild(toggle);var saveButton=new Button{Text="保存设置"};saveButton.Pressed+=()=>{try{save(ReadConfig());}catch(Exception ex){SetConnectionFeedback("保存设置时出错：" + ex.Message);status.Text=connectionFeedback.Text;}};actions.AddChild(saveButton);var show=new Button{Text="显示直播窗 F10"};show.Pressed+=ShowMonitor;actions.AddChild(show);
+        var actions = new HBoxContainer();
+        root.AddChild(actions);
+        toggle = new Button { Text = "开始领航", TooltipText = "F9" };
+        toggle.Pressed += runToggle;
+        actions.AddChild(toggle);
+        var saveButton = new Button { Text = "保存设置" };
+        saveButton.Pressed += () => SaveSettings(ReadConfig());
+        actions.AddChild(saveButton);
+        var show = new Button { TooltipText = "F10" };
+        void UpdatePetButton() => show.Text = monitor.Visible ? "隐藏大肥鱼" : "显示大肥鱼";
+        monitor.VisibilityChanged += UpdatePetButton;
+        UpdatePetButton();
+        show.Pressed += ToggleMonitor;
+        actions.AddChild(show);
         tabs=new TabContainer{CustomMinimumSize=new(540,450),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};root.AddChild(tabs);
         var live = Page("直播");
         var runModeRow = Row(live, "领航模式");
-        navigationMode = Select(runModeRow, ["自动领航", "顾问 · 手动操作"], config.AdvisorMode ? 1 : 0);
+        navigationMode = Select(runModeRow, ["全自动", "顾问 · 手动操作"], config.AdvisorMode ? 1 : 0);
         var modeNote = Wrap("");
         modeNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(modeNote);
         void ModeChanged()
         {
             bool advisor = navigationMode.Selected == 1;
-            modeNote.Text = advisor ? "先看建议，再授权领航执行，随时可以自己操作。" : "领航根据模型与求解器的建议推进游戏。";
+            modeNote.Text = advisor ? "领航给出建议并高亮目标，所有操作由你完成。" : "领航自动规划路线、处理房间并执行战斗。";
             autoCombat.Text = advisor ? "提供战斗建议" : "自动战斗";
         }
-        Section(live, "直播窗");
-        recentRounds = Number(live, "最近模型决策（轮）", 1, AutopilotConfig.MaxRecentDecisions, 1, config.RecentDecisionCount);
+        Section(live, "大肥鱼 · 点击打开菜单，拖动调整位置");
+        petSize = Number(live, "大肥鱼大小", AutopilotConfig.MinPetPercent, AutopilotConfig.MaxPetPercent, 5, config.PetSizePercent);
+        petSize.Suffix = "%";
+        recentRounds = Number(live, "最近建议（轮）", 1, AutopilotConfig.MaxRecentDecisions, 1, config.RecentDecisionCount);
         var formatRow = Row(live, "显示内容");
         decisionFormat = Select(formatRow, ["决策与理由摘要", "仅显示决策"], config.ShowDecisionReasons ? 0 : 1);
-        monitor.SetOptions(config.RecentDecisionCount, config.ShowDecisionReasons);
+        monitor.SetOptions(config.RecentDecisionCount, config.ShowDecisionReasons, config.PetSizePercent);
+        petSize.ValueChanged += _ => ApplyDisplayPreferences();
         recentRounds.ValueChanged += _ => ApplyDisplayPreferences();
         decisionFormat.ItemSelected += _ => ApplyDisplayPreferences();
         cardPreview = Number(live, "选牌预览（秒）", 0, 10, .5, config.CardChoicePreviewSeconds);
@@ -75,9 +105,6 @@ public partial class AutopilotPanel : CanvasLayer
         live.AddChild(battleStatus);
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
-        var revoke = new Button { Text = "清除顾问的长期授权" };
-        revoke.Pressed += () => ResetAdvisorPermissions?.Invoke();
-        live.AddChild(revoke);
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
         localActions = Check(live, "本地处理普通奖励与继续操作", config.LocalMechanicalActions);
         delay = Number(live, "动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
@@ -194,6 +221,8 @@ public partial class AutopilotPanel : CanvasLayer
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
+        monitor.ShowMonitor();
+        InitializeSupport();
         VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
     }
     private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
@@ -207,16 +236,41 @@ public partial class AutopilotPanel : CanvasLayer
     internal void AcceptSavedConfig(AutopilotConfig saved)
     {
         initial = saved;
+        SetAdvisorMode(saved.AdvisorMode);
         SetConnectionFeedback(saved.CredentialNotice ?? "设置已保存，下次启动会自动载入。");
+    }
+
+    internal event Action<bool>? ModeRequested;
+
+    internal void SetAdvisorMode(bool advisor)
+    {
+        monitor.SetMode(advisor);
+        int index = advisor ? 1 : 0;
+        if (navigationMode.Selected != index)
+        {
+            navigationMode.Select(index);
+            navigationMode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)index);
+        }
+    }
+
+    private void SaveSettings(AutopilotConfig value)
+    {
+        try { save(value); }
+        catch (Exception ex)
+        {
+            SetConnectionFeedback("保存设置时出错：" + ex.Message);
+            status.Text = connectionFeedback.Text;
+            ReportFault("config", ex);
+        }
     }
 
     private void ApplyDisplayPreferences()
     {
         int count = (int)recentRounds.Value;
         bool reasons = decisionFormat.Selected == 0;
-        monitor.SetOptions(count, reasons);
-        try { initial.SaveDisplayPreferences(count, reasons); }
-        catch (Exception ex) { status.Text = "直播设置保存失败：" + ex.Message; }
+        monitor.SetOptions(count, reasons, (int)petSize.Value);
+        try { initial.SaveDisplayPreferences(count, reasons, (int)petSize.Value); }
+        catch (Exception ex) { status.Text = "直播设置保存失败：" + ex.Message; ReportFault("config", ex); }
     }
     private static HBoxContainer Row(VBoxContainer parent, string title)
     {
@@ -253,6 +307,7 @@ public partial class AutopilotPanel : CanvasLayer
         AdvisorMode = navigationMode.Selected == 1,
         BattleMethod = (CombatMethod)battleMethod.Selected,
         RecentDecisionCount = (int)recentRounds.Value,
+        PetSizePercent = (int)petSize.Value,
         ShowDecisionReasons = decisionFormat.Selected == 0,
 #if !SPIRE_AUTOPILOT_WORKSHOP
         UseClaudeCode = claudeCode.ButtonPressed,
@@ -278,8 +333,6 @@ public partial class AutopilotPanel : CanvasLayer
         ThinkingEnabled = thinking.Selected == 0 ? null : thinking.Selected == 1,
         UseJsonMode = jsonMode.ButtonPressed,
     };
-    internal event Action? ResetAdvisorPermissions;
-    internal void SetApproval(string text, Action<ApprovalChoice>? answer) => monitor.SetApproval(text, answer);
 #if SPIRE_AUTOPILOT_WORKSHOP
     internal void RefreshBattleStatus() => SetBattleStatus("");
 #else
@@ -299,8 +352,8 @@ public partial class AutopilotPanel : CanvasLayer
         if (battleStatus.Text != hint) battleStatus.Text = hint;
     }
     public void ToggleVisible(){if(body.Visible)body.Hide();else ShowPanel();}
-    public void ShowPanel(){if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;RefreshBattleStatus();FitSettings();body.Show();}
-    public void SetStatus(string text,bool running){if(status.Text!=text)status.Text=text;string label=running?"暂停领航 F9":"开始领航 F9";if(toggle.Text!=label)toggle.Text=label;}
+    public void ShowPanel(){monitor.CloseMenu();if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;RefreshBattleStatus();FitSettings();body.Show();}
+    public void SetStatus(string text,bool running){if(status.Text!=text)status.Text=text;monitor.SetRunning(running);string label=running?"暂停领航":"开始领航";if(toggle.Text!=label)toggle.Text=label;}
     public void SetMonitorState(string text)=>monitor.SetPhase(text);
     public void SetPetMotion(string motion)=>monitor.SetPetMotion(motion);
     public void SetDecision(string text)=>monitor.SetCurrentDetails(text);

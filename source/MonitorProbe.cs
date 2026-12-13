@@ -14,7 +14,8 @@ public static class MonitorProbe
         var results = new List<object>();
         var monitor = Walk(host).OfType<AutopilotMonitor>().Single();
         var originalVisible = monitor.Visible;
-        bool originalFolded = Field<bool>(monitor, "folded");
+        var popup = monitor.GetNode<PanelContainer>("PetMenu");
+        bool originalMenu = popup.Visible;
         var originalPosition = monitor.Position;
         try
         {
@@ -24,11 +25,13 @@ public static class MonitorProbe
             var rect = monitor.GetGlobalRect();
             var scroll = Walk(monitor).OfType<ScrollContainer>().Single();
             var content = scroll.GetChild<Control>(0);
-            var header = Walk(monitor).OfType<HBoxContainer>().Single(c => c.Name == "MonitorHeader");
+            var portrait = Walk(monitor).OfType<DshPetPortrait>().Single();
+            if (!popup.Visible) monitor.ToggleMenu();
+            await Settle();
             Assert("monitor_visible", monitor.IsVisibleInTree(), new { monitor.Visible });
             Assert("monitor_inside_viewport", viewport.Encloses(rect), new { viewport = Rect(viewport), monitor = Rect(rect) });
-            Assert("native_mouse_isolation", monitor.MouseFilter == Control.MouseFilterEnum.Stop && header.MouseFilter == Control.MouseFilterEnum.Stop,
-                new { rootMouseFilter = monitor.MouseFilter.ToString(), headerMouseFilter = header.MouseFilter.ToString() });
+            Assert("native_mouse_isolation", monitor.MouseFilter == Control.MouseFilterEnum.Ignore && portrait.MouseFilter == Control.MouseFilterEnum.Stop && popup.MouseFilter == Control.MouseFilterEnum.Stop,
+                new { rootMouseFilter = monitor.MouseFilter.ToString(), portraitMouseFilter = portrait.MouseFilter.ToString() });
             Assert("wrapped_scroll_content", scroll.HorizontalScrollMode == ScrollContainer.ScrollMode.Disabled
                 && Walk(content).OfType<Label>().Where(l => l.CustomMinimumSize.X > 0).All(l => l.AutowrapMode == TextServer.AutowrapMode.WordSmart)
                 && content.Size.X <= scroll.Size.X + 1,
@@ -41,27 +44,16 @@ public static class MonitorProbe
             await Settle();
             Assert("f10_shows", monitor.IsVisibleInTree(), new { monitor.Visible });
 
-            var collapse = Walk(header).OfType<Button>().Single(b => b.Text is "收起" or "展开");
-            if (originalFolded) collapse.EmitSignal(BaseButton.SignalName.Pressed);
-            await Settle();
-            float expandedHeight = monitor.Size.Y;
-            collapse.EmitSignal(BaseButton.SignalName.Pressed);
-            await Settle();
-            Assert("collapse_hides_body", !scroll.Visible && monitor.Size.Y < expandedHeight,
-                new { expandedHeight, foldedHeight = monitor.Size.Y, scroll.Visible });
-            collapse.EmitSignal(BaseButton.SignalName.Pressed);
-            await Settle();
-            Assert("expand_restores_body", scroll.Visible && monitor.Size.Y >= expandedHeight - 1,
-                new { expandedHeight, restoredHeight = monitor.Size.Y, scroll.Visible });
-
-            // Native header GUI signal reaches the drag state machine; release resets it.
-            // Pointer position stays as-is so the probe can run beside other desktop work.
-            using var press = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true };
-            using var release = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false };
-            header.EmitSignal(Control.SignalName.GuiInput, press);
+            Assert("hide_resets_menu", !popup.Visible, new { popup.Visible });
+            using var press = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = portrait.Size / 2 };
+            using var release = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = portrait.GetGlobalRect().GetCenter() };
+            portrait.EmitSignal(Control.SignalName.GuiInput, press);
             bool dragBegan = Field<bool>(monitor, "dragging");
             monitor._Input(release);
-            Assert("native_drag_press_release", dragBegan && !Field<bool>(monitor, "dragging"), new { dragBegan, dragEnded = !Field<bool>(monitor, "dragging") });
+            await Settle();
+            Assert("click_opens_menu", dragBegan && !Field<bool>(monitor, "dragging") && popup.Visible && viewport.Encloses(popup.GetGlobalRect()), new { dragBegan, bounds = Rect(popup.GetGlobalRect()) });
+            Walk(popup).OfType<Button>().Single(b => b.Text == "收起").EmitSignal(BaseButton.SignalName.Pressed);
+            Assert("close_keeps_pet", !popup.Visible && portrait.IsVisibleInTree(), new { popup.Visible });
 
             object report = new
             {
@@ -73,7 +65,7 @@ public static class MonitorProbe
                     rect = Rect(c.GetGlobalRect()), minimum = new { x = c.GetCombinedMinimumSize().X, y = c.GetCombinedMinimumSize().Y },
                     filter = c.MouseFilter.ToString(), text = c is Label l ? l.Text : c is Button b ? b.Text : null
                 }).ToArray(),
-                scope = "Native visibility, layout, wrapping, scrolling, F10, collapse/expand and title drag signal state. Desktop pointer and run state stay intact."
+                scope = "Native visibility, layout, wrapping, scrolling, F10, pet and menu pointer input. Desktop pointer and run state stay intact."
             };
             Directory.CreateDirectory(outputDirectory);
             File.WriteAllText(Path.Combine(outputDirectory, "monitor-ui.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
@@ -88,9 +80,8 @@ public static class MonitorProbe
         }
         finally
         {
-            bool nowFolded = Field<bool>(monitor, "folded");
-            if (nowFolded != originalFolded)
-                Walk(monitor).OfType<Button>().Single(b => b.Text is "收起" or "展开").EmitSignal(BaseButton.SignalName.Pressed);
+            if (originalMenu && !popup.Visible) monitor.ToggleMenu();
+            else if (!originalMenu) monitor.CloseMenu();
             monitor.Position = originalPosition;
             monitor.Visible = originalVisible;
         }

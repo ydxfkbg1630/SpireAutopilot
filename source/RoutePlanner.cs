@@ -75,6 +75,11 @@ public sealed class RoutePlanner
         Summary = Format(Remaining, saved.Reason);
     }
 
+    // The map can be opened over a fight before the first travel frame after loading a save.
+    internal SavedRoute? DisplayPlan => saved;
+    internal bool MatchesDisplayPlan(string runKey, int act, string strategy) =>
+        saved != null && saved.Key == runKey + ":" + act + ":" + Hash(strategy);
+
     public LegalAction? PlannedTravel(DecisionFrame frame)
         => frame.Scene == "NMapScreen" && !PlanningRequired && Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
 

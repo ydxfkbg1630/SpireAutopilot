@@ -13,7 +13,6 @@ public partial class AutopilotPanel
     private ScrollContainer chatScroll = null!;
     private LineEdit chatInput = null!;
     private Button chatSend = null!;
-    private Button chatAdopt = null!;
     private Label chatStatus = null!;
     private Vector2? chatPosition;
     private Vector2 chatPreferredSize = ChatDefaultSize;
@@ -23,7 +22,6 @@ public partial class AutopilotPanel
     private ChatPointerMode chatPointerMode;
     internal event Func<string, Task<ChatReply>>? ChatAsked;
     internal event Action? ChatCleared;
-    internal event Action? ChatAdopted;
 
     private void InitializeChat()
     {
@@ -62,10 +60,6 @@ public partial class AutopilotPanel
         chatStatus.MaxLinesVisible = 2;
         chatStatus.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         content.AddChild(chatStatus);
-        chatAdopt = new Button { Text = "查看这项操作的授权" };
-        chatAdopt.Pressed += () => { chatAdopt.Hide(); chatPanel.Hide(); ChatAdopted?.Invoke(); };
-        content.AddChild(chatAdopt);
-        chatAdopt.Hide();
         var composer = new HBoxContainer();
         content.AddChild(composer);
         AddChatResizeHandle(composer, true);
@@ -193,7 +187,6 @@ public partial class AutopilotPanel
     {
         foreach (var child in chatMessages.GetChildren()) { chatMessages.RemoveChild(child); child.QueueFree(); }
         chatStatus.Text = "可以询问当前局面或上一条建议。";
-        chatAdopt.Hide();
     }
 
     private void AppendChat(string speaker, string text, Color color)
@@ -219,7 +212,6 @@ public partial class AutopilotPanel
         if (chatSend.Disabled || question.Length == 0 || ChatAsked is not { } ask) return;
         chatInput.Clear();
         chatSend.Disabled = true;
-        chatAdopt.Hide();
         chatStatus.Text = "模型正在回答…";
         AppendChat("你", question, AutopilotTheme.Model);
         try
@@ -228,8 +220,7 @@ public partial class AutopilotPanel
             if (!IsInsideTree() || reply.Text.Length == 0) return;
             if (reply.IsError) { chatStatus.Text = reply.Text; return; }
             AppendChat("领航", reply.Text, AutopilotTheme.Amber);
-            chatStatus.Text = reply.Offer ?? "";
-            chatAdopt.Visible = reply.Offer != null;
+            chatStatus.Text = "";
         }
         finally { if (IsInsideTree()) chatSend.Disabled = false; }
     }

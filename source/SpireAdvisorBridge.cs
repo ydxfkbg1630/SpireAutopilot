@@ -7,6 +7,9 @@ using System.Net.Sockets;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireAutopilot;
@@ -36,6 +39,7 @@ internal sealed class SpireAdvisorBridge
     private string? attemptedKey;
     private string? failedAction;
 
+    internal CombatHint? Hint { get; private set; }
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待战斗");
     public string Status
     {
@@ -257,6 +261,7 @@ internal sealed class SpireAdvisorBridge
 
     public SpireAdvisorAction? Update()
     {
+        Hint = null;
         var state = CombatManager.Instance.DebugOnlyGetState();
         if (!CombatManager.Instance.IsInProgress || state?.Players.Count != 1)
         {
@@ -305,6 +310,7 @@ internal sealed class SpireAdvisorBridge
             Progress = attempted
                 ? new("waiting", failedAction ?? "等待当前动作结算", CurrentAction: action.Proposal.Label)
                 : new("advice", "SpireAdvisor 出牌建议", CurrentAction: action.Proposal.Label, Detail: action.Proposal.Detail);
+            if (!attempted) Hint = action.Hint;
             return attempted ? null : action.Proposal;
         }
         if ((bool)api.ModelSwitching.GetValue(loop)!)
@@ -332,6 +338,7 @@ internal sealed class SpireAdvisorBridge
         if (ReadAction(api, loop) is not { } ready || ready.Proposal.Key != proposal.Key) return false;
         executionCancellation = new CancellationTokenSource();
         executionToken = executionCancellation.Token;
+        Hint = null;
         attemptedKey = proposal.Key;
         failedAction = null;
         try
@@ -357,6 +364,7 @@ internal sealed class SpireAdvisorBridge
             _ = completed.Exception;
             FinishExecution();
         }
+        Hint = null;
         activeLoop = null;
         battle = null;
         attemptedKey = null;
@@ -381,7 +389,7 @@ internal sealed class SpireAdvisorBridge
         api.Step.Invoke(loop, [0d]);
     }
 
-    private sealed record ReadyAction(SpireAdvisorAction Proposal, object Kind, object Action, object? Context);
+    private sealed record ReadyAction(SpireAdvisorAction Proposal, object Kind, object Action, object? Context, CombatHint? Hint);
 
     private ReadyAction? ReadAction(Binding api, object loop)
     {
@@ -412,9 +420,34 @@ internal sealed class SpireAdvisorBridge
             _ => null
         };
         if (category == null) return null;
-        string label = (string)api.Label.Invoke(null, [decision, row])!;
+        var hint = ReadHint(api, action, verb!, out var label);
+        label ??= (string)api.Label.Invoke(null, [decision, row])!;
         string key = $"spireadvisor:{api.Serial.GetValue(loop)}:{row}";
-        return new(new(key, category, label, detail), kind, action, api.Context.GetValue(decision));
+        return new(new(key, category, label, detail), kind, action, api.Context.GetValue(decision), hint);
+    }
+
+    // Read the same native references as Assist.Perform, including potions with an implicit target.
+    private static CombatHint? ReadHint(Binding api, object action, string verb, out string? label)
+    {
+        label = null;
+        if (verb is not ("PlayCard" or "SelectCard" or "UsePotion" or "DiscardPotion")) return null;
+        object source = api.Source.GetValue(action)!;
+        object? model = api.RefObject.GetValue(source);
+        Creature? target = api.RefObject.GetValue(api.Target.GetValue(action)) as Creature;
+        if (verb == "UsePotion") target ??= api.Payload.GetValue(action) as Creature;
+        string suffix = target == null ? "" : target.IsPlayer ? " → 自己" : $" → {target.Name}（{target.CurrentHp} 血）";
+        if (model is CardModel card)
+        {
+            if (verb == "PlayCard") label = $"打出「{card.Title}」" + suffix;
+            return new(target, card);
+        }
+        int slot = (int)api.RefIndex.GetValue(source)!;
+        if (model is Player owner && (uint)slot < (uint)owner.PotionSlots.Count && owner.PotionSlots[slot] is { } potion)
+        {
+            label = (verb == "DiscardPotion" ? "丢弃" : "使用") + $"「{potion.Title.GetFormattedText()}」" + suffix;
+            return new(target, PotionSlot: slot);
+        }
+        return null;
     }
 
     private static Type RequireType(Assembly assembly, string name) => assembly.GetType(name, throwOnError: true)!;
@@ -428,7 +461,7 @@ internal sealed class SpireAdvisorBridge
     private sealed class Binding
     {
         public readonly FieldInfo Loop, Server, Client, Connected, ScanDecision, ScanState, AutoIndex, Actions,
-            Kind, Context, Verb, Serial, LastHash, Reply, ModelSwitching, ServerError;
+            Kind, Context, Verb, Source, Target, Payload, RefObject, RefIndex, Serial, LastHash, Reply, ModelSwitching, ServerError;
         public readonly MethodInfo Step, CheckReconnect, PollControl, PollReply, CharacterMismatch, Perform, Label;
         public readonly PropertyInfo LastScan, AskReply, ServerState;
         public readonly object Busy;
@@ -462,7 +495,13 @@ internal sealed class SpireAdvisorBridge
             Actions = Field(decision, "Actions");
             Kind = Field(decision, "Kind");
             Context = Field(decision, "Context");
-            Verb = Field(Actions.FieldType.GenericTypeArguments[0], "Verb");
+            Type action = Actions.FieldType.GenericTypeArguments[0];
+            Verb = Field(action, "Verb");
+            Source = Field(action, "Source");
+            Target = Field(action, "Target");
+            Payload = Field(action, "Payload");
+            RefObject = Field(Source.FieldType, "Object");
+            RefIndex = Field(Source.FieldType, "Index");
             Perform = Method(assist, "Perform");
             Label = Method(RequireType(assembly, "SpireAdvisor.Decisions.Labels"), "Of");
         }

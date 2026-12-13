@@ -17,64 +17,36 @@ public partial class AutopilotHost
     private ApprovedShop? approvedShop;
     private readonly ProviderClient shopProvider = new();
     private string? refusedShopVisit;
-    private sealed record ShopProposal(string Token, ShopPlan Plan, string Reason, long Entry);
-    private ShopProposal? proposedShop;
 
     private async Task DecideShopAsync(DecisionFrame frame, ShopSnapshot shop, long ownerGeneration, CancellationToken token)
     {
-        if (proposedShop?.Token != frame.Token)
+        BeginModelDecision(frame.Scene, frame.Token, "按当前库存规划整次购物");
+        var request = ShopPlan.Prepare(frame);
+        shopProvider.ResetSession();
+        var decision = await shopProvider.DecideAsync(config, request, token);
+        token.ThrowIfCancellationRequested();
+        if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } fresh || !SameAdviceFrame(frame, fresh))
         {
-            if (proposedShop != null) FinishEntry("货架已更新");
-            proposedShop = null;
-            BeginModelDecision(frame.Scene, frame.Token, "按当前库存规划整次购物");
-            var request = ShopPlan.Prepare(frame);
-            shopProvider.ResetSession();
-            var decision = await shopProvider.DecideAsync(config, request, token);
-            token.ThrowIfCancellationRequested();
-            if (exiting || !enabled || ownerGeneration != generation || game.Capture()?.Token != frame.Token)
-            {
-                shopProvider.DiscardLastDecision();
-                return;
-            }
-            ShopPlan plan;
-            try { plan = ShopPlan.Parse(shop, decision); }
-            catch (ModelProtocolException) { shopProvider.DiscardLastDecision(); throw; }
-            RecordUsage(decision.Usage, false);
-            string reason = Redact(decision.Reason);
-            proposedShop = new(frame.Token, plan, reason, AddEntry("模型", "商店", plan.Label, reason,
-                config.AdvisorMode ? "等待授权" : "待执行", true));
-            RememberChatDecision(frame, plan.Label, reason);
-            retryToken = null;
-            retryCount = 0;
-            modelThinking = false;
-            panel.SetModelChoice(plan.Label, reason);
-        }
-        var proposal = proposedShop;
-        var permission = Authorize(new(proposal.Plan.ApprovalScope, "shop:" + frame.Token, proposal.Plan.Label, proposal.Reason));
-        if (permission == ApprovalState.Pending)
-        {
-            if (!game.IsObservingChoice(frame.Token))
-                game.ObservePlayerChoice(frame, chosen =>
-                {
-                    if (!ReferenceEquals(proposedShop, proposal)) return;
-                    proposedShop = null;
-                    ClearApproval();
-                    RejectShop(shop.visit);
-                    FinishEntry("玩家选择：" + chosen.Label);
-                });
+            shopProvider.DiscardLastDecision();
             return;
         }
-        game.StopObservingPlayerChoice();
-        ClearApproval();
-        proposedShop = null;
-        pendingEntry = proposal.Entry;
-        if (permission == ApprovalState.Denied)
+        ShopPlan plan;
+        try { plan = ShopPlan.Parse(shop, decision); }
+        catch (ModelProtocolException) { shopProvider.DiscardLastDecision(); throw; }
+        RecordUsage(decision.Usage, false);
+        string reason = Redact(decision.Reason);
+        AddEntry("模型", SceneTitle(frame.Scene), plan.Label, reason, config.AdvisorMode ? "建议" : "待执行", true);
+        RememberChatDecision(frame, plan.Label, reason);
+        retryToken = null;
+        retryCount = 0;
+        modelThinking = false;
+        panel.SetModelChoice(plan.Label, reason);
+        if (config.AdvisorMode)
         {
-            RejectShop(shop.visit);
-            FinishEntry("由玩家操作");
+            SuggestShop(fresh, shop, plan);
             return;
         }
-        StartApprovedShop(proposal.Plan, proposal.Reason);
+        StartApprovedShop(plan, reason);
     }
 
     private void StartApprovedShop(ShopPlan plan, string reason)
@@ -93,7 +65,6 @@ public partial class AutopilotHost
 
     private void CancelApprovedShop()
     {
-        proposedShop = null;
         refusedShopVisit = null;
         approvedShop = null;
     }
@@ -103,26 +74,11 @@ public partial class AutopilotHost
         string? visit = game.ShopVisit;
         if (visit == null || frame.Scene == "NMapScreen")
         {
-            if (proposedShop != null)
-            {
-                ClearApproval();
-                game.StopObservingPlayerChoice();
-                proposedShop = null;
-                FinishEntry("已离开商店");
-            }
             approvedShop = null;
             refusedShopVisit = null;
             return false;
         }
         if (refusedShopVisit == visit) return true;
-        if (proposedShop is { } pendingProposal && pendingProposal.Token != frame.Token)
-        {
-            proposedShop = null;
-            ClearApproval();
-            game.StopObservingPlayerChoice();
-            FinishEntry("货架已更新，重新规划");
-            return false;
-        }
         if (approvedShop?.Plan.Visit != visit) approvedShop = null;
         if (approvedShop == null && game.CurrentShop is { blocked: false, HasPurchasableOffers: false } empty &&
             config.LocalMechanicalActions && !config.AdvisorMode)

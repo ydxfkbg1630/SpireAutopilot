@@ -50,10 +50,10 @@ public static class HostFlowProbe
             ?? throw new InvalidOperationException("Missing pet portrait during reward preview");
         Check(Labels(bubble).Any(s => s.Contains("测试理由")) && journal.Entries.Last().Outcome.Contains("暂停")
             && portrait.Motion == "paused", "paused_reason_in_pet_bubble");
-        var mode = Field<OptionButton>(panel, "navigationMode");
-        mode.Select(1);
-        Toggle();
-        await Until(() => Descendants(monitor).OfType<Button>().Any(b => b.Text == "允许一次" && b.IsVisibleInTree()), "advisor_returns_choice");
+        monitor.ToggleMenu();
+        var changeMode = monitor.FindChild("SwitchMode", true, false) as Button ?? throw new InvalidOperationException("Missing mode switch");
+        changeMode.EmitSignal(Button.SignalName.Pressed);
+        await Until(() => Field<string?>(host, "advisedToken") != null, "advisor_returns_choice");
         int requests = Field<int>(host, "totalRequests");
         Check(requests == 1 && journal.Entries.Count(e => e.Source == "模型") == 1, "resume_reuses_choice_and_journal_entry");
         string recommendation = journal.Entries.Last(e => e.Source == "模型").Action;
@@ -69,6 +69,7 @@ public static class HostFlowProbe
         await Seconds(1.7);
         Check(player.Deck.Cards.Count == beforeDeck && Field<int>(host, "totalRequests") == requests, "one_advice_per_position");
         Button FindButton(Node root, string text) => Descendants(root).OfType<Button>().First(b => b.Text == text && b.IsVisibleInTree());
+        monitor.ToggleMenu();
         FindButton(monitor, "对话").EmitSignal(Button.SignalName.Pressed);
         var chatPanel = Field<PanelContainer>(panel, "chatPanel");
         await Seconds(.1);
@@ -87,6 +88,7 @@ public static class HostFlowProbe
         var movedChatPosition = chatPanel.Position;
         Check(movedChatPosition.X <= originalChatPosition.X - 50, "chat_header_drag");
         FindButton(chatPanel, "收起").EmitSignal(Button.SignalName.Pressed);
+        monitor.ToggleMenu();
         FindButton(monitor, "对话").EmitSignal(Button.SignalName.Pressed);
         Check(chatPanel.Position == movedChatPosition, "chat_position_retained");
         await Seconds(.1);
@@ -102,6 +104,7 @@ public static class HostFlowProbe
         var resized = chatPanel.Size;
         Check(resized.X <= enlarged.X - 35 && resized.Y <= enlarged.Y - 25, "chat_shrink_right");
         FindButton(chatPanel, "收起").EmitSignal(Button.SignalName.Pressed);
+        monitor.ToggleMenu();
         FindButton(monitor, "对话").EmitSignal(Button.SignalName.Pressed);
         Check(resized == chatPanel.Size, "chat_size_retained");
         var chatInput = Field<LineEdit>(panel, "chatInput");
@@ -116,9 +119,8 @@ public static class HostFlowProbe
         Check(chatText.Length <= 310 && !chatText.Contains("**") && !chatText.Contains("```") && !chatText.Contains("###"), "chat_uses_concise_plain_text");
         Check(Field<int>(host, "totalRequests") == ++requests && player.Deck.Cards.Count == beforeDeck, "chat_dedicated_request");
         FindButton(chatPanel, "收起").EmitSignal(Button.SignalName.Pressed);
-        FindButton(monitor, "拒绝").EmitSignal(Button.SignalName.Pressed);
         await Seconds(.7);
-        Check(player.Deck.Cards.Count == beforeDeck && Field<int>(host, "totalRequests") == requests, "denial_keeps_manual_control");
+        Check(player.Deck.Cards.Count == beforeDeck && Field<int>(host, "totalRequests") == requests, "chat_keeps_manual_control");
         var frame = adapter.Capture()!;
         var other = frame.Actions.Last(a => a.Kind == "select_card" && a.Label != journal.Entries.Last().Action);
         await adapter.ExecuteAsync(frame.Token, other.Id);
@@ -130,34 +132,26 @@ public static class HostFlowProbe
         if (!offer.IsCompleted && adapter.Capture() is { } remaining)
             await adapter.ExecuteAsync(remaining.Token, remaining.Actions.First(a => a.Kind == "continue").Id);
         await Until(() => offer.IsCompleted, "first_reward_closed");
-        await VerifyApproval("允许一次", false);
-        await VerifyApproval("一直允许", false);
-        await VerifyApproval(null, true);
+        await Seconds(.8);
+        Check(Field<int>(host, "totalRequests") == requests, "manual_alternative_without_repeated_request");
+        var secondCards = cards.Select(run.CloneCard).ToArray();
+        Task second = new RewardsSet(player).WithCustomRewards([new CardReward(secondCards, CardCreationSource.Other, player, options)]).Offer();
+        await Until(() => adapter.Capture() is { Scene: "NRewardsScreen" } f && f.Actions.Any(a => a.Kind == "reward"), "next_reward_ready");
+        var nextReward = adapter.Capture()!;
+        await adapter.ExecuteAsync(nextReward.Token, nextReward.Actions.First(a => a.Kind == "reward").Id);
+        await Until(() => adapter.Capture() is { Scene: "NCardRewardSelectionScreen" } && Field<bool>(host, "modelThinking"), "next_advice_started");
+        var choosing = adapter.Capture()!;
+        await adapter.ExecuteAsync(choosing.Token, choosing.Actions.Last(a => a.Kind == "select_card").Id);
+        await Until(() => player.Deck.Cards.Count == beforeDeck + 2, "manual_input_during_request");
+        await Seconds(1.5);
+        Check(!Field<bool>(host, "busy") && Field<bool>(host, "enabled") && Field<int>(host, "totalRequests") == requests,
+            "manual_input_cancels_inflight_advice");
+        monitor.ToggleMenu();
+        changeMode.EmitSignal(Button.SignalName.Pressed);
+        await Until(() => !panel.ReadConfig().AdvisorMode && second.IsCompleted, "automatic_mode_resumes");
         Toggle();
         File.WriteAllText(Path.Combine(output, "host-flow.json"), JsonSerializer.Serialize(new { passed = results, requests,
             automaticChoice = journal.Entries.First(e => e.Source == "模型").Action, playerChoice = other.Label }));
-
-        async Task VerifyApproval(string? button, bool automatic)
-        {
-            int deckCount = player.Deck.Cards.Count;
-            var candidates = cards.Select(run.CloneCard).ToArray();
-            Task reward = new RewardsSet(player).WithCustomRewards([new CardReward(candidates, CardCreationSource.Other, player, options)]).Offer();
-            await Until(() => adapter.Capture() is { Scene: "NRewardsScreen" } f && f.Actions.Any(a => a.Kind == "reward"), "approval_reward_open");
-            if (adapter.Capture() is { Scene: "NRewardsScreen" } screen)
-                await adapter.ExecuteAsync(screen.Token, screen.Actions.First(a => a.Kind == "reward").Id);
-            if (button != null)
-            {
-                await Until(() => Descendants(monitor).OfType<Button>().Any(b => b.Text == button && b.IsVisibleInTree()), "approval_button_" + button);
-                Check(player.Deck.Cards.Count == deckCount, "waits_for_" + button);
-                FindButton(monitor, button).EmitSignal(Button.SignalName.Pressed);
-            }
-            await Until(() => player.Deck.Cards.Count == deckCount + 1, "approved_reward_claimed");
-            Check(Field<int>(host, "totalRequests") == ++requests, automatic ? "persistent_approval" : "one_request_" + button);
-            await Until(() => reward.IsCompleted || adapter.Capture()?.Actions.Any(a => a.Kind == "continue") == true, "approval_reward_continue");
-            if (!reward.IsCompleted && adapter.Capture() is { } remainingReward)
-                await adapter.ExecuteAsync(remainingReward.Token, remainingReward.Actions.First(a => a.Kind == "continue").Id);
-            await Until(() => reward.IsCompleted, "approval_reward_closed");
-        }
 
         void Check(bool pass, string name)
         {

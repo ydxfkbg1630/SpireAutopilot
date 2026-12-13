@@ -67,8 +67,9 @@ public static class BroadcastProbe
                 panel.SetCurrentMetrics("2.4 秒后执行  ·  F9 暂停");
                 await Settle();
                 string text = VisibleText(monitor);
-                Assert(prefix + "recent_model_only", text.Contains("选择铁斩波") && text.Contains("购买火焰药水") && text.Contains("前往休息点") && !text.Contains("调查遗迹") && !text.Contains("打出防御"), new { text });
-                Assert(prefix + "newest_first", text.IndexOf("选择铁斩波") < text.IndexOf("购买火焰药水") && text.IndexOf("购买火焰药水") < text.IndexOf("前往休息点"), new { text });
+                var menu = monitor.GetNode<PanelContainer>("PetMenu");
+                Assert(prefix + "only_pet_and_current_choice", !menu.Visible && !Walk(monitor).OfType<Button>().Any(b => b.IsVisibleInTree())
+                    && text.Contains("选择铁斩波") && !text.Contains("购买火焰药水"), new { text });
                 var viewportRect = new Rect2(Vector2.Zero, resolution);
                 Assert(prefix + "compact_inside_viewport", viewportRect.Encloses(monitor.GetGlobalRect()), new { rect = Rect(monitor.GetGlobalRect()) });
                 var visibleLabels = Walk(monitor).OfType<Label>().Where(l => l.IsVisibleInTree()).ToArray();
@@ -76,28 +77,59 @@ public static class BroadcastProbe
                 Assert(prefix + "current_choice_appears_once_in_bubble", portrait.Motion == "result" && VisibleText(bubble).Contains(currentCard.Action)
                     && VisibleText(bubble).Contains(currentCard.Reason) && visibleLabels.Count(l => l.Text == currentCard.Action) == 1
                     && visibleLabels.Count(l => l.Text == currentCard.Reason) == 1, new { text });
-                var scroll = Walk(monitor).OfType<ScrollContainer>().Single();
-                Assert(prefix + "reasons_have_visible_height", entries.Where(e => e.Source == "模型").TakeLast(3).All(e =>
-                    Walk(monitor).OfType<Label>().Any(l => l.Text == e.Reason && l.IsVisibleInTree() && l.Size.Y >= 14)), new { text });
-                var latest = entries.Where(e => e.Source == "模型").TakeLast(3).ToArray();
-                var decisionLines = latest.SelectMany(e => visibleLabels.Where(l => l.Text == e.Action || l.Text == e.Reason)).ToArray();
-                var scrollBounds = scroll.GetGlobalRect().Grow(2);
-                var monitorBounds = monitor.GetGlobalRect().Grow(2);
-                Assert(prefix + "current_and_previous_two_fit", decisionLines.Length == 6
-                    && decisionLines.All(l => (scroll.IsAncestorOf(l) ? scrollBounds : monitorBounds).Encloses(l.GetGlobalRect())),
-                    new { scroll = Rect(scrollBounds), lines = decisionLines.Select(l => new { l.Text, bounds = Rect(l.GetGlobalRect()) }).ToArray() });
+                var speech = bubble.GetNode<Control>("PetSpeech");
+                float speechWidth = speech.Size.X;
+                Assert(prefix + "pet_default_125", portrait.Size == new Vector2(110, 110) && !portrait.GetGlobalRect().Intersects(speech.GetGlobalRect()), new { portrait = Rect(portrait.GetGlobalRect()), speech = Rect(speech.GetGlobalRect()) });
                 await Capture("live", monitor);
+                void Click(Control target)
+                {
+                    Vector2 point = target.GetGlobalRect().GetCenter();
+                    using var hover = new InputEventMouseMotion { Position = point, GlobalPosition = point };
+                    using var down = new InputEventMouseButton { ButtonIndex = MouseButton.Left, ButtonMask = MouseButtonMask.Left, Pressed = true, Position = point, GlobalPosition = point };
+                    using var up = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = point, GlobalPosition = point };
+                    viewport.PushInput(hover, true);
+                    viewport.PushInput(down, true);
+                    viewport.PushInput(up, true);
+                }
+                Click(portrait);
+                await Settle();
+                text = VisibleText(menu);
+                Assert(prefix + "pet_opens_menu", menu.IsVisibleInTree() && viewportRect.Encloses(menu.GetGlobalRect()), new { text, menu = Rect(menu.GetGlobalRect()) });
+                Assert(prefix + "recent_model_only", text.Contains("选择铁斩波") && text.Contains("购买火焰药水") && text.Contains("前往休息点") && !text.Contains("调查遗迹") && !text.Contains("打出防御"), new { text });
+                Assert(prefix + "newest_first", text.IndexOf("选择铁斩波") < text.IndexOf("购买火焰药水") && text.IndexOf("购买火焰药水") < text.IndexOf("前往休息点"), new { text });
+                await Capture("menu", menu);
+                Click(Walk(menu).OfType<Button>().Single(b => b.Text == "公告"));
+                await Settle();
+                var support = panel.GetNode<CenterContainer>("Support");
+                var card = support.GetChild<PanelContainer>(0);
+                Assert(prefix + "support_visible", support.IsVisibleInTree() && viewportRect.Encloses(card.GetGlobalRect()) && !menu.Visible,
+                    new { rect = Rect(card.GetGlobalRect()) });
+                await Capture("support", card);
+                Click(Walk(support).OfType<Button>().Single(b => b.Name == "SupportClose"));
+                Assert(prefix + "support_dismissed", !support.Visible, new { support.Visible });
+                Click(portrait);
+                await Settle();
+                bool? requested = null;
+                panel.ModeRequested += selected => { requested = selected; panel.SetAdvisorMode(selected); };
+                var change = Walk(menu).OfType<Button>().Single(b => b.Name == "SwitchMode");
+                Click(change);
+                Assert(prefix + "switch_to_manual", requested == true && panel.ReadConfig().AdvisorMode && !menu.Visible && VisibleText(bubble).Contains("顾问"), new { requested });
+                Click(portrait);
+                await Settle();
+                Click(change);
+                Assert(prefix + "switch_to_auto", requested == false && !panel.ReadConfig().AdvisorMode && !menu.Visible, new { requested });
                 panel.SetPaused("F9 继续", false);
                 await Settle();
                 Assert(prefix + "pause_retains_choice", portrait.Motion == "paused" && VisibleText(bubble).Contains("已暂停") && VisibleText(bubble).Contains(entries[^1].Reason)
                     && VisibleText(bubble).Contains(entries[^1].Action), new { text = VisibleText(bubble) });
                 panel.SetPaused("F9 继续", true);
                 Assert(prefix + "cancel_preserves_prior", VisibleText(monitor).Contains("上一条建议") && VisibleText(monitor).Contains(entries[^1].Reason), new { text = VisibleText(monitor) });
+                monitor.ToggleMenu();
                 var journal = Walk(monitor).OfType<Button>().Single(b => b.Text == "本局记录");
                 journal.EmitSignal(BaseButton.SignalName.Pressed);
                 await Settle();
                 Assert(prefix + "journal_includes_outcome_and_solver", VisibleText(monitor).Contains(entries[0].Action) && VisibleText(monitor).Contains(entries[0].Outcome) && VisibleText(monitor).Contains("打出防御"), new { text = VisibleText(monitor) });
-                await Capture("journal", monitor);
+                await Capture("journal", menu);
                 journal.EmitSignal(BaseButton.SignalName.Pressed);
                 var body = Field<PanelContainer>(panel, "body");
                 var key = Field<LineEdit>(panel, "key");
@@ -108,6 +140,17 @@ public static class BroadcastProbe
                 mode.Select(1); mode.EmitSignal(OptionButton.SignalName.ItemSelected, 1L);
                 Assert(prefix + "advisor_selected", panel.ReadConfig().AdvisorMode, new { mode = mode.GetItemText(1) });
                 await Capture("settings", body);
+                var petSize = Field<SpinBox>(panel, "petSize");
+                foreach (int percent in new[] { 75, 200 })
+                {
+                    petSize.Value = percent;
+                    await Settle();
+                    Assert(prefix + "pet_scale_" + percent, portrait.Size == Vector2.One * (percent * 88 / 100)
+                        && speech.Size.X == speechWidth && !portrait.GetGlobalRect().Intersects(speech.GetGlobalRect())
+                        && viewportRect.Encloses(monitor.GetGlobalRect()) && panel.ReadConfig().PetSizePercent == percent
+                        && AutopilotConfig.Load(preferences).PetSizePercent == percent,
+                        new { portrait = Rect(portrait.GetGlobalRect()), speech = Rect(speech.GetGlobalRect()) });
+                }
                 var roundCount = Field<SpinBox>(panel, "recentRounds");
                 var format = Field<OptionButton>(panel, "decisionFormat");
                 roundCount.Value = 2;
@@ -117,8 +160,8 @@ public static class BroadcastProbe
                 Assert(prefix + "preferences_apply_and_persist", !saved.ShowDecisionReasons && saved.RecentDecisionCount == 2 && !VisibleText(monitor).Contains(entries[^1].Reason) && !VisibleText(monitor).Contains(entries[1].Action) && VisibleText(monitor).Contains(entries[^1].Action), new { saved.RecentDecisionCount, saved.ShowDecisionReasons, text = VisibleText(monitor) });
                 Current(panel, "战斗", "搜索", "battle-search");
                 Solver(panel, "search", "搜索", 1.5, 1234567, 15, 0, 0, "", "正在比较路线");
-                Assert(prefix + "search_preserves_recent", portrait.Motion == "working" && VisibleText(bubble).Contains("正在比较路线")
-                    && VisibleText(monitor).Contains(entries[^1].Action), new { text = VisibleText(monitor), portrait.Motion });
+                Assert(prefix + "search_replaces_choice", portrait.Motion == "working" && VisibleText(bubble).Contains("正在比较路线")
+                    && !VisibleText(monitor).Contains(entries[^1].Action), new { text = VisibleText(monitor), portrait.Motion });
                 Current(panel, "战斗", "出牌", "battle-deploy");
                 Solver(panel, "deployment", "出牌", .4, 0, 15, 1, 3, "打出重击", "");
                 Assert(prefix + "deploy_replaces_progress", VisibleText(monitor).Contains("打出重击") && !VisibleText(monitor).Contains("正在比较路线"), new { text = VisibleText(monitor) });
@@ -140,16 +183,19 @@ public static class BroadcastProbe
                 panel.ToggleMonitor();
                 Assert(prefix + "F10_toggle", prior && hidden && portrait.IsVisibleInTree() && bubble.IsVisibleInTree(),
                     new { prior, hidden, shown = portrait.IsVisibleInTree() });
-                var fold = Walk(monitor).OfType<Button>().Single(b => b.Text is "收起" or "展开");
-                float expandedHeight = monitor.Size.Y;
-                fold.EmitSignal(BaseButton.SignalName.Pressed); await Settle();
-                Assert(prefix + "fold_compacts", monitor.Size.Y < expandedHeight, new { expandedHeight, foldedHeight = monitor.Size.Y });
-                fold.EmitSignal(BaseButton.SignalName.Pressed); await Settle();
-                var header = Walk(monitor).OfType<Control>().First(n => n is HBoxContainer && n.MouseFilter == Control.MouseFilterEnum.Stop);
-                using var press = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true };
-                using var release = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false };
-                header.EmitSignal(Control.SignalName.GuiInput, press); bool dragBegan = Field<bool>(monitor, "dragging"); monitor._Input(release);
-                Assert(prefix + "native_drag_state", dragBegan && !Field<bool>(monitor, "dragging"), new { dragBegan });
+                var beforeDrag = monitor.Position;
+                using var press = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = portrait.Size / 2 };
+                using var release = new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = portrait.GetGlobalRect().GetCenter() };
+                using var drag = new InputEventMouseMotion { Position = new Vector2(resolution.X, resolution.Y) };
+                portrait.EmitSignal(Control.SignalName.GuiInput, press);
+                monitor._Input(drag);
+                monitor._Input(release);
+                await Settle();
+                Assert(prefix + "drag_clamped_without_menu", !menu.Visible && beforeDrag != monitor.Position && viewportRect.Encloses(monitor.GetGlobalRect()), new { bounds = Rect(monitor.GetGlobalRect()) });
+                monitor.ToggleMenu();
+                await Settle();
+                Assert(prefix + "bottom_right_menu", viewportRect.Encloses(menu.GetGlobalRect()) && !menu.GetGlobalRect().Intersects(portrait.GetGlobalRect()), new { bounds = Rect(menu.GetGlobalRect()) });
+                monitor.CloseMenu();
                 layouts.Add(new { resolution = new { width = resolution.X, height = resolution.Y }, rect = Rect(monitor.GetGlobalRect()), text = VisibleText(monitor) });
                 viewport.QueueFree(); viewport = null; await Settle();
             }

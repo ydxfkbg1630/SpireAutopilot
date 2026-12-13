@@ -22,13 +22,14 @@ public sealed partial class GameAdapter
     /// <summary>Watches the offered controls until the first player choice or a scene change.</summary>
     public void ObservePlayerChoice(DecisionFrame frame, Action<LegalAction> selected)
     {
-        StopObservingPlayerChoice();
+        DetachChoiceObservers();
         observedChoiceToken = frame.Token;
         bool received = false;
         void Report(LegalAction action)
         {
             if (received) return;
             received = true;
+            ClearChoiceHighlight();
             selected(action);
         }
         foreach (var action in frame.Actions)
@@ -90,6 +91,12 @@ public sealed partial class GameAdapter
     }
 
     public void StopObservingPlayerChoice()
+    {
+        ClearChoiceHighlight();
+        DetachChoiceObservers();
+    }
+
+    private void DetachChoiceObservers()
     {
         foreach (var end in endChoiceObservers) end();
         endChoiceObservers.Clear();

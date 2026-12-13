@@ -90,6 +90,8 @@ public sealed class ProviderClient : IDisposable
         string instructions = reflection ? ReflectionInstructions : (frame.ResponseInstructions is { } custom
             ? custom + SessionInstructions
             : frame.Scene == "PilotChat" ? ChatInstructions : Instructions + SessionInstructions) + StrategyInstruction;
+        if (config.AdvisorMode && !reflection && frame.Scene != "PilotChat")
+            instructions += " In reason give one specific benefit in a single short sentence, up to 30 Chinese characters or 12 English words. The UI separately shows the action. Keep every required plan field complete.";
         Dictionary<string, object?> body = responses
             ? new() { ["model"] = config.Model, ["instructions"] = instructions, ["input"] = proposal.Input }
             : new() { ["model"] = config.Model, ["messages"] = new[] { (JsonNode)new JsonObject { ["role"] = "system", ["content"] = instructions } }.Concat(proposal.Input).ToArray() };

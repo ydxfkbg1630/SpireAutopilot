@@ -56,16 +56,14 @@ public static class UpgradePlanProbe
         await Until(() => game.Capture()?.Scene == "NDeckUpgradeSelectScreen", "second native overlay");
         Read<OptionButton>(panel, "navigationMode").Select(1);
         Toggle();
-        await Until(() => Read<AutomationProposal?>(host, "currentProposal")?.Key.StartsWith("upgrade:", StringComparison.Ordinal) == true,
-            "upgrade plan awaits approval");
-        var monitor = panel.GetChildren().OfType<AutopilotMonitor>().Single();
-        Buttons(monitor).Single(button => button.Text == "拒绝").EmitSignal(Button.SignalName.Pressed);
+        await Until(() => Read<UpgradePlan?>(host, "suggestedUpgrade") != null,
+            "Upgrade plan remains advisory");
         await host.ToSignal(host.GetTree().CreateTimer(.55), SceneTreeTimer.SignalName.Timeout);
-        bool rejectionHeld = Requests() == restRequests + multiRequests + 1 && Changes(beforeRejection) == 0 &&
+        bool advisorHeld = Requests() == restRequests + multiRequests + 1 && Changes(beforeRejection) == 0 &&
             !declinedSelection.IsCompleted && game.Capture()?.Scene == "NDeckUpgradeSelectScreen" &&
             game.CurrentUpgrade is { SelectedCardKeys.Count: 0 };
         Toggle();
-        if (!rejectionHeld) throw new InvalidOperationException("Rejected upgrade plan must leave the overlay intact.");
+        if (!advisorHeld) throw new InvalidOperationException("Advisor upgrade plan must leave the overlay intact.");
         var declined = game.Capture()!;
         await game.ExecuteAsync(declined.Token, game.CurrentUpgrade!.CancelActionId!);
         await declinedSelection;
@@ -114,7 +112,7 @@ public static class UpgradePlanProbe
         {
             rest = new { requests = restRequests, upgrades = restDelta, target = restTarget.Id.ToString(), mapOpened = true },
             multi = new { requests = multiRequests, upgrades = multiDelta, targets = multiTargets.Select(card => card.Id.ToString()) },
-            rejectionHeld, pauseResumed, sapphireSeed = new { upgrades = Changes(beforeSeed), requests = Requests() - seedRequests,
+            advisorHeld, pauseResumed, sapphireSeed = new { upgrades = Changes(beforeSeed), requests = Requests() - seedRequests,
                 mapOpened = true, deckSize = player.Deck.Cards.Count, offscreenCandidates = offscreen.Length }
         }));
 

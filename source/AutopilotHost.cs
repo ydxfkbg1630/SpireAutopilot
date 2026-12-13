@@ -75,22 +75,22 @@ public partial class AutopilotHost : Node
         upgradeProvider.RequestPrepared += SaveModelContext;
         battleProvider.RequestPrepared += SaveModelContext;
         apiCombat = new ApiCombatSession(game, battleProvider);
+        apiCombat.Failed += error => panel.ReportFault("combat", error);
         apiCombat.Usage += usage => RecordUsage(usage, false);
         apiCombat.Planned += (snapshot, title, reason, summary) =>
         {
             string rationale = string.IsNullOrWhiteSpace(reason) ? summary ?? "" : reason;
-            AddEntry("模型", "战斗", title, rationale, config.AdvisorMode ? "等待授权" : "本回合计划");
+            AddEntry("模型", "战斗", title, rationale, config.AdvisorMode ? "建议" : "本回合计划");
             RememberChatDecision(snapshot with { Scene = "Combat" }, title, rationale);
         };
         apiCombat.Executed += action => Record("模型战斗 → " + action);
         panel = new AutopilotPanel();
         AddChild(panel);
         panel.Initialize(config, SaveConfig, Toggle, TestConnection);
+        panel.ModeRequested += SwitchMode;
         panel.ConnectionEdited += CancelConnectionTest;
-        panel.ResetAdvisorPermissions += ResetPermissions;
         panel.ChatAsked += AskChatAsync;
         panel.ChatCleared += ClearChat;
-        panel.ChatAdopted += AdoptChatProposal;
 #if !SPIRE_AUTOPILOT_WORKSHOP
         panel.ReadSpireAdvisorStatus = () => spireAdvisor.Status;
 #endif
@@ -120,6 +120,7 @@ public partial class AutopilotHost : Node
     {
         if (enabled || exiting) return;
         enabled = true;
+        nextPoll = clock;
         generation++;
         SolverPresentation.ActivateForExternalSolver();
         SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
@@ -145,6 +146,7 @@ public partial class AutopilotHost : Node
     public override void _Process(double delta)
     {
         clock += delta;
+        if (!exiting) game.UpdateMapRoute(route, config.Strategy);
         UpdateRunExperience();
         if (clock >= nextJournalRunCheck)
         {
@@ -160,7 +162,7 @@ public partial class AutopilotHost : Node
         {
             nextCombatControl = clock + .1;
             try { UpdateCombatControl(); }
-            catch (Exception ex) { Pause("战斗接管需要处理：" + ex.Message); }
+            catch (Exception ex) { Pause("战斗接管需要处理：" + ex.Message); panel.ReportFault("combat", ex); }
         }
         if ((enabled || isolatedProbe) && !exiting && clock >= nextPresentation)
         {
@@ -191,14 +193,25 @@ public partial class AutopilotHost : Node
         }
     }
 
+    private void SwitchMode(bool advisor)
+    {
+        if (exiting || config.AdvisorMode == advisor) return;
+        Pause("正在切换领航模式");
+        config.AdvisorMode = advisor;
+        panel.SetAdvisorMode(advisor);
+        try { config.Save(ConfigPath); }
+        catch (Exception error) { panel.ReportFault("config", error); }
+        EnableDefault();
+    }
+
     private void SaveConfig(AutopilotConfig value)
     {
-        value.AdvisorAllowedScopes = AllowedScopes;
         value.PreserveCredentialFrom(config);
         value.Save(ConfigPath);
         CancelConnectionTest();
         panel.AcceptSavedConfig(value);
-        bool resume = enabled;
+        bool resume = enabled || value.AdvisorMode != config.AdvisorMode;
+        bool keepChat = SameDecisionSettings(config, value);
         Pause("设置已保存");
         provider.ResetSession();
         decisionContext.Reset();
@@ -207,7 +220,7 @@ public partial class AutopilotHost : Node
 #if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
 #endif
-        ClearChat();
+        if (!keepChat) ClearChat();
         advisedToken = null;
         if (resume) EnableDefault();
     }
@@ -217,7 +230,6 @@ public partial class AutopilotHost : Node
         try
         {
             var next = panel.ReadConfig();
-            next.AdvisorAllowedScopes = AllowedScopes;
             next.PreserveCredentialFrom(config);
             next.Save(ConfigPath);
             CancelConnectionTest();
@@ -225,10 +237,11 @@ public partial class AutopilotHost : Node
             OnReflectionSettingsChanged(config, next);
             config = next;
         }
-        catch (Exception ex) { SetStatus("配置保存失败：" + ex.Message); return; }
+        catch (Exception ex) { SetStatus("配置保存失败：" + ex.Message); panel.ReportFault("config", ex); return; }
         if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel)
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
         enabled = true;
+        nextPoll = clock;
         generation++;
         SolverPresentation.ActivateForExternalSolver();
         SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
@@ -250,8 +263,7 @@ public partial class AutopilotHost : Node
         generation++;
         bool cancelled = modelThinking;
         pending?.Cancel();
-        ClearApproval();
-        chatToApprove = null;
+        ResetAdvice();
         CancelApprovedShop();
         CancelApprovedUpgrade();
         combat.SetAutomaticDeploymentAllowed(false);
@@ -301,7 +313,7 @@ public partial class AutopilotHost : Node
         retainedDecision = null;
         advisedToken = null;
         lastActionToken = null;
-        ClearApproval();
+        ResetAdvice();
         ClearChat();
         journal.Begin(identity);
         RefreshJournal();
@@ -343,31 +355,6 @@ public partial class AutopilotHost : Node
         pendingEntry = 0;
         RefreshJournal();
     }
-    private void WaitForPlayer(DecisionFrame frame, LegalAction recommendation)
-    {
-        advisedToken = frame.Token;
-        ObserveAdvice(frame, recommendation);
-        SetStatus("顾问模式 · 等你操作");
-    }
-    private void ObserveAdvice(DecisionFrame frame, LegalAction recommendation)
-    {
-        var entry = pendingEntry;
-        game.ObservePlayerChoice(frame, actual =>
-        {
-            if (pendingEntry != entry || entry == 0) return;
-            retained = null;
-            retainedDecision = null;
-            ClearApproval();
-            FinishEntry("玩家选择：" + actual.Label);
-            if (actual.Id != recommendation.Id)
-            {
-                provider.ResetSession();
-                decisionContext.Reset();
-            }
-            runExperience.RecordDecision(frame.Scene, actual.Label,
-                actual.Id == recommendation.Id ? "玩家采纳建议" : "玩家自行选择");
-        });
-    }
     private void UpdateCombatControl()
     {
         if (!enabled || exiting) return;
@@ -377,6 +364,7 @@ public partial class AutopilotHost : Node
         {
             if (solverBattle != null)
             {
+                game.ClearCombatHighlight();
                 combat.PauseOwnedAutomation();
 #if !SPIRE_AUTOPILOT_WORKSHOP
                 spireAdvisor.Reset();
@@ -387,7 +375,6 @@ public partial class AutopilotHost : Node
             combatAdviceKey = null;
             combatEntry = 0;
             lastAutoCombatStep = null;
-            if (IsCombatApproval()) ClearApproval();
             return;
         }
         var battle = MegaCrit.Sts2.Core.Combat.CombatManager.Instance.DebugOnlyGetState();
@@ -399,9 +386,7 @@ public partial class AutopilotHost : Node
         }
         if (config.BattleMethod == CombatMethod.ApiModel)
         {
-            apiCombat.Tick(config, config.AdvisorMode ? proposal => Authorize(proposal) : null);
-            if (!apiCombat.HasProposal && currentProposal?.Key.StartsWith("api-combat:", StringComparison.Ordinal) == true)
-                ClearApproval();
+            apiCombat.Tick(config);
             return;
         }
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -411,15 +396,17 @@ public partial class AutopilotHost : Node
             panel.RefreshBattleStatus();
             if (suggestion != null)
             {
-                var proposal = new AutomationProposal("combat:spireadvisor:" + suggestion.Category, "combat:" + suggestion.Key,
-                    suggestion.Label, suggestion.Detail ?? "");
-                if (Authorize(proposal) == ApprovalState.Allowed && spireAdvisor.Execute(suggestion))
+                if (config.AdvisorMode)
                 {
-                    ClearApproval();
-                    AddEntry("SpireAdvisor", "战斗", proposal.Title, proposal.Reason, "已提交");
+                    if (combatAdviceKey != suggestion.Key)
+                    {
+                        combatAdviceKey = suggestion.Key;
+                        combatEntry = AddEntry("SpireAdvisor", "战斗", suggestion.Label, suggestion.Detail ?? "", "建议");
+                    }
                 }
+                else if (spireAdvisor.Execute(suggestion))
+                    AddEntry("SpireAdvisor", "战斗", suggestion.Label, suggestion.Detail ?? "", "已提交");
             }
-            else if (currentProposal?.Key.StartsWith("combat:spireadvisor:", StringComparison.Ordinal) == true) ClearApproval();
             return;
         }
 #endif
@@ -434,19 +421,6 @@ public partial class AutopilotHost : Node
                 combatAdviceKey = key;
                 combatEntry = AddEntry("求解器", "战斗", advice.CurrentAction, advice.Detail ?? "", "建议");
             }
-            if (advice.Mode == "advice" && advice.CurrentAction is { Length: > 0 } plan)
-            {
-                string scope = combat.AdvisoryUsesPotion ? "combat:solver:potion" : "combat:solver:cards";
-                if (Authorize(new(scope, key, plan, advice.Detail ?? "")) == ApprovalState.Allowed && combat.DeployAdvice(revision))
-                {
-                    if (combatEntry != 0) journal.SetOutcome(combatEntry, "已授权执行本回合");
-                    combatEntry = 0;
-                    ClearApproval();
-                    RefreshJournal();
-                }
-            }
-            else if (currentProposal?.Key.StartsWith("combat:", StringComparison.Ordinal) == true)
-                ClearApproval();
             return;
         }
         combat.PrepareOwnership();
@@ -473,6 +447,27 @@ public partial class AutopilotHost : Node
 #endif
                 _ => combat.GetProgress()
             };
+            if (progress.Phase is "SpireAdvisor 推理服务返回错误" or "当前动作需要玩家处理" ||
+                progress.Phase.StartsWith("CombatSolver 接口", StringComparison.Ordinal) || progress.Phase.StartsWith("请重新安装尖塔领航", StringComparison.Ordinal))
+                panel.ReportFault("combat", scene: config.BattleMethod.ToString());
+            if (config.AdvisorMode && progress is { Mode: "advice", CurrentAction: { Length: > 0 } advised })
+            {
+                var hint = config.BattleMethod switch
+                {
+                    CombatMethod.ApiModel => apiCombat.Hint,
+#if !SPIRE_AUTOPILOT_WORKSHOP
+                    CombatMethod.SpireAdvisor => spireAdvisor.Hint,
+#endif
+                    _ => combat.Hint
+                };
+                game.ShowCombatHighlight(advised, hint);
+                if (hint?.Target is { IsEnemy: true, IsAlive: true } enemy)
+                {
+                    var item = hint.Card?.Title ?? advised.Split(" → ", 2)[0];
+                    progress = progress with { CurrentAction = item + " → " + enemy.Name, Detail = null };
+                }
+            }
+            else game.ClearCombatHighlight();
             panel.SetSolverProgress(progress);
             if (!config.AdvisorMode && config.BattleMethod == CombatMethod.CombatSolver && progress.Mode == "deployment" && !string.IsNullOrWhiteSpace(progress.CurrentAction))
             {
@@ -540,6 +535,7 @@ public partial class AutopilotHost : Node
                 string message = string.IsNullOrEmpty(candidate.ApiKey) ? ex.Message
                     : ex.Message.Replace(candidate.ApiKey, "[密钥已隐藏]", StringComparison.Ordinal);
                 panel.SetConnectionFeedback("连接测试：" + Redact(message));
+                panel.ReportFault("connection", ex);
             }
         }
         finally { if (ReferenceEquals(connectionTest, cts)) connectionTest = null; }
@@ -549,6 +545,7 @@ public partial class AutopilotHost : Node
         busy = true;
         long requestGeneration = generation;
         string? requestToken = null;
+        string? requestScene = null;
         bool awaitingModel = false;
         bool modelDecisionReturned = false;
         using var cts = new CancellationTokenSource();
@@ -561,6 +558,7 @@ public partial class AutopilotHost : Node
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
             if (game.InCombat)
             {
+                if (advisedToken != null) ResetAdvice();
                 SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
                 SolverPresentation.MaxSpeed = config.SolverMaxSpeed;
                 SolverPresentation.LightweightDiagnostics = config.LightweightSolverDiagnostics;
@@ -579,29 +577,21 @@ public partial class AutopilotHost : Node
             DecisionFrame? frame = game.Capture();
             if (frame is null)
             {
-                BeginCurrent("领航", "等待场景就绪", "waiting:" + game.Status);
+                if (!config.AdvisorMode || advisedToken == null) BeginCurrent("领航", "等待场景就绪", "waiting:" + game.Status);
                 SetStatus(game.Status);
                 return;
             }
-            requestToken = frame.Token;
-            if (TryHandleChatProposal(frame)) return;
-            if (currentProposal?.Key.StartsWith("scene:", StringComparison.Ordinal) == true && currentProposal.Key != "scene:" + frame.Token)
-                ClearApproval();
-            if (config.AdvisorMode && advisedToken == frame.Token) return;
+            requestScene = frame.Scene;
+            requestToken = config.AdvisorMode ? AdviceKey(frame) : frame.Token;
+            if (config.AdvisorMode && HandleCurrentAdvice(frame, requestToken)) return;
             if (retained != null && retained.Token != frame.Token) { retained = null; retainedDecision = null; }
-            if (advisedToken != null && advisedToken != frame.Token)
-            {
-                game.StopObservingPlayerChoice();
-                FinishEntry("局面已更新");
-                advisedToken = null;
-            }
             if (lastActionToken == frame.Token)
             {
-                if (clock - lastActionTime > 15) Pause("上一步仍待场景确认，已暂停。F9 可重新读取。");
+                if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
                 return;
             }
-            if (AdvanceApprovedShop(frame)) return;
-            if (AdvanceApprovedUpgrade(frame)) return;
+            if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;
+            if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
             route.Observe(frame, config.Strategy);
             LegalAction? localAction = retained == null
                 ? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
@@ -633,6 +623,7 @@ public partial class AutopilotHost : Node
                 SetStatus("按 F8 配置模型以启用地图、事件与奖励决策。");
                 return;
             }
+            if (config.AdvisorMode) WatchPendingAdvice(frame, requestToken, cts);
             if (game.CurrentShop is { } shop)
             {
                 if (shop.blocked) return;
@@ -658,11 +649,8 @@ public partial class AutopilotHost : Node
                 action = cachedAction;
                 reason = saved.Reason;
                 pendingEntry = saved.EntryId;
-                if (currentProposal?.Key != "scene:" + frame.Token)
-                {
-                    journal.SetOutcome(pendingEntry, outcome);
-                    RefreshJournal();
-                }
+                journal.SetOutcome(pendingEntry, outcome);
+                RefreshJournal();
                 BeginCurrent("模型", SceneTitle(frame.Scene), frame.Token);
             }
             else
@@ -678,10 +666,11 @@ public partial class AutopilotHost : Node
                 if (!enabled || exiting || requestGeneration != generation) { provider.DiscardLastDecision(); return; }
                 RecordUsage(decision.Usage, false);
                 DecisionFrame? fresh = game.Capture();
-                if (fresh?.Token != frame.Token)
+                if (fresh == null || !SameAdviceFrame(frame, fresh))
                 { provider.DiscardLastDecision(); Record("场景已更新，重新读取局面。"); nextPoll = clock + .5; return; }
                 modelThinking = false;
                 action = fresh.Actions.Single(item => item.Id == decision.ActionId);
+                frame = fresh;
                 reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
                 AddEntry("模型", SceneTitle(frame.Scene), action.Label, reason, outcome, true);
                 retained = new(frame.Token, pendingEntry, action.Id, reason, config);
@@ -696,27 +685,18 @@ public partial class AutopilotHost : Node
                 retryCount = 0;
                 SetCurrentUsage(decision?.Usage);
                 panel.SetPetMotion("waiting");
-                var permission = Authorize(new(NonCombatApprovalScope(frame, action), "scene:" + frame.Token, action.Label, reason));
-                if (permission == ApprovalState.Pending)
-                {
-                    if (requestFrame != null || !game.IsObservingChoice(frame.Token)) ObserveAdvice(frame, action);
-                    panel.SetMonitorState("等待授权");
-                    SetStatus("顾问模式 · 等待授权");
-                    return;
-                }
-                if (permission == ApprovalState.Denied)
-                {
-                    panel.SetMonitorState("由你操作");
-                    WaitForPlayer(frame, action);
-                    return;
-                }
-                game.StopObservingPlayerChoice();
+                if (frame.Scene == "NMapScreen" && retainedDecision is { } planned) route.Accept(frame, planned);
+                WaitForPlayer(frame, action);
+                return;
             }
             bool previewed = await PreviewCardChoiceAsync(frame.Token, action, reason, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             if (!enabled || exiting || requestGeneration != generation) { if (modelDecisionReturned) provider.DiscardLastDecision(); return; }
             if (frame.Scene == "NMapScreen" && retainedDecision is { } accepted && game.Capture()?.Token == frame.Token)
+            {
                 route.Accept(frame, accepted);
+                game.UpdateMapRoute(route, config.Strategy);
+            }
             if (!game.TryExecuteCurrent(frame.Token, action.Id))
             {
                 FinishEntry("局面已变化");
@@ -736,7 +716,6 @@ public partial class AutopilotHost : Node
             FinishEntry("已执行");
             retained = null;
             retainedDecision = null;
-            ClearApproval();
             SetCurrentUsage(decision?.Usage);
             Record($"{frame.Scene} → {action.Label}；{reason}");
             if (requestFrame != null) decisionContext.Commit(requestFrame);
@@ -749,7 +728,19 @@ public partial class AutopilotHost : Node
             nextPoll = clock + Math.Max(.3, config.DecisionDelaySeconds);
             SetStatus("已执行：" + action.Label);
         }
-        catch (OperationCanceledException) { if (modelDecisionReturned) provider.DiscardLastDecision(); if (!exiting && enabled && requestGeneration == generation) Pause("请求超时或取消，F9 重新尝试。"); }
+        catch (Exception) when (cts.IsCancellationRequested)
+        {
+            if (modelDecisionReturned) provider.DiscardLastDecision();
+        }
+        catch (OperationCanceledException ex)
+        {
+            if (modelDecisionReturned) provider.DiscardLastDecision();
+            if (!exiting && enabled && requestGeneration == generation)
+            {
+                Pause("请求超时或取消，F9 重新尝试。");
+                panel.ReportFault("model", ex, requestScene);
+            }
+        }
         catch (Exception ex) when (awaitingModel && (ex is ModelProtocolException or ProviderTransientException or TimeoutException))
         {
             if (modelDecisionReturned) provider.DiscardLastDecision();
@@ -774,14 +765,28 @@ public partial class AutopilotHost : Node
                 SetStatus(retryNotice);
                 nextPoll = clock + retryDelay;
             }
-            else Pause(ModelFailureStage(ex) + "：" + ex.Message + " F9 重试。");
+            else
+            {
+                Pause(ModelFailureStage(ex) + "：" + ex.Message + " F9 重试。");
+                panel.ReportFault("model", ex, requestScene);
+            }
         }
         catch (Exception ex)
         {
             if (awaitingModel && modelDecisionReturned) provider.DiscardLastDecision();
-            if (!exiting && requestGeneration == generation) Pause("领航暂停：" + ex.Message);
+            if (!exiting && requestGeneration == generation)
+            {
+                Pause("领航暂停：" + ex.Message);
+                panel.ReportFault(awaitingModel ? "model" : "automation", ex, requestScene);
+            }
         }
-        finally { modelThinking = false; pending = null; busy = false; }
+        finally
+        {
+            if (watchingRequest == cts) { watchingRequest = null; game.StopObservingPlayerChoice(); }
+            modelThinking = false;
+            pending = null;
+            busy = false;
+        }
     }
 
     private static bool SameDecisionSettings(AutopilotConfig a, AutopilotConfig b) =>
@@ -905,7 +910,7 @@ public partial class AutopilotHost : Node
         battleProvider.Dispose();
         generation++;
         pending?.Cancel();
-        game.StopObservingPlayerChoice();
+        ResetAdvice();
         if (GodotObject.IsInstanceValid(MegaCrit.Sts2.Core.Nodes.NGame.Instance))
         { combat.PauseOwnedAutomation(); }
         provider.Dispose();

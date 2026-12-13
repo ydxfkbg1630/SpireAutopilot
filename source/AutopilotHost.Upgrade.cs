@@ -3,77 +3,53 @@ namespace SpireAutopilot;
 public partial class AutopilotHost
 {
     private readonly ProviderClient upgradeProvider = new();
-    private sealed record UpgradeProposal(string Token, string SceneScope, UpgradePlan Plan, string Reason, long Entry);
-    private sealed class ApprovedUpgrade(UpgradeProposal proposal, UpgradeSnapshot snapshot)
+    private sealed class ApprovedUpgrade(UpgradePlan plan, string reason, UpgradeSnapshot snapshot)
     {
-        public UpgradePlan Plan { get; } = proposal.Plan;
-        public string Reason { get; } = proposal.Reason;
+        public UpgradePlan Plan { get; } = plan;
+        public string Reason { get; } = reason;
         public string? Rest { get; } = snapshot.AtRestSite ? snapshot.Scope : null;
         public string? Selection { get; set; } = snapshot.AtRestSite ? null : snapshot.Scope;
         public HashSet<string> Selected { get; } = new(snapshot.SelectedCardKeys, StringComparer.Ordinal);
         public bool Confirmed { get; set; }
     }
-    private UpgradeProposal? proposedUpgrade;
     private ApprovedUpgrade? approvedUpgrade;
-    private string? manualUpgradeScope;
 
     private async Task DecideUpgradeAsync(DecisionFrame frame, UpgradeSnapshot snapshot, long ownerGeneration, CancellationToken token)
     {
-        if (proposedUpgrade == null)
+        BeginModelDecision(frame.Scene, frame.Token, "比较升级效果，规划完整步骤");
+        upgradeProvider.ResetSession();
+        var decision = await upgradeProvider.DecideAsync(config, UpgradePlan.Prepare(frame), token);
+        token.ThrowIfCancellationRequested();
+        if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } fresh || !SameAdviceFrame(frame, fresh))
         {
-            BeginModelDecision(frame.Scene, frame.Token, "比较升级效果，规划完整步骤");
-            upgradeProvider.ResetSession();
-            var decision = await upgradeProvider.DecideAsync(config, UpgradePlan.Prepare(frame), token);
-            token.ThrowIfCancellationRequested();
-            if (exiting || !enabled || ownerGeneration != generation || game.Capture()?.Token != frame.Token)
-            {
-                upgradeProvider.DiscardLastDecision();
-                return;
-            }
-            UpgradePlan plan;
-            try { plan = UpgradePlan.Parse(snapshot, decision); }
-            catch (ModelProtocolException) { upgradeProvider.DiscardLastDecision(); throw; }
-            RecordUsage(decision.Usage, false);
-            string reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
-            proposedUpgrade = new(frame.Token, snapshot.Scope, plan, reason,
-                AddEntry("模型", SceneTitle(frame.Scene), plan.Label, reason, config.AdvisorMode ? "等待授权" : "待执行", true));
-            RememberChatDecision(frame, plan.Label, reason);
-            retryToken = null;
-            retryCount = 0;
-            modelThinking = false;
-            panel.SetModelChoice(plan.Label, reason);
-        }
-
-        var proposal = proposedUpgrade;
-        var approval = Authorize(new(proposal.Plan.Scope, "upgrade:" + frame.Token, proposal.Plan.Label, proposal.Reason));
-        if (approval == ApprovalState.Pending)
-        {
-            if (!game.IsObservingChoice(frame.Token))
-                game.ObservePlayerChoice(frame, chosen =>
-                {
-                    if (ReferenceEquals(proposedUpgrade, proposal))
-                        ReturnUpgradeToPlayer(snapshot.Scope, "玩家选择：" + chosen.Label);
-                });
+            upgradeProvider.DiscardLastDecision();
             return;
         }
-        game.StopObservingPlayerChoice();
-        ClearApproval();
-        proposedUpgrade = null;
-        pendingEntry = proposal.Entry;
-        if (approval == ApprovalState.Denied)
+        UpgradePlan plan;
+        try { plan = UpgradePlan.Parse(snapshot, decision); }
+        catch (ModelProtocolException) { upgradeProvider.DiscardLastDecision(); throw; }
+        RecordUsage(decision.Usage, false);
+        string reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
+        AddEntry("模型", SceneTitle(frame.Scene), plan.Label, reason, config.AdvisorMode ? "建议" : "待执行", true);
+        RememberChatDecision(frame, plan.Label, reason);
+        retryToken = null;
+        retryCount = 0;
+        modelThinking = false;
+        panel.SetModelChoice(plan.Label, reason);
+        if (config.AdvisorMode)
         {
-            ReturnUpgradeToPlayer(snapshot.Scope, "由你操作");
+            SuggestUpgrade(fresh, snapshot, plan);
             return;
         }
-        var active = new ApprovedUpgrade(proposal, snapshot);
-        if ((proposal.Plan.Option?.ActionId ?? proposal.Plan.CancelActionId) is { } first)
+        var active = new ApprovedUpgrade(plan, reason, snapshot);
+        if ((plan.Option?.ActionId ?? plan.CancelActionId) is { } first)
         {
             if (!RunUpgradeAction(frame, first, active.Reason))
             {
                 ReplanUpgrade("局面已更新，重新读取升级选项");
                 return;
             }
-            if (proposal.Plan.CancelActionId != null)
+            if (plan.CancelActionId != null)
             {
                 FinishEntry("已跳过升级");
                 return;
@@ -86,44 +62,21 @@ public partial class AutopilotHost
 
     private void CancelApprovedUpgrade()
     {
-        manualUpgradeScope = null;
-        proposedUpgrade = null;
         approvedUpgrade = null;
     }
 
     private void ReplanUpgrade(string reason)
     {
         CancelApprovedUpgrade();
-        ClearApproval();
         game.StopObservingPlayerChoice();
         FinishEntry(reason);
         SetStatus(reason);
-    }
-
-    private void ReturnUpgradeToPlayer(string? scope, string reason)
-    {
-        manualUpgradeScope = scope;
-        proposedUpgrade = null;
-        approvedUpgrade = null;
-        ClearApproval();
-        game.StopObservingPlayerChoice();
-        FinishEntry(reason);
-        SetStatus("升级 · 由你操作");
     }
 
     private bool AdvanceApprovedUpgrade(DecisionFrame frame)
     {
         var current = game.CurrentUpgrade;
         string? rest = frame.Scene == "NMapScreen" ? null : game.RestVisit;
-        if (proposedUpgrade is { } proposal && proposal.Token != frame.Token)
-            ReplanUpgrade("局面已更新，重新读取升级选项");
-        if (manualUpgradeScope != null)
-        {
-            if (manualUpgradeScope == current?.Scope ||
-                manualUpgradeScope == rest && (frame.Scene == "NRestSiteRoom" || current != null))
-                return true;
-            manualUpgradeScope = null;
-        }
         if (approvedUpgrade is not { } active) return false;
         if (active.Rest != null && active.Rest == rest && current is { AtRestSite: false } && active.Plan.OpensUpgrade)
             active.Selection ??= current.Scope;

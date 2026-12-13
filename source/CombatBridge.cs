@@ -24,6 +24,7 @@ public sealed partial class CombatBridge
     public string Status { get; private set; } = "等待战斗";
     public event Action<string>? PlayerCombatAction;
     private CombatAdvisor? _advisor;
+    internal CombatHint? Hint => _advisor?.Hint;
 
     // Set before combat starts as well, so native turn-start choices follow the selected mode.
     public void SetAutomaticDeploymentAllowed(bool allowed) => CombatAdvisor.AutomaticDeploymentAllowed = allowed;

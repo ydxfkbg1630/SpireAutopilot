@@ -72,18 +72,14 @@ public static class ShopPlanProbe
             return game.Capture()?.Scene == "NMerchantInventory";
         }, "advisor stock ready");
         Toggle();
-        await Until(() => Read<AutomationProposal?>(host, "currentProposal")?.Key.StartsWith("shop:", StringComparison.Ordinal) == true,
-            "shop waits for advisor authorization");
-        var monitor = panel.GetChildren().OfType<AutopilotMonitor>().Single();
-        var decline = Buttons(monitor).Single(button => button.Text == "拒绝");
-        decline.EmitSignal(Button.SignalName.Pressed);
-        await Until(() => Read<string?>(host, "refusedShopVisit") != null, "shop rejection recorded");
+        await Until(() => Read<ShopPlan?>(host, "suggestedShop") != null,
+            "Shop plan remains advisory");
         await host.ToSignal(host.GetTree().CreateTimer(.8), SceneTreeTimer.SignalName.Timeout);
         bool remainsManual = player.Gold == startingGold && Read<int>(host, "totalRequests") == requests + 1 &&
             game.Capture()?.Scene == "NMerchantInventory";
         Toggle();
-        if (!remainsManual) throw new InvalidOperationException("The rejected shop plan must leave the stock and gold to the player.");
-        File.WriteAllText(Path.Combine(output, "shop-plan.json"), JsonSerializer.Serialize(new { receipt, rejectionHeld = remainsManual }));
+        if (!remainsManual) throw new InvalidOperationException("The advisor shop plan must leave the stock and gold to the player.");
+        File.WriteAllText(Path.Combine(output, "shop-plan.json"), JsonSerializer.Serialize(new { receipt, advisorHeld = remainsManual }));
 
         void Toggle()
         {

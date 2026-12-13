@@ -23,7 +23,10 @@ using MegaCrit.Sts2.Core.Runs;
 namespace SpireAutopilot;
 
 internal sealed record ApiCombatOption(LegalAction Legal, string? CardId = null, string? CardType = null,
-    int? Cost = null, bool IsEnemy = false, int? TargetHealth = null, bool Selected = false);
+    int? Cost = null, bool IsEnemy = false, int? TargetHealth = null, bool Selected = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore] internal CombatHint? Hint { get; init; }
+}
 
 internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? ChoiceKey, object? Choice,
     int Selected, int MinSelect, int MaxSelect, IReadOnlyList<ApiCombatOption> Options);
@@ -84,7 +87,8 @@ public sealed partial class GameAdapter
                 string id = $"play:{cardId}:{ApiTargetId(target)}";
                 options.Add(new(new(id, "打出「" + card.Title + "」" + ApiTargetLabel(target), "play_card",
                     new { cardId, targetId = ApiTargetId(target), cost, starCost = card.GetStarCostWithModifiers() }),
-                    cardId, card.Type.ToString(), cost, target?.IsEnemy == true, target?.CurrentHp + target?.Block));
+                    cardId, card.Type.ToString(), cost, target?.IsEnemy == true, target?.CurrentHp + target?.Block)
+                    { Hint = new(target, card) });
                 apiCombatDispatch.Add(id, () =>
                 {
                     if (!card.TryManualPlay(target)) throw new InvalidOperationException("等待卡牌重新进入可用状态。");
@@ -104,7 +108,8 @@ public sealed partial class GameAdapter
                     if (!potion.IsValidTarget(target)) continue;
                     string id = $"potion:{potionId}:{ApiTargetId(target)}";
                     options.Add(new(new(id, "使用「" + ModelTitle(potion) + "」" + ApiTargetLabel(target), "use_potion",
-                        new { potionId, targetId = ApiTargetId(target) })));
+                        new { potionId, targetId = ApiTargetId(target) }))
+                        { Hint = new(target, PotionSlot: Array.IndexOf(player.PotionSlots.ToArray(), potion)) });
                     apiCombatDispatch.Add(id, () => potion.EnqueueManualUse(target));
                 }
             }

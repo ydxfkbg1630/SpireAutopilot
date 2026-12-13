@@ -42,7 +42,6 @@ public sealed class AutopilotConfig
 #else
     public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
 #endif
-    public string[] AdvisorAllowedScopes { get; set; } = [];
     public bool ReflectAfterRun { get; set; } = true;
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
@@ -55,6 +54,13 @@ public sealed class AutopilotConfig
     {
         get => recentDecisionCount;
         set => recentDecisionCount = Math.Clamp(value, 1, MaxRecentDecisions);
+    }
+    public const int MinPetPercent = 75, MaxPetPercent = 200;
+    private int petSizePercent = 125;
+    public int PetSizePercent
+    {
+        get => petSizePercent;
+        set => petSizePercent = Math.Clamp(value, MinPetPercent, MaxPetPercent);
     }
     public bool ShowDecisionReasons { get; set; } = true;
     public bool LightweightSolverDiagnostics { get; set; } = true;
@@ -139,15 +145,17 @@ public sealed class AutopilotConfig
 
 #endif
 
-    internal void SaveDisplayPreferences(int count, bool reasons)
+    internal void SaveDisplayPreferences(int count, bool reasons, int petPercent)
     {
         RecentDecisionCount = count;
         ShowDecisionReasons = reasons;
+        PetSizePercent = petPercent;
         if (sourcePath == null) return;
         var root = File.Exists(sourcePath)
             ? JsonNode.Parse(File.ReadAllText(sourcePath))!.AsObject() : new JsonObject();
         root[nameof(RecentDecisionCount)] = RecentDecisionCount;
         root[nameof(ShowDecisionReasons)] = reasons;
+        root[nameof(PetSizePercent)] = PetSizePercent;
         Write(sourcePath, root);
     }
 

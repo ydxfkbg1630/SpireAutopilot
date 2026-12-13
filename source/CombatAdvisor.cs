@@ -159,7 +159,7 @@ internal sealed class CombatAdvisor : IDisposable
             {
                 shownResult = result;
                 Revision++;
-                recommendation = DescribeTurn(result);
+                recommendation = DescribeTurn(result, state);
             }
             Progress = recommendation!;
             return;
@@ -184,14 +184,27 @@ internal sealed class CombatAdvisor : IDisposable
         Progress = new("search", "计算出牌建议");
     }
 
-    private SolverProgressView DescribeTurn(object result)
+    internal CombatHint? Hint { get; private set; }
+
+    private SolverProgressView DescribeTurn(object result, CombatState state)
     {
         var best = Property(result, "BestNode")!;
         var actions = (IEnumerable)Property(best, "Actions")!;
         var steps = actions.Cast<object>().Where(a => (int)Property(a, "Turn")! == turn &&
             (Property(a, "IsExecutable") is true || Property(a, "Kind")?.ToString() == "EndTurn")).ToArray();
         UsesPotion = steps.Any(a => Property(a, "Kind")?.ToString() == "UsePotion");
+        Hint = null;
         if (steps.Length == 0) return new("waiting", "等待玩家行动");
+        var first = steps[0];
+        var target = Property(first, "TargetCombatId") is uint id ? state.GetCreature(id) : null;
+        if (Property(first, "Kind")?.ToString() == "UsePotion")
+            Hint = new(target, PotionSlot: (int?)Property(first, "PotionSlot"));
+        else if (Property(first, "CardId") is string cardId)
+        {
+            var hand = state.Players[0].PlayerCombatState?.Hand.Cards;
+            var card = hand?.Where(c => c.Id.Entry == cardId).ElementAtOrDefault((int)Property(first,"CardOccurrence")!);
+            Hint = new(target, card);
+        }
         var labels = steps.Select(DescribeAction).ToArray();
         return new("advice", "战斗建议", CurrentAction: string.Join(" → ", labels));
     }

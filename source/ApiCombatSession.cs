@@ -19,11 +19,10 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private Stopwatch? timer;
     private DecisionFrame? requestFrame;
     private ApiCombatPlan? plan;
-    private AutomationProposal? proposal;
     private int requests;
     private int cursor;
     private int drawUses;
-    private bool approved;
+    private bool validated;
     private bool blocked;
     private bool endSubmitted;
     private bool dispatching;
@@ -35,13 +34,14 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private readonly HashSet<string> startingHand = new(StringComparer.Ordinal);
     private readonly HashSet<GameAction> submittedActions = new(ReferenceEqualityComparer.Instance);
 
+    internal CombatHint? Hint { get; private set; }
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待出牌阶段");
-    public bool HasProposal => plan != null && !approved && !blocked;
     public event Action<ProviderUsage?>? Usage;
     public event Action<DecisionFrame, string, string, string?>? Planned;
     public event Action<string>? Executed;
+    public event Action<Exception>? Failed;
 
-    public void Tick(AutopilotConfig config, Func<AutomationProposal, ApprovalState>? approve = null)
+    public void Tick(AutopilotConfig config)
     {
         if (string.IsNullOrWhiteSpace(config.Model))
         {
@@ -68,10 +68,10 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         if (manualInput)
         {
             manualInput = false;
-            if (approve != null)
+            if (config.AdvisorMode)
             {
                 AbandonPlan();
-                divergence = "玩家已改变本回合局面。";
+                Hold("你的行动已记录，下回合继续建议。");
             }
             else Replan("玩家已改变本回合局面。");
         }
@@ -96,7 +96,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (plan == null)
         {
-            if (approve == null && config.LocalMechanicalActions && frame.Options.Count == 1
+            if (!config.AdvisorMode && config.LocalMechanicalActions && frame.Options.Count == 1
                 && frame.Options[0].Legal.Kind == "end_turn")
             {
                 Dispatch(frame.Options[0]);
@@ -105,22 +105,15 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             StartRequest(config, frame);
             return;
         }
-        if (!approved)
+        if (config.AdvisorMode) return;
+        if (!validated)
         {
-            var approval = approve?.Invoke(proposal!) ?? ApprovalState.Allowed;
-            if (approval == ApprovalState.Pending) return;
-            if (approval == ApprovalState.Denied)
-            {
-                AbandonPlan();
-                Hold("由你操作本回合");
-                return;
-            }
             if (game.BuildApiCombatRequest(frame, divergence).Token != requestFrame!.Token)
             {
                 Replan("战斗局面已更新，请按当前快照继续。");
                 return;
             }
-            approved = true;
+            validated = true;
         }
 
         Advance(frame);
@@ -158,14 +151,13 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (!first.Optional && first.ActionIds.Length > 0 && !first.ActionIds.Any(id => frame.Options.Any(o => o.Legal.Id == id)))
                 throw new ModelProtocolException("首个战斗动作需要来自当前可用动作。");
             var firstAction = frame.Options.FirstOrDefault(o => first.ActionIds.Contains(o.Legal.Id, StringComparer.Ordinal));
+            Hint = firstAction?.Hint;
             int cardSteps = plan.Steps.Count(step => step.DrawRule != null || step.ActionIds.Any(id => id.StartsWith("play:", StringComparison.Ordinal)));
             int potionSteps = plan.Steps.Count(step => step.ActionIds.Any(id => id.StartsWith("potion:", StringComparison.Ordinal)));
             string title = "本回合安排 " + cardSteps + " 步出牌" + (potionSteps > 0 ? "、使用药水" : "") +
                 (firstAction != null ? " · " + firstAction.Legal.Label : "");
-            proposal = new AutomationProposal(potionSteps > 0 ? "combat:api:potion" : "combat:api:cards",
-                "api-combat:" + requestFrame!.Token, title, plan.Reason, requestFrame.State);
-            Progress = new("advice", "本回合计划就绪", TotalActions: plan.Steps.Count, CurrentAction: title, Detail: plan.Reason);
-            Planned?.Invoke(requestFrame, title, plan.Reason, plan.Summary);
+            Progress = new("advice", "本回合计划就绪", TotalActions: plan.Steps.Count, CurrentAction: firstAction?.Legal.Label ?? title, Detail: plan.Reason);
+            Planned?.Invoke(requestFrame!, title, plan.Reason, plan.Summary);
         }
         catch (ModelProtocolException ex)
         {
@@ -178,6 +170,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             // A provider/configuration failure should not spend another request for every frame.
             AbandonPlan();
             Hold(ex.Message);
+            Failed?.Invoke(ex);
         }
     }
 
@@ -360,9 +353,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         cancellation = null;
         pending = null;
         requestFrame = null;
+        Hint = null;
         plan = null;
-        proposal = null;
-        approved = false;
+        validated = false;
         choiceKey = null;
         currentChoice = null;
         choices.Clear();
