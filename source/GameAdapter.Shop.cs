@@ -4,7 +4,10 @@ using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -36,14 +39,18 @@ public sealed partial class GameAdapter
     private string ShopObjectKey(object model) =>
         shopIds.GetValue(model, _ => new ShopObjectIdentity("m" + ++nextShopId)).Key;
 
-    internal string? ShopVisit => RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is MerchantRoom room
-        ? ShopObjectKey(room) : null;
+    internal string? ShopVisit => RunManager.Instance.DebugOnlyGetState()?.CurrentRoom switch
+    {
+        MerchantRoom merchant => ShopObjectKey(merchant),
+        EventRoom { CanonicalEvent: FakeMerchant } room => ShopObjectKey(room),
+        _ => null
+    };
     internal ShopSnapshot? CurrentShop { get; private set; }
     internal string? SelectedShopCard { get; private set; }
     internal bool ShopActionPending => nativeTasks.Any(task => !task.IsCompleted);
     internal Task<bool>? LastShopPurchase { get; private set; }
     internal bool AtMerchantEntrance => MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext.ActiveScreenContext.Instance
-        .GetCurrentScreen() is MegaCrit.Sts2.Core.Nodes.Rooms.NMerchantRoom;
+        .GetCurrentScreen() is NMerchantRoom or NFakeMerchant;
 
     private ShopSnapshot CaptureShop(NMerchantInventory inventory, Player player)
     {
