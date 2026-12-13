@@ -15,24 +15,28 @@ public partial class AutopilotHost
     }
 
     private ApprovedShop? approvedShop;
-    private readonly ProviderClient shopProvider = new();
     private string? refusedShopVisit;
 
     private async Task DecideShopAsync(DecisionFrame frame, ShopSnapshot shop, long ownerGeneration, CancellationToken token)
     {
         BeginModelDecision(frame.Scene, frame.Token, "按当前库存规划整次购物");
-        var request = ShopPlan.Prepare(frame);
-        shopProvider.ResetSession();
-        var decision = await shopProvider.DecideAsync(config, request, token);
-        token.ThrowIfCancellationRequested();
-        if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } fresh || !SameAdviceFrame(frame, fresh))
-        {
-            shopProvider.DiscardLastDecision();
-            return;
-        }
+        DecisionFrame fresh;
         ShopPlan plan;
-        try { plan = ShopPlan.Parse(shop, decision); }
-        catch (ModelProtocolException) { shopProvider.DiscardLastDecision(); throw; }
+        var request = await PrepareNavigation(ShopPlan.Prepare(frame), token);
+        var decision = await provider.DecideAsync(config, request, token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } current || !SameAdviceFrame(frame, current))
+            {
+                provider.DiscardLastDecision();
+                return;
+            }
+            fresh = current;
+            plan = ShopPlan.Parse(shop, decision);
+            CommitNavigation(request, decision);
+        }
+        catch { provider.DiscardLastDecision(); throw; }
         RecordUsage(decision.Usage, false);
         string reason = Redact(decision.Reason);
         AddEntry("模型", SceneTitle(frame.Scene), plan.Label, reason, config.AdvisorMode ? "建议" : "待执行", true);

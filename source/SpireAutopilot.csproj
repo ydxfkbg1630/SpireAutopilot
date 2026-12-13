@@ -7,8 +7,8 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version Condition="'$(SpireWorkshopBuild)' != 'true'">0.5.29</Version>
-    <Version Condition="'$(SpireWorkshopBuild)' == 'true'">0.5.29</Version>
+    <Version Condition="'$(SpireWorkshopBuild)' != 'true'">0.5.31</Version>
+    <Version Condition="'$(SpireWorkshopBuild)' == 'true'">0.5.31</Version>
     <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
     <GodotDisabledSourceGenerators Condition="'$(SpireWorkshopBuild)' == 'true'">GodotPluginsInitializer</GodotDisabledSourceGenerators>
     <EnableDiagnostics Condition="'$(EnableDiagnostics)' == ''">false</EnableDiagnostics>
@@ -16,6 +16,7 @@
   </PropertyGroup>
   <Target Name="CheckGameData" BeforeTargets="ResolveAssemblyReferences"><Error Condition="!Exists('$(GameData)/sts2.dll')" Text="Set GameData or STS2_GAME_DATA to the installed game data_sts2_windows_x86_64 directory." /></Target>
   <ItemGroup>
+    <EmbeddedResource Include="StrategyStats.json" LogicalName="SpireAutopilot.StrategyStats.json" />
     <EmbeddedResource Include="../assets/dsh-pet/*" LogicalName="SpireAutopilot.DshPet.%(Filename)%(Extension)" />
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="*Probe.cs;CompatibilityFactEvidence.cs" Condition="'$(EnableDiagnostics)' != 'true'" />

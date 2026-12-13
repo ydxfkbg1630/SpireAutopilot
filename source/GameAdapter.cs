@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
@@ -38,6 +39,7 @@ public sealed partial class GameAdapter
     private readonly List<Task> nativeTasks = new();
     private string? nativeFailure;
     private bool selectionWaiting;
+    private (ulong Screen, string Session, string Card)? submittedSelection;
     public bool AllowNativeUiFallback { get; set; }
     public string Status { get; private set; } = "等待游戏场景。";
     public bool InCombat => CombatManager.Instance.IsInProgress;
@@ -125,6 +127,16 @@ public sealed partial class GameAdapter
         else if (scene is NMapScreen mapScreen)
         {
             extra = CaptureMap(mapScreen);
+            // Browsing the map and the travel animation expose side controls, never a route decision.
+            if (actions.Count == 0) { Status = "等待地图开放移动。"; return null; }
+        }
+        else if (scene is NCombatRoom or NPlayerHand)
+        {
+            // The room outlives CombatManager.IsInProgress. During victory effects its
+            // combat controls are still visible. Only visual-only rooms have a real proceed.
+            AddProgressButtons(scene);
+            if (actions.Count == 0) { Status = "等待战斗结算。"; return null; }
+            extra = new { text = VisibleTexts(scene) };
         }
         else if (scene is NCrystalSphereScreen)
         {
@@ -135,7 +147,11 @@ public sealed partial class GameAdapter
             extra = CaptureCards(scene, player);
         }
         else if (scene is NRewardsScreen rewardsScreen)
+        {
             extra = CaptureRewards(rewardsScreen, player);
+            // A reward transition can briefly leave only the scrolling and navigation controls.
+            if (actions.Count == 0 && !selectionWaiting) { Status = "等待奖励选项就绪。"; return null; }
+        }
         else if (scene is NChooseARelicSelection || sceneType == "NTreasureRoom")
         {
             foreach (var node in Walk(scene).OfType<NClickableControl>().Where(Enabled))
@@ -149,6 +165,11 @@ public sealed partial class GameAdapter
                     Add(node, "打开宝箱", "open_chest", null, () => Click(node));
             }
             AddProgressButtons(scene);
+            // The native single-player chest deliberately unlocks Skip after a delay.
+            // Capture the complete set of alternatives before asking for a decision.
+            if (scene is NTreasureRoom treasure && (actions.Count == 0 ||
+                Member(scene, "_isRelicCollectionOpen") is true && !Enabled(treasure.ProceedButton)))
+            { Status = "等待宝箱选项就绪。"; return null; }
             extra = new { text = VisibleTexts(scene) };
         }
         else if (Walk(scene).OfType<NMerchantInventory>().FirstOrDefault(i => i.IsOpen) is { } inventory)
@@ -187,7 +208,7 @@ public sealed partial class GameAdapter
         }
         var state = new
         {
-            runKey = NativeRunIdentity(run),
+            runKey = NativeRunIdentity(run), dread = DreadSnapshot(run),
             currentMapPoint = run.CurrentMapCoord is { } coordinate ? new { row = coordinate.row, column = coordinate.col } : null,
             sceneType, sceneInstance = scene.GetInstanceId(), run.CurrentActIndex, run.ActFloor,
             run.TotalFloor, run.AscensionLevel, room = run.CurrentRoom?.GetType().Name,
@@ -217,6 +238,12 @@ public sealed partial class GameAdapter
         if (!dispatch.TryGetValue(actionId, out var execute))
             throw new InvalidOperationException("动作需要来自当前场景的合法动作列表。");
         // A native purchase/event may await another card-selection screen. Dispatch without awaiting that nested choice.
+        submittedSelection = null;
+        if (fresh.Scene is "NDeckCardSelectScreen" or "NDeckTransformSelectScreen" or "NDeckEnchantSelectScreen"
+            && fresh.Actions.First(a => a.Id == actionId).Details is ShopCardChoice { selected: false } choice
+            && ActiveScreenContext.Instance.GetCurrentScreen() is Node screen
+            && Member(screen, "_completionSource") is { } completion)
+            submittedSelection = (screen.GetInstanceId(), ShopObjectKey(completion), choice.cardKey);
         execute();
         Status = "已提交原生动作：" + actionId;
         return true;
@@ -272,6 +299,9 @@ public sealed partial class GameAdapter
         var prefs = Member(scene, "_prefs");
         Node selectionScope = CardSelectionScope(scene);
         bool preview = !ReferenceEquals(selectionScope, scene);
+        // A preview is mechanical only for the exact single card submitted by this adapter.
+        bool confirmSubmitted = preview && completion != null && selected.Length == 1
+            && submittedSelection == (scene.GetInstanceId(), ShopObjectKey(completion), ShopObjectKey(selected[0]));
         var grid = Walk(scene).OfType<NCardGrid>().FirstOrDefault();
         var holders = Walk(scene).OfType<NCardHolder>().Where(LiveVisible).Where(h => h.CardModel != null && h.GetType().Name != "NPreviewCardHolder").ToArray();
         if (scene is NCardRewardSelectionScreen)
@@ -326,7 +356,7 @@ public sealed partial class GameAdapter
         {
             string type = button.GetType().Name;
             if (type is "NConfirmButton" or "NChoiceSelectionSkipButton" or "NCardRewardAlternativeButton")
-                Add(button, type == "NConfirmButton" ? (preview ? "确认当前选牌结果" : "确认已选卡牌") : ButtonText(button, type == "NChoiceSelectionSkipButton" ? "跳过选牌" : "选择替代奖励"), type == "NConfirmButton" ? "confirm" : "alternative", new { text = VisibleTexts(button), alternative = SnapshotModel(Member(button, "_alternative")) }, () => Click(button));
+                Add(button, type == "NConfirmButton" ? (preview ? "确认当前选牌结果" : "确认已选卡牌") : ButtonText(button, type == "NChoiceSelectionSkipButton" ? "跳过选牌" : "选择替代奖励"), type == "NConfirmButton" ? "confirm" : "alternative", new { text = VisibleTexts(button), alternative = SnapshotModel(Member(button, "_alternative")), confirmSubmitted }, () => Click(button));
             else if (type == "NBackButton")
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
@@ -350,7 +380,7 @@ public sealed partial class GameAdapter
         foreach (var button in Walk(scene).OfType<NClickableControl>().Where(Enabled))
             if (button.GetType().Name is "NProceedButton" or "NChoiceSelectionSkipButton")
                 Add(button, ButtonText(button, "继续前进"), button.GetType().Name == "NProceedButton" ? "continue" : "skip",
-                    new { skipsRewards = scene is NRewardsScreen && Member(button, "IsSkip") is true }, () => Click(button));
+                    new { skipsRewards = scene is NRewardsScreen or NTreasureRoom && Member(button, "IsSkip") is true }, () => Click(button));
     }
 
     private string? crystalObservationKey;

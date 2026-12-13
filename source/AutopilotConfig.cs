@@ -43,6 +43,10 @@ public sealed class AutopilotConfig
     public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
 #endif
     public bool ReflectAfterRun { get; set; } = true;
+    public bool UseStrategyGuide { get; set; } = true;
+    public bool SearchStrategy { get; set; } = true;
+    public bool UseAdvisorStrategy { get; set; } = true;
+    public bool MischiefMode { get; set; }
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
     public bool SolverMaxSpeed { get; set; } = true;

@@ -2,6 +2,8 @@ using Godot;
 namespace SpireAutopilot;
 public partial class AutopilotPanel : CanvasLayer
 {
+    private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
+    private CheckBox? advisorBox = null;
     private PanelContainer body=null!;
     private Label status=null!,usageDetails=null!;
     private Button toggle=null!;
@@ -184,6 +186,17 @@ public partial class AutopilotPanel : CanvasLayer
 #endif
         models.AddChild(experienceFolder);
 
+        var guides = Page("策略");
+        guideBox = Check(guides,"参考高进阶构筑与路线统计",config.UseStrategyGuide);
+        guides.AddChild(Wrap("SpireNet v0.114.0 · 六角色 A10 共 6,000 局，另含故障机器人恐惧模式 1,000 局。按当前牌组与遗物匹配。"));
+        searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
+        guides.AddChild(Wrap("向 Spire Codex 查询候选物品，模型也可点名补查持有物品。仅发送物品 ID，结果缓存 36 小时。"));
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        advisorBox = Check(guides,"参考 SpireAdvisor 的局外建议",config.UseAdvisorStrategy);
+#endif
+        guides.AddChild(new HSeparator());
+        trickBox = Check(guides,"调皮模式 · 单人自动领航",config.MischiefMode);
+        guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。干预局单独记录，常规经验只学习自然对局。"));
         var advanced = Page("高级");
         persistentSession = Check(advanced, "持续会话（复用历史前缀）", config.PersistentSession);
         jsonMode = Check(advanced, "要求标准 JSON 决策", config.UseJsonMode);
@@ -324,7 +337,7 @@ public partial class AutopilotPanel : CanvasLayer
         CardChoicePreviewSeconds = cardPreview.Value,
         AutoCombat = autoCombat.ButtonPressed,
         ReflectAfterRun = reflectAfterRun.ButtonPressed,
-        UseRunExperience = useRunExperience.ButtonPressed,
+        UseRunExperience = useRunExperience.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,UseAdvisorStrategy=advisorBox?.ButtonPressed??false,MischiefMode=trickBox.ButtonPressed,
         SolverMaxSpeed = maxSpeed.ButtonPressed,
         BroadcastMode = broadcast.ButtonPressed,
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,

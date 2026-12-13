@@ -82,8 +82,8 @@ public partial class AutopilotHost
             FinishEntry("玩家选择：" + actual.Label);
             if (actual.Id != recommendation.Id)
             {
-                provider.ResetSession();
-                decisionContext.Reset();
+                // A different choice changes the game, not the map or the meaning of existing card refs.
+                decisionContext.RequireSnapshot();
             }
             runExperience.RecordDecision(frame.Scene, actual.Label,
                 actual.Id == recommendation.Id ? "玩家采纳建议" : "玩家自行选择");

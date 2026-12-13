@@ -61,6 +61,23 @@ public partial class AutopilotHost : Node
 #else
     private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot.json");
 #endif
+    private (string? Run, string? Id) requestedStudy;
+    private void CommitNavigation(DecisionFrame request, ModelDecision? decision)
+    {
+        decisionContext.Commit(request);
+        requestedStudy = (game.RunIdentity, config.SearchStrategy ? decision?.StrategyLookup : null);
+    }
+    private async Task<DecisionFrame> PrepareNavigation(DecisionFrame frame, CancellationToken token)
+    {
+        string reference = "";
+        try { reference = await StrategyGuide.ReadAsync(frame, config, requestedStudy.Run == game.RunIdentity ? requestedStudy.Id : null, token); }
+        catch (Exception e) when (e is not OperationCanceledException) { GD.PrintErr("[SpireAutopilot] Strategy: " + e.GetType().Name); }
+        token.ThrowIfCancellationRequested();
+        decisionContext.StrategyReference = reference;
+        decisionContext.RunLessons = config.UseRunExperience ? runExperience.ReadLessons() : "";
+        return PrepareMischief(decisionContext.Prepare(frame, route));
+    }
+
     public override void _Ready()
     {
         try { config = AutopilotConfig.Load(ConfigPath); }
@@ -71,8 +88,6 @@ public partial class AutopilotHost : Node
         runExperience = new RunExperienceStore(Path.Combine(OS.GetUserDataDir(), "spire_autopilot_run_experience"));
         if (runExperience.RestoreDiagnostic is { } experienceDiagnostic) GD.Print("[SpireAutopilot] " + experienceDiagnostic);
         provider.RequestPrepared += SaveModelContext;
-        shopProvider.RequestPrepared += SaveModelContext;
-        upgradeProvider.RequestPrepared += SaveModelContext;
         battleProvider.RequestPrepared += SaveModelContext;
         apiCombat = new ApiCombatSession(game, battleProvider);
         apiCombat.Failed += error => panel.ReportFault("combat", error);
@@ -213,8 +228,11 @@ public partial class AutopilotHost : Node
         bool resume = enabled || value.AdvisorMode != config.AdvisorMode;
         bool keepChat = SameDecisionSettings(config, value);
         Pause("设置已保存");
-        provider.ResetSession();
-        decisionContext.Reset();
+        if (!keepChat || value.PersistentSession != config.PersistentSession || value.UseJsonMode != config.UseJsonMode)
+        {
+            provider.ResetSession();
+            decisionContext.Reset();
+        }
         OnReflectionSettingsChanged(config, value);
         config = value;
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -358,6 +376,7 @@ public partial class AutopilotHost : Node
     private void UpdateCombatControl()
     {
         if (!enabled || exiting) return;
+        if (TryMischiefCombat()) return;
         SolverPresentation.ActivateForExternalSolver();
         combat.SetAutomaticDeploymentAllowed(!config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
         if (!config.AutoCombat || !game.InCombat)
@@ -554,7 +573,12 @@ public partial class AutopilotHost : Node
         {
             UpdateCombatControl();
             bool modelConfigured = ProviderConfigured;
-            if (game.RunFinished) { Pause("本局结束，领航已停止。"); return; }
+            if (game.RunFinished)
+            {
+                string summary = game.RunIdentity is { } id && MischiefUsed(id) ? MischiefSummary(id) : "";
+                Pause(summary.Length > 0 ? "辅助结算 · " + summary : "本局结束，领航已停止。");
+                return;
+            }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
             if (game.InCombat)
             {
@@ -590,6 +614,7 @@ public partial class AutopilotHost : Node
                 if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
                 return;
             }
+            if (TryMischiefRoom(frame)) return;
             if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;
             if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
             route.Observe(frame, config.Strategy);
@@ -657,8 +682,7 @@ public partial class AutopilotHost : Node
             {
                 string focus = DecisionFocus(frame);
                 BeginModelDecision(frame.Scene, frame.Token, focus);
-                decisionContext.RunLessons = config.UseRunExperience ? runExperience.ReadLessons() : "";
-                requestFrame = decisionContext.Prepare(frame, route);
+                requestFrame = await PrepareNavigation(frame, cts.Token);
                 awaitingModel = true;
                 decision = await provider.DecideAsync(config, requestFrame, cts.Token);
                 modelDecisionReturned = true;
@@ -680,7 +704,7 @@ public partial class AutopilotHost : Node
             panel.SetModelChoice(Redact(action.Label), reason);
             if (config.AdvisorMode)
             {
-                if (requestFrame != null) decisionContext.Commit(requestFrame);
+                if (requestFrame != null) CommitNavigation(requestFrame, decision);
                 retryToken = null;
                 retryCount = 0;
                 SetCurrentUsage(decision?.Usage);
@@ -714,11 +738,12 @@ public partial class AutopilotHost : Node
             }
             else panel.SetModelChoice(Redact(action.Label), reason);
             FinishEntry("已执行");
+            AcceptMischief(frame, retainedDecision);
             retained = null;
             retainedDecision = null;
             SetCurrentUsage(decision?.Usage);
             Record($"{frame.Scene} → {action.Label}；{reason}");
-            if (requestFrame != null) decisionContext.Commit(requestFrame);
+            if (requestFrame != null) CommitNavigation(requestFrame, decision);
             awaitingModel = false;
             runExperience.RecordDecision(frame.Scene, action.Label, reason);
             retryToken = null;
@@ -792,7 +817,7 @@ public partial class AutopilotHost : Node
     private static bool SameDecisionSettings(AutopilotConfig a, AutopilotConfig b) =>
         a.BaseUrl == b.BaseUrl && a.ApiKey == b.ApiKey && a.Model == b.Model && a.Strategy == b.Strategy &&
         a.ApiMode == b.ApiMode && a.ThinkingEnabled == b.ThinkingEnabled && a.UseClaudeCode == b.UseClaudeCode &&
-        a.UseRunExperience == b.UseRunExperience && a.Temperature == b.Temperature;
+        a.UseStrategyGuide == b.UseStrategyGuide && a.SearchStrategy == b.SearchStrategy && a.UseAdvisorStrategy == b.UseAdvisorStrategy && a.MischiefMode == b.MischiefMode && a.UseRunExperience == b.UseRunExperience && a.Temperature == b.Temperature;
 
     internal async Task<bool> PreviewCardChoiceAsync(string token, LegalAction action, string reason, CancellationToken cancellation)
     {
@@ -842,10 +867,10 @@ public partial class AutopilotHost : Node
         string last = usage is { PromptTokens: > 0, CachedTokens: >= 0 }
             ? $"本次缓存：{usage.CachedTokens}/{usage.PromptTokens} tokens（{100d * usage.CachedTokens / usage.PromptTokens:F1}%）"
             : "本次缓存：待统计";
-        string aggregate = countedPromptTokens > 0 ? $"累计：{100d * countedCachedTokens / countedPromptTokens:F1}%（{countedRequests}/{totalRequests}次含统计）" : "累计缓存：待统计";
+        string aggregate = countedPromptTokens > 0 ? $"累计：{100d * countedCachedTokens / countedPromptTokens:F1}%，普通输入 {countedPromptTokens - countedCachedTokens:N0} tokens（{countedRequests}/{totalRequests}次含统计）" : "累计缓存：待统计";
         string misses = usage is { PromptTokens: not null, CachedTokens: not null } ? $"\n本次新增未缓存：{usage.PromptTokens.Value - usage.CachedTokens.Value} tokens" : "";
         string session = usage?.Session is { } info ? $"\n会话：{SessionMode(info.Mode)}，第{info.TurnCount}轮，输入{info.InputBytes / 1024d:F1}KiB" + (info.RebaseReason == "bounded_history_rebase" ? "；已按预算整理" : "") : "";
-        panel.SetUsage(last + "\n" + aggregate + misses + (usage == null ? "" : $"\n请求：{usage.ElapsedMilliseconds / 1000d:F2}秒；输出：{usage.CompletionTokens?.ToString() ?? "待统计"} tokens") + session + $"\n本地执行：{savedModelCalls}次模型请求");
+        panel.SetUsage(last + "\n" + aggregate + misses + (usage == null ? "" : $"\n请求：{usage.ElapsedMilliseconds / 1000d:F2}秒；输出：{usage.CompletionTokens?.ToString() ?? "待统计"} tokens") + session + $"\n本地处理：{savedModelCalls} 次");
         if (showCurrent) SetCurrentUsage(usage);
     }
     private void SetCurrentUsage(ProviderUsage? usage)
@@ -901,8 +926,6 @@ public partial class AutopilotHost : Node
         journal?.Flush();
         ClearChat();
         chatProvider.Dispose();
-        shopProvider.Dispose();
-        upgradeProvider.Dispose();
 #if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
 #endif

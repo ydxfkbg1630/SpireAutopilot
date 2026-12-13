@@ -25,4 +25,19 @@ var openShop = new LegalAction("open", "open merchant stock", "open_shop");
 Check(LocalDecisionPolicy.Choose(new("t", "NStandardMerchantRoom", new { }, [openShop, proceed])) == openShop);
 var dialogue = new LegalAction("dialogue", "continue dialogue", "dialogue");
 Check(LocalDecisionPolicy.Choose(new("t", "NEventRoom", new { }, [dialogue])) == dialogue);
+var back = new LegalAction("back", "back", "cancel_selection");
+var confirm = new LegalAction("approve", "confirm", "confirm", new { confirmSubmitted = true });
+foreach (var scene in new [] { "NDeckCardSelectScreen", "NDeckTransformSelectScreen", "NDeckEnchantSelectScreen" })
+{
+    DecisionFrame Preview(params LegalAction[] choices) => new("t", scene, new {}, choices);
+    Check(LocalDecisionPolicy.Choose(Preview(back, confirm)) == confirm);
+    Check(LocalDecisionPolicy.Choose(Preview(back, confirm with { Details = new { confirmSubmitted = false } })) == null);
+    Check(LocalDecisionPolicy.Choose(Preview(back, confirm, new("alt", "alternative", "alternative"))) == null);
+}
+var boss = new LegalAction("boss", "boss", "travel", new { type = "Boss", children = Array.Empty<object>() });
+DecisionFrame Map(params LegalAction[] choices) => new("t", "NMapScreen", new {}, choices);
+Check(LocalDecisionPolicy.Choose(Map(boss)) == boss);
+Check(LocalDecisionPolicy.Choose(Map(boss with { Details = new { type = "Boss", children = new [] { new { row = 17, column = 2 } } } })) == null);
+Check(LocalDecisionPolicy.Choose(Map(boss, new("other", "other", "travel"))) == null);
+Check(LocalDecisionPolicy.Choose(new("t", "NTreasureRoom", new {}, [proceed with { Details = new { skipsRewards = true } }])) == null);
 Console.WriteLine($"RESULT passed={passed} failed=0");

@@ -97,6 +97,25 @@ Test("HTTP payload reconstructs latest full state and effects across patch, reba
         }
     }
 });
+Test("native map packing preserves branches and quests; manual deviation refreshes only the live snapshot", () =>
+{
+    var raw = Frame(); var state = (JsonObject)raw.State;
+    var map = (JsonArray)state["context"]!["map"]!;
+    foreach (var node in map) node!["quests"] = new JsonArray();
+    map[0]!["quests"]!.AsArray().Add("Quest");
+    state["actMap"] = map.DeepClone();
+    var planner = new RoutePlanner(); planner.Observe(raw, "safe");
+    var context = new DecisionContext(); var first = context.Prepare(raw, planner); context.Commit(first);
+    var stable = JsonSerializer.SerializeToNode(first.FullStableContext)!;
+    var nodes = stable["actMap"]!.AsArray();
+    Check(nodes.Count == map.Count && nodes[0]![3]![0]![0]!.GetValue<int>() == 1 && nodes[0]![4]![0]!.ToString() == "Quest", "native graph");
+    context.RequireSnapshot(); state["player"]!["hp"] = 21;
+    var actual = context.Prepare(raw, planner); var current = JsonSerializer.SerializeToNode(actual.State)!;
+    Check(current["updateType"]!.ToString() == "snapshot" && current["game"]!["player"]!["hp"]!.GetValue<int>() == 21, "current hp");
+    Check(JsonNode.DeepEquals(stable, JsonSerializer.SerializeToNode(actual.FullStableContext)), "stable prefix retained");
+    state["actMap"]![0]!["modField"] = 42;
+    Check(JsonSerializer.SerializeToNode(context.Prepare(raw, planner).FullStableContext)!["actMap"]![0]!["modField"]!.GetValue<int>() == 42, "modded fields");
+});
 Console.WriteLine($"RESULT passed={passed} failed={failures.Count}");
 return failures.Count == 0 ? 0 : 1;
 

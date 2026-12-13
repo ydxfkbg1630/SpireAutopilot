@@ -72,11 +72,11 @@ public partial class AutopilotHost
             var state = new
             {
                 runKey,
-                question,
-                history = chatHistory.ToArray(),
                 current,
                 currentOptions = options,
-                lastDecision = runKey != null && lastChatDecision?.RunKey == runKey ? lastChatDecision : null
+                lastDecision = runKey != null && lastChatDecision?.RunKey == runKey ? lastChatDecision : null,
+                history = chatHistory.ToArray(),
+                question
             };
             var frame = new DecisionFrame("chat:" + Guid.NewGuid().ToString("N"), "PilotChat", state, actions);
             chatProvider.ResetSession();

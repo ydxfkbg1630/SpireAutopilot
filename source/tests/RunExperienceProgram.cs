@@ -5,6 +5,17 @@ using SpireAutopilot;
 string directory = Path.Combine(Path.GetTempPath(), "SpireRunExperienceTests-" + Guid.NewGuid().ToString("N"));
 int checks = 0;
 void Check(bool value, string label) { if (!value) throw new Exception(label); checks++; }
+var isolated = Path.Combine(directory,"assisted");
+var control = new RunExperienceStore(isolated);
+control.BeginRun("normal",new { hp=40 });
+control.FinishRun(new { result="通关" });
+control.BeginRun("assisted",new { hp=5 });
+control.RecordDecision("Shop","buy","补充金币");
+control = new RunExperienceStore(isolated);
+control.BeginRun("assisted",new { hp=70 });
+control.DiscardAssistedRun("assisted");
+control = new RunExperienceStore(isolated);
+Check(control.HasPendingReflection && Directory.GetFiles(isolated,"checkpoint-*.json*").Length == 1,"only the normal run remains after reloading an assisted run");
 var store = new RunExperienceStore(directory);
 Check(!store.HasPendingReflection && store.ReadLessons() == "", "empty");
 var snapshot = new JsonObject { ["hp"] = 77, ["floor"] = 1, ["api_key"] = "privatevalue", ["deck"] = new JsonArray("STRIKE", "DEFEND") };

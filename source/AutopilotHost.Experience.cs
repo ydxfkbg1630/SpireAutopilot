@@ -17,6 +17,22 @@ public partial class AutopilotHost
     private sealed record ReflectionResult(bool Saved = false, ProviderUsage? Usage = null,
         string? Problem = null, bool Retryable = false, double? RetryAfterSeconds = null);
 
+    private void SaveRunResult(string id, string result, bool assisted, IRunState state)
+    {
+        string folder = Path.Combine(Godot.OS.GetUserDataDir(), "spire_autopilot_results");
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, key + ".json");
+            var row = new { result, assisted, mode = state.GameMode.ToString(), state.AscensionLevel,
+                character = LocalContext.GetMe(state)?.Character.Id.Entry, state.TotalFloor };
+            File.WriteAllText(path + ".tmp", System.Text.Json.JsonSerializer.Serialize(row));
+            File.Move(path + ".tmp", path, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Record("战绩存储异常 " + e.GetType().Name); }
+    }
+
     private void UpdateRunExperience()
     {
         if (exiting) return;
@@ -51,9 +67,22 @@ public partial class AutopilotHost
                     {
                         string result = run.IsAbandoned ? "放弃"
                             : LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
-                        runExperience.FinishRun(new { result, finalState = CaptureExperienceState(state) });
+                        bool assisted = MischiefUsed(runId);
+                        SaveRunResult(runId, result, assisted, state);
+                        if (assisted)
+                        {
+                            runExperience.DiscardAssistedRun(runId);
+                            string summary = MischiefSummary(runId);
+                            AddEntry("领航", "辅助结算", result, summary, "已记录", true);
+                            panel.SetModelChoice("辅助结算 · " + result, summary);
+                            Record(summary);
+                        }
+                        else
+                        {
+                            runExperience.FinishRun(new { result, finalState = CaptureExperienceState(state) });
+                            reflectionSchedule.Queue();
+                        }
                         finishedExperienceRun = runId;
-                        reflectionSchedule.Queue();
                     }
                     if (observedRun == runId) observedExperienceState = state;
                 }

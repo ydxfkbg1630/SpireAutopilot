@@ -3,7 +3,7 @@
   "name": "尖塔全程领航",
   "author": "ydxfkbg1630",
   "description": "内置 CombatSolver，模型负责地图、事件、商店、休息点和奖励，支持自动领航与手动顾问。",
-  "version": "0.5.29",
+  "version": "0.5.31",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": true,

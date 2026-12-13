@@ -25,12 +25,25 @@ public static class LocalDecisionPolicy
                 .Where(a => a.Priority < int.MaxValue).OrderBy(a => a.Priority).FirstOrDefault();
             if (first.Action != null) return first.Action;
         }
+        if (frame.Scene is "NDeckCardSelectScreen" or "NDeckTransformSelectScreen" or "NDeckEnchantSelectScreen"
+            && frame.Actions.Count == 2 && frame.Actions.Any(a => a.Kind == "cancel_selection")
+            && frame.Actions.FirstOrDefault(a => a.Kind == "confirm") is { Details: { } confirmation } confirm
+            && JsonSerializer.SerializeToElement(confirmation) is { ValueKind: JsonValueKind.Object } info
+            && info.TryGetProperty("confirmSubmitted", out var submitted) && submitted.ValueKind == JsonValueKind.True)
+            return confirm;
         if (frame.Actions.Count != 1) return null;
         LegalAction only = frame.Actions[0];
-        if (frame.Scene == "NRewardsScreen" && only.Kind == "continue" &&
+        if (frame.Scene is "NRewardsScreen" or "NTreasureRoom" && only.Kind == "continue" &&
             only.Details is { } details && JsonSerializer.SerializeToElement(details).TryGetProperty("skipsRewards", out var skips)
             && skips.ValueKind == JsonValueKind.True)
             return null;
+        // On the approach to the boss the last travel node can be forced even after a
+        // health-triggered replan. Keep the initial act plan and any future forks model-driven.
+        if (frame.Scene == "NMapScreen" && only.Kind == "travel" && only.Details is { } point
+            && JsonSerializer.SerializeToElement(point) is { ValueKind: JsonValueKind.Object } node
+            && node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "Boss"
+            && node.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array && children.GetArrayLength() == 0)
+            return only;
         return only.Kind is "tutorial" or "dialogue" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
     }
     private static int RewardPriority(object? details)

@@ -25,32 +25,37 @@ public sealed class AgentSession
         {
         string? reason = !persistent ? "independent_frame" : identity == null ? "initial" : identity != next ? "scope_or_configuration_changed" : null;
         if (reason != null) { identity = next; ledger.Clear(); lastStable = null; stableAnchor = null; responseId = null; turns = 0; previous = null; revision++; }
-        var history = ledger.Select(n => n.DeepClone()).ToList();
+        // Request and ledger entries are immutable. Snapshot the list, not every JSON tree on each turn.
+        var history = new List<JsonNode>(ledger);
         var additions = new List<JsonNode>();
         bool rebase = history.Count == 0;
         if (rebase || stable != lastStable)
             additions.Add(Message("user", rebase ? fullStable : StableAddition(lastStable, stable)));
         additions.Add(Message("user", rebase ? fullChanging : changing));
-        history.AddRange(additions.Select(n => n.DeepClone()));
+        history.AddRange(additions);
         // Measure the complete candidate input after escaping, not a character-count estimate.
         var baseline = new List<JsonNode> { Message("user", fullStable), Message("user", fullChanging) };
         double safeRatio = double.IsFinite(maximumHistoryRatio) ? Math.Max(1, maximumHistoryRatio) : 2.5;
         double inputLimit = Math.Min(Math.Max(1024, maximumBytes), Bytes(baseline) * safeRatio);
-        if (persistent && !rebase && (turns >= Math.Max(1, maximumTurns) || Bytes(history) > inputLimit))
+        int historyBytes = Bytes(history);
+        if (persistent && !rebase && (turns >= Math.Max(1, maximumTurns) || historyBytes > inputLimit))
         {
             reason = "bounded_history_rebase"; rebase = true;
             additions = baseline;
-            history = additions.Select(n => n.DeepClone()).ToList();
+            history = additions;
+            historyBytes = Bytes(history);
         }
         string anchor = stableAnchor ?? fullStable;
         if (rebase && anchor != fullStable)
         {
             var anchored = new List<JsonNode> { Message("user", anchor), Message("user", StableAddition(anchor, fullStable)), Message("user", fullChanging) };
             // Preserve a previously cached prefix across rebases while respecting the same total budget.
-            if (Bytes(anchored) <= inputLimit)
+            int anchoredBytes = Bytes(anchored);
+            if (anchoredBytes <= inputLimit && anchoredBytes <= historyBytes * 1.1)
             {
+                historyBytes = anchoredBytes;
                 additions = anchored;
-                history = additions.Select(n => n.DeepClone()).ToList();
+                history = additions;
             }
             else anchor = fullStable;
         }
@@ -58,7 +63,7 @@ public sealed class AgentSession
         var sent = usePrevious ? additions : history;
         string mode = !persistent ? "independent_frame" : responses ? serverState ? "responses_server" : "responses_replay" : "chat_replay";
         return new SessionRequest(revision, history, sent, stable, anchor, usePrevious ? responseId : null, rebase ? 0 : turns,
-            new AgentSessionInfo(mode, (rebase ? 0 : turns) + 1, Bytes(sent), reason));
+            new AgentSessionInfo(mode, (rebase ? 0 : turns) + 1, usePrevious ? Bytes(sent) : historyBytes, reason));
         }
     }
 
@@ -67,8 +72,8 @@ public sealed class AgentSession
         lock (gate)
         {
         if (request.Revision != revision) return false;
-        previous = new Snapshot(ledger.Select(n => n.DeepClone()).ToArray(), lastStable, stableAnchor, responseId, turns);
-        ledger.Clear(); ledger.AddRange(request.History.Select(n => n.DeepClone()));
+        previous = new Snapshot(ledger.ToArray(), lastStable, stableAnchor, responseId, turns);
+        ledger.Clear(); ledger.AddRange(request.History);
         ledger.AddRange(output.Select(n => n.DeepClone()));
         lastStable = request.Stable; stableAnchor = request.Anchor; responseId = nextResponseId; turns = request.PreviousTurns + 1;
         revision++;
@@ -81,7 +86,7 @@ public sealed class AgentSession
         lock (gate)
         {
         if (previous == null) return;
-        ledger.Clear(); ledger.AddRange(previous.Ledger.Select(n => n.DeepClone()));
+        ledger.Clear(); ledger.AddRange(previous.Ledger);
         lastStable = previous.Stable; stableAnchor = previous.Anchor; responseId = previous.ResponseId; turns = previous.Turns;
         previous = null; revision++;
         }
@@ -96,7 +101,8 @@ public sealed class AgentSession
     }
 
     private static JsonObject Message(string role, string content) => new() { ["role"] = role, ["content"] = content };
-    private static int Bytes(IEnumerable<JsonNode> items) => Encoding.UTF8.GetByteCount("[" + string.Join(',', items.Select(n => n.ToJsonString(TextJson))) + "]");
+    private static int Bytes(IReadOnlyList<JsonNode> items) =>
+        2 + Math.Max(0, items.Count - 1) + items.Sum(n => Encoding.UTF8.GetByteCount(n.ToJsonString(TextJson)));
     private static string StableAddition(string? oldJson, string newJson)
     {
         if (oldJson == null) return newJson;

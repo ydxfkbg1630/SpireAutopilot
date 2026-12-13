@@ -17,7 +17,7 @@ namespace SpireAutopilot;
 internal sealed record SpireAdvisorAction(string Key, string Category, string Label, string? Detail);
 
 /// <summary>Runs the upstream SpireAdvisor combat policy without its independent UI or controller.</summary>
-internal sealed class SpireAdvisorBridge
+internal sealed partial class SpireAdvisorBridge
 {
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     private static readonly Harmony Patcher = new("SpireAutopilot.SpireAdvisor");
@@ -241,6 +241,7 @@ internal sealed class SpireAdvisorBridge
 
     private static void OnlyCombat(object __result)
     {
+        if (ReadingStrategy) return;
         if (binding is { } api && api.ScanDecision.GetValue(__result) is { } decision
             && api.Kind.GetValue(decision)?.ToString() is not ("Combat" or "CardSelect"))
             api.ScanState.SetValue(__result, api.Busy);

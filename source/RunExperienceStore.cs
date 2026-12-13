@@ -116,6 +116,17 @@ public sealed class RunExperienceStore
         }
     }
 
+    public void DiscardAssistedRun(string runKey)
+    {
+        lock (gate)
+        {
+            string id = Hash(runKey);
+            if (run?["id"]?.GetValue<string>() != id) return;
+            foreach (string suffix in new[] { "", ".bak", ".tmp" }) File.Delete(CheckpointPath(id) + suffix);
+            run = null;
+        }
+    }
+
     public void FinishRun(object outcome)
     {
         lock (gate)

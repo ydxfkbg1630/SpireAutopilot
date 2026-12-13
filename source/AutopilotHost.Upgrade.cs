@@ -2,7 +2,6 @@ namespace SpireAutopilot;
 
 public partial class AutopilotHost
 {
-    private readonly ProviderClient upgradeProvider = new();
     private sealed class ApprovedUpgrade(UpgradePlan plan, string reason, UpgradeSnapshot snapshot)
     {
         public UpgradePlan Plan { get; } = plan;
@@ -17,17 +16,23 @@ public partial class AutopilotHost
     private async Task DecideUpgradeAsync(DecisionFrame frame, UpgradeSnapshot snapshot, long ownerGeneration, CancellationToken token)
     {
         BeginModelDecision(frame.Scene, frame.Token, "比较升级效果，规划完整步骤");
-        upgradeProvider.ResetSession();
-        var decision = await upgradeProvider.DecideAsync(config, UpgradePlan.Prepare(frame), token);
-        token.ThrowIfCancellationRequested();
-        if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } fresh || !SameAdviceFrame(frame, fresh))
-        {
-            upgradeProvider.DiscardLastDecision();
-            return;
-        }
+        DecisionFrame fresh;
         UpgradePlan plan;
-        try { plan = UpgradePlan.Parse(snapshot, decision); }
-        catch (ModelProtocolException) { upgradeProvider.DiscardLastDecision(); throw; }
+        var request = await PrepareNavigation(UpgradePlan.Prepare(frame), token);
+        var decision = await provider.DecideAsync(config, request, token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (exiting || !enabled || ownerGeneration != generation || game.Capture() is not { } current || !SameAdviceFrame(frame, current))
+            {
+                provider.DiscardLastDecision();
+                return;
+            }
+            fresh = current;
+            plan = UpgradePlan.Parse(snapshot, decision);
+            CommitNavigation(request, decision);
+        }
+        catch { provider.DiscardLastDecision(); throw; }
         RecordUsage(decision.Usage, false);
         string reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
         AddEntry("模型", SceneTitle(frame.Scene), plan.Label, reason, config.AdvisorMode ? "建议" : "待执行", true);
