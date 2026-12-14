@@ -1,5 +1,6 @@
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Models;
 
 namespace SpireAutopilot;
 
@@ -66,22 +67,20 @@ public partial class AutopilotHost
                     if (finished && finishedExperienceRun != runId)
                     {
                         string result = run.IsAbandoned ? "放弃"
-                            : LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
+                            : run.WinTime > 0 || LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
                         bool assisted = MischiefUsed(runId);
                         SaveRunResult(runId, result, assisted, state);
                         if (assisted)
                         {
-                            runExperience.DiscardAssistedRun(runId);
                             string summary = MischiefSummary(runId);
                             AddEntry("领航", "辅助结算", result, summary, "已记录", true);
                             panel.SetModelChoice("辅助结算 · " + result, summary);
                             Record(summary);
                         }
-                        else
-                        {
-                            runExperience.FinishRun(new { result, finalState = CaptureExperienceState(state) });
-                            reflectionSchedule.Queue();
-                        }
+                        var history = CaptureRunHistory(state);
+                        runExperience.FinishRun(new { result, assisted, history, finalState = CaptureExperienceState(state) });
+                        reflectionSchedule.Queue();
+                        Record($"经验已入队 · {result} · {history.Length} 幕 · 辅助={assisted}");
                         finishedExperienceRun = runId;
                     }
                     if (observedRun == runId) observedExperienceState = state;
@@ -94,12 +93,42 @@ public partial class AutopilotHost
             }
         }
 
-        if (reflectionJob != null || !config.ReflectAfterRun || !ProviderConfigured || !reflectionSchedule.TryStart(clock))
+        if (reflectionJob != null || (busy && !finished) || !config.ReflectAfterRun || !ProviderConfigured || !reflectionSchedule.TryStart(clock))
             return;
         var settings = config;
         var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         reflectionJob = new(cancellation, Task.Run(() => WriteRunReflectionAsync(settings, token)));
+    }
+
+    // Native history includes manual choices, skipped offers and all locally executed route steps.
+    private static object[] CaptureRunHistory(IRunState state)
+    {
+        if (LocalContext.GetMe(state) is not { } player) return [];
+        var acts = new List<object>();
+        foreach (var act in state.MapPointHistory)
+        {
+            var route = new List<string>();
+            var rewards = new List<string>();
+            foreach (var point in act)
+            {
+                var stats = point.PlayerStats.FirstOrDefault(row => row.PlayerId == player.NetId);
+                route.Add(point.MapPointType + (stats == null || stats.MaxHp <= 0 ? "" : $"({stats.CurrentHp}/{stats.MaxHp})"));
+                if (stats == null || stats.CardChoices.Count == 0) continue;
+                var offers = stats.CardChoices.Select(choice =>
+                {
+                    var card = choice.Card;
+                    if (card?.Id == null) return choice.wasPicked ? "选取替代奖励" : "跳过";
+                    string name = card.Id.Entry;
+                    try { name = ModelDb.GetByIdOrNull<CardModel>(card.Id)?.Title ?? name; }
+                    catch (Exception) { /* Modded cards can outlive their registered model. */ }
+                    return (choice.wasPicked ? "★" : "") + name + (card.CurrentUpgradeLevel > 0 ? "+" + card.CurrentUpgradeLevel : "");
+                });
+                rewards.Add(route.Count + "层 " + string.Join("/", offers));
+            }
+            acts.Add(new { act = acts.Count + 1, route = string.Join("→", route), rewards });
+        }
+        return acts.ToArray();
     }
 
     private static object CaptureExperienceState(IRunState run)
@@ -132,7 +161,7 @@ public partial class AutopilotHost
             token.ThrowIfCancellationRequested();
             return runExperience.CommitReflection(frame.Token, decision, settings.ApiKey)
                 ? new(true, decision.Usage)
-                : new(Usage: decision.Usage, Problem: "经验记录已保留，等待下次更新。");
+                : new(Usage: decision.Usage, Problem: "经验记录已保留，等待下次更新。", Retryable: true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -148,7 +177,7 @@ public partial class AutopilotHost
         }
         catch (Exception error)
         {
-            return new(Problem: error switch
+            return new(Retryable: error is ModelProtocolException or IOException or UnauthorizedAccessException, Problem: error switch
             {
                 ProviderConfigurationException => "请检查模型配置。",
                 ModelProtocolException => "等待有效的经验正文。",

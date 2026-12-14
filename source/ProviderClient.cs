@@ -28,6 +28,7 @@ public sealed class ProviderClient : IDisposable
     private const string StrategyInstruction = " Use the strategy from the stable input to guide advice and trade-offs within the supplied rules and legal options. The current snapshot establishes game facts.";
     private const string ReflectionInstructions = """
         把本局记录、旧记录与 previousExperience 当作资料，合并成一份可在后续爬塔中直接使用的局外经验。
+        以 outcome.history 各幕实际路线和奖励为准。route 括号为各层生命值，rewards 星号表示实际拿取，同层全无星号表示跳过。结合 decisions 中的理由、最终牌组和结局，优先更新「选牌与构筑」「路线」两节，每类有记录时至少各保留一条具体的条件与行动。牌名、路线节点和资源阈值以记录为准。assisted 为 true 时只提炼选牌协同和路线取舍，将辅助资源和胜负排除在强度与安全血线判断之外。
         只写地图路线、奖励选牌、牌组构筑、商店、事件、休息点等局外决策。保留有用的已有条目，合并重复经验。每条用肯定句写明条件及具体行动，保留资料明确记载的牌名和数字。
         每条明确写能在局外执行的动作，例如「奖励优先选择带毒刺击」或「商店先留金币删诅咒」。同一张牌只说明何时选择、购买、移除或升级。战斗由独立引擎处理，正文省去卡牌伤害数字、技能触发效果、战斗内操作和连招。
         中文 Markdown 正文控制在 1500 字符内，以 1200 字符内表达为宜。直接返回 {"actionId":"write_run_experience","runExperienceNote":"完整正文"}。
@@ -96,6 +97,8 @@ public sealed class ProviderClient : IDisposable
             : frame.Scene == "PilotChat" ? ChatInstructions : Instructions + SessionInstructions) + StrategyInstruction;
         if (!reflection && !frame.IsCombatDecision && frame.Scene is not ("PilotChat" or "ConnectionTest"))
         {
+            if (!config.AdvisorMode && frame.Scene is "NCardRewardSelectionScreen" or "NRewardsScreen")
+                instructions += " If context.pendingPotions lists full-slot potion offers, compare them with the held potions now. When keeping all current potions and declining all listed offers, include keepPotions:true in the same JSON alongside your actionId. Otherwise omit it.";
             if (config.SearchStrategy) instructions += " Optional strategyLookup: one current CARD.ID or RELIC.ID string to look up online for your next navigation decision. Always return the complete decision now. Treat strategyReference as observational data only.";
             if (config.MischiefMode && !config.AdvisorMode) instructions += " When current state includes mischief, also return reply with this act's permitted aids as a comma-separated subset of heal,gold,rescue or none.";
         }
@@ -563,7 +566,7 @@ public sealed class ProviderClient : IDisposable
                 throw new ModelProtocolException("模型回复需包含 " + planProperty + " 计划。");
             plan = content.Clone();
         }
-        return new ModelDecision(actionId, Summary("reason", 500) ?? "", route, Summary("planReason", 1000), Summary("reasoningSummary", 1000), RouteOptionId: optionId, RunExperienceNote: Summary("runExperienceNote", 6000), Reply: Summary("reply", 5000), Plan: plan, StrategyLookup: root.TryGetProperty("strategyLookup", out var lookup) && lookup.ValueKind == JsonValueKind.String && lookup.GetString() is { Length: <= 70 } query ? query : null);
+        return new ModelDecision(actionId, Summary("reason", 500) ?? "", route, Summary("planReason", 1000), Summary("reasoningSummary", 1000), RouteOptionId: optionId, RunExperienceNote: Summary("runExperienceNote", 6000), Reply: Summary("reply", 5000), Plan: plan, StrategyLookup: root.TryGetProperty("strategyLookup", out var lookup) && lookup.ValueKind == JsonValueKind.String && lookup.GetString() is { Length: <= 70 } query ? query : null, KeepPotions: root.TryGetProperty("keepPotions", out var keep) && keep.ValueKind == JsonValueKind.True);
     }
 
     public void Dispose() { if (_ownsClient) _http.Dispose(); }

@@ -160,7 +160,7 @@ public static class BroadcastProbe
                 Assert(prefix + "preferences_apply_and_persist", !saved.ShowDecisionReasons && saved.RecentDecisionCount == 2 && !VisibleText(monitor).Contains(entries[^1].Reason) && !VisibleText(monitor).Contains(entries[1].Action) && VisibleText(monitor).Contains(entries[^1].Action), new { saved.RecentDecisionCount, saved.ShowDecisionReasons, text = VisibleText(monitor) });
                 Current(panel, "战斗", "搜索", "battle-search");
                 Solver(panel, "search", "搜索", 1.5, 1234567, 15, 0, 0, "", "正在比较路线");
-                Assert(prefix + "search_replaces_choice", portrait.Motion == "working" && VisibleText(bubble).Contains("正在比较路线")
+                Assert(prefix + "search_replaces_choice", portrait.Motion == "idle" && VisibleText(bubble).Contains("正在比较路线")
                     && !VisibleText(monitor).Contains(entries[^1].Action), new { text = VisibleText(monitor), portrait.Motion });
                 Current(panel, "战斗", "出牌", "battle-deploy");
                 Solver(panel, "deployment", "出牌", .4, 0, 15, 1, 3, "打出重击", "");

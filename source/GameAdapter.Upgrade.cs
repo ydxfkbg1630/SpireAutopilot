@@ -4,18 +4,27 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireAutopilot;
 
-internal sealed record UpgradeCard(string CardKey, string Name, int DeckIndex, int UpgradeLevel);
+internal sealed record UpgradeCard(string CardKey, string Name, int DeckIndex, int UpgradeLevel)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public object? Offer { get; init; }
+}
 internal sealed record RestOption(string ActionId, string OptionId, string Name, string Description, bool OpensUpgrade);
 internal sealed record UpgradeSnapshot(string Scope, IReadOnlyList<RestOption> RestOptions,
     IReadOnlyList<UpgradeCard> Candidates, int RequiredCount, IReadOnlyList<string> SelectedCardKeys,
     bool Preview, string? CancelActionId)
 {
+    public string Operation { get; init; } = "升级";
+    public string Prompt { get; init; } = "";
+    public int MinimumCount { get; init; } = RequiredCount;
+    public object? Enchantment { get; init; }
     public bool AtRestSite => RestOptions.Count > 0;
 }
 
@@ -25,16 +34,16 @@ public sealed partial class GameAdapter
         ? ShopObjectKey(room) : null;
     internal UpgradeSnapshot? CurrentUpgrade { get; private set; }
 
-    private IReadOnlyList<UpgradeCard> UpgradeCandidates(Player player, IEnumerable<CardModel> eligible)
+    private IReadOnlyList<UpgradeCard> UpgradeCandidates(Player player, IEnumerable<CardModel> eligible, bool upgrade = true)
     {
         var cards = eligible.ToHashSet(ReferenceEqualityComparer.Instance);
         return player.Deck.Cards.Select((card, index) => (card, index))
-            .Where(entry => cards.Contains(entry.card) && entry.card.IsUpgradable)
+            .Where(entry => cards.Contains(entry.card) && (!upgrade || entry.card.IsUpgradable))
             .Select(entry => new UpgradeCard(ShopObjectKey(entry.card), entry.card.Title,
                 entry.index, entry.card.CurrentUpgradeLevel)).ToArray();
     }
 
-    private object CaptureRestSite(Node scene, Player player)
+    private object CaptureRestSite(NRestSiteRoom scene, Player player)
     {
         var options = new List<RestOption>();
         var buttons = Walk(scene).OfType<NRestSiteButton>().Where(LiveVisible).ToArray();
@@ -52,35 +61,60 @@ public sealed partial class GameAdapter
             options.Add(entry);
             Add(button, entry.Name, "rest", new { option = entry.OptionId, description = entry.Description }, () => Click(button));
         }
-        AddProgressButtons(scene);
+        // The native arrow may coexist with unused options, including a relic-granted second action.
+        // Wait for newly created buttons and expose departure only after the native choices are spent.
+        if (options.Count == 0 && !scene.Options.Any(option => option.IsEnabled))
+            AddProgressButtons(scene);
         if (actions.Count == 0)
         {
             selectionWaiting = true;
             Status = "等待休息点按钮就绪。";
         }
-        if (RestVisit is not { } visit || !options.Any(option => option.OpensUpgrade))
+        if (options.Count == 0 || RestVisit is not { } visit)
             return new { restOptions = options };
-
-        if (actions.FirstOrDefault(action => action.Kind == "continue") is { } proceed)
-            options.Add(new RestOption(proceed.Id, "PROCEED", proceed.Label, "结束本次休息并返回地图", false));
-        return CurrentUpgrade = new UpgradeSnapshot(visit, options, UpgradeCandidates(player, player.Deck.Cards),
+        var candidates = options.Any(option => option.OpensUpgrade) ? UpgradeCandidates(player, player.Deck.Cards) : [];
+        return CurrentUpgrade = new UpgradeSnapshot(visit, options, candidates,
             1, [], false, null);
     }
 
-    private UpgradeSnapshot CaptureUpgradeSelection(NDeckUpgradeSelectScreen screen, Player player,
+    private UpgradeSnapshot CaptureUpgradeSelection(Node screen, Player player,
         IReadOnlyList<CardModel> selected, bool preview, object? prefs)
     {
-        var candidates = UpgradeCandidates(player, Items(Member(screen, "_cards")).OfType<CardModel>());
-        // The native upgrade screen opens its confirmation at MaxSelect, including multi-card effects.
-        int required = Member(prefs, "MaxSelect") is int count ? count : 0;
+        bool upgrade = screen is NDeckUpgradeSelectScreen;
+        var cards = Items(Member(screen, "_cards")).OfType<CardModel>();
+        // Event offers are native card instances outside the player's deck.
+        var candidates = screen is NSimpleCardSelectScreen
+            ? cards.Select(card => new UpgradeCard(ShopObjectKey(card), card.Title, -1, card.CurrentUpgradeLevel)
+                { Offer = SnapshotCard(card) }).ToArray()
+            : UpgradeCandidates(player, cards, upgrade);
+        int required = Member(prefs, "MaxSelect") is int count ? Math.Min(count, candidates.Count) : 0;
+        var prompt = Member(prefs, "Prompt");
+        string operation = screen switch
+        {
+            NDeckUpgradeSelectScreen => "升级",
+            NDeckTransformSelectScreen => "变化",
+            NDeckEnchantSelectScreen => "附魔",
+            _ when Member(prompt, "LocEntryKey") as string == "TO_REMOVE" => "删牌",
+            _ => "选牌"
+        };
         if (!preview && candidates.Count > 0 && actions.All(action => action.Kind != "select_card"))
         {
             selectionWaiting = true;
-            Status = "等候升级卡牌就绪。";
+            Status = "等候选牌界面就绪。";
         }
-        return CurrentUpgrade = new UpgradeSnapshot("upgrade:" + screen.GetInstanceId(), [], candidates, required,
+        return CurrentUpgrade = new UpgradeSnapshot("picker:" + screen.GetInstanceId() + ":" + ShopObjectKey(Member(screen, "_completionSource") ?? screen), [], candidates, required,
             selected.Select(ShopObjectKey).ToArray(), preview, preview ? null :
-                actions.FirstOrDefault(action => action.Kind == "cancel_selection")?.Id);
+                actions.FirstOrDefault(action => action.Kind == "cancel_selection")?.Id)
+        {
+            Operation = operation, Prompt = Text(prompt),
+            MinimumCount = !upgrade && Member(prefs, "MinSelect") is int min ? Math.Min(min, required) : required,
+            Enchantment = screen is NDeckEnchantSelectScreen ? new
+            {
+                title = Member(Member(screen, "_enchantmentTitle"), "Text"),
+                description = Member(Member(screen, "_enchantmentDescription"), "Text"),
+                amount = Member(screen, "_enchantmentAmount")
+            } : null
+        };
     }
 
     internal bool UpgradeLevelsIncreased(IReadOnlyList<UpgradeCard> targets)

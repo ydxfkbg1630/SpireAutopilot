@@ -40,12 +40,13 @@ public partial class AutopilotMonitor : Control
         portrait.TooltipText = "点击打开菜单 · 拖动调整位置";
         portrait.GuiInput += PortraitInput;
         pet.MinimumSizeChanged += QueueFit;
+        pet.LayoutChanged += QueueFit;
         popup = new PanelContainer { Name = "PetMenu", Visible = false, MouseFilter = MouseFilterEnum.Stop };
         popup.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(10));
         AddChild(popup);
         var column = Stack(7);
         popup.AddChild(column);
-        var actions = new HBoxContainer();
+        var actions = new HFlowContainer();
         column.AddChild(actions);
         modeButton = SmallButton("切到顾问", () => { CloseMenu(); ModeRequested?.Invoke(!advisor); });
         modeButton.Name = "SwitchMode";
@@ -84,6 +85,7 @@ public partial class AutopilotMonitor : Control
         pager.AddChild(older);
         pager.Hide();
         rows.MinimumSizeChanged += QueueFit;
+        popup.MinimumSizeChanged += QueueFit;
         VisibilityChanged += () => { if (!IsVisibleInTree()) { dragging = false; CloseMenu(); } };
         Hide();
     }
@@ -173,19 +175,13 @@ public partial class AutopilotMonitor : Control
         PaintBubble();
     }
 
+    internal void SetForecast(string text) => pet.SetForecast(text);
+
     private void PaintBubble()
     {
         string mode = advisor ? "顾问" : "全自动";
         var heading = phase.StartsWith(mode, StringComparison.Ordinal) ? phase : mode + " · " + phase;
-        string shortReason = showReasons ? reason.Split(new[] { '。', '！', '？', '\n' }, 2)[0] : "";
-        if (showReasons && shortReason.Length < reason.Length && reason[shortReason.Length] is '。' or '！' or '？') shortReason += reason[shortReason.Length];
-        pet.Render(motion, Brief(heading, 22), Brief(details, 30), Brief(shortReason, 32), Brief(metrics, 27));
-    }
-
-    private static string Brief(string text, int limit)
-    {
-        text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        return text.Length <= limit ? text : text[..(char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit)] + "…";
+        pet.Render(motion, heading.Trim(), details.Trim(), showReasons ? reason.Trim() : "", metrics.Trim());
     }
 
     public void SetPaused(string message, bool cancelled)
@@ -209,7 +205,7 @@ public partial class AutopilotMonitor : Control
 
     public void SetCurrentMetrics(string text)
     {
-        metrics = text.Replace('\r', ' ').Replace('\n', ' ');
+        metrics = text;
         PaintBubble();
     }
 
@@ -217,16 +213,12 @@ public partial class AutopilotMonitor : Control
     {
         bool executing = view.Mode is "deploy" or "deployment";
         currentKey = null;
-        motion = view.Mode switch
-        {
-            "search" or "deploy" or "deployment" => "working",
-            "advice" => "waiting",
-            "paused" => "paused",
-            _ => "idle"
-        };
-        SetPhase(view.Phase);
-        string details = string.Join("\n", new[] { view.CurrentAction, view.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        SetCurrentDetails(details.Length > 0 ? details : view.Mode == "search" ? "正在比较出牌路线。" : executing ? "正在执行当前路线。" : "等待下一步开始。");
+        // Solver states can alternate every card. Keep the breathing loop continuous.
+        motion = "idle";
+        phase = view.Phase;
+        string action = string.Join("\n", new[] { view.CurrentAction, view.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        details = action.Length > 0 ? action : view.Mode == "search" ? "正在比较出牌路线。" : executing ? "正在执行当前路线。" : "等待下一步开始。";
+        reason = "";
         var values = new List<string>();
         if (view.Mode == "search")
         {
@@ -281,11 +273,7 @@ public partial class AutopilotMonitor : Control
             body.AddChild(Wrapped(entry.Action, 17, AutopilotTheme.Paper));
             if (showReasons && !string.IsNullOrWhiteSpace(entry.Reason))
             {
-                string summary = entry.Reason;
-                if (!browsing && !(paused && entry == visibleEntries[0]) && summary.Length > 46)
-                    summary = string.Concat(summary.AsSpan(0, char.IsHighSurrogate(summary[45]) ? 45 : 46), "…");
-                var note = Wrapped(summary, 15, AutopilotTheme.Soft);
-                body.AddChild(note);
+                body.AddChild(Wrapped(entry.Reason, 15, AutopilotTheme.Soft));
             }
             if (browsing && !string.IsNullOrWhiteSpace(entry.Outcome))
                 body.AddChild(Wrapped(entry.Outcome, 14, AutopilotTheme.Model));
@@ -314,7 +302,10 @@ public partial class AutopilotMonitor : Control
     {
         if (!IsInsideTree()) return;
         Vector2 viewport = GetViewportRect().Size;
-        pet.Size = new Vector2(Mathf.Min(384 - DshPetBubble.BaseSide + portrait.CustomMinimumSize.X, viewport.X - 16), pet.GetCombinedMinimumSize().Y);
+        float speech = Mathf.Clamp(viewport.X * .265f, 338, 422);
+        float width = Mathf.Min(speech + portrait.CustomMinimumSize.X + 9, viewport.X - 16);
+        pet.FitSpeech(viewport.Y);
+        pet.Size = new Vector2(width, pet.GetCombinedMinimumSize().Y);
         Size = pet.Size;
         Position = ClampPosition(Position);
         if (!popup.Visible) return;
@@ -324,7 +315,7 @@ public partial class AutopilotMonitor : Control
         float chrome = Mathf.Max(100, popup.GetCombinedMinimumSize().Y - scroll.CustomMinimumSize.Y);
         float limit = Mathf.Clamp(room - chrome, 72, browsing ? 435 : 266);
         scroll.CustomMinimumSize = new(0, Mathf.Clamp(rows.GetCombinedMinimumSize().Y, 28, limit));
-        popup.Size = new(Mathf.Min(browsing ? 470 : 384, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
+        popup.Size = new(Mathf.Min(browsing ? 510 : 420, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
         float top = freeBelow >= popup.Size.Y || freeBelow >= freeAbove ? Position.Y + Size.Y + 6 : Position.Y - popup.Size.Y - 6;
         popup.Position = new Vector2(Mathf.Clamp(Position.X, 8, Math.Max(8, viewport.X - popup.Size.X - 8)),
             Mathf.Clamp(top, 8, Math.Max(8, viewport.Y - popup.Size.Y - 8))) - Position;
@@ -388,7 +379,7 @@ public partial class AutopilotMonitor : Control
         PaintBubble();
     }
     public void SetDecision(string text) => SetCurrentDetails(text);
-    public void SetUsage(string text) => SetCurrentMetrics(text.Split('\n').FirstOrDefault() ?? "");
+    public void SetUsage(string text) => SetCurrentMetrics(text);
 
     private static VBoxContainer Stack(int separation)
     {
@@ -408,6 +399,7 @@ public partial class AutopilotMonitor : Control
     private static Label Wrapped(string text, int size, Color color)
     {
         var label = TextLabel(text, size, color);
+        label.AddThemeConstantOverride("line_spacing", 2);
         label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         return label;

@@ -20,18 +20,23 @@ public partial class AutopilotPanel
         support = new CenterContainer { Name="Support", Theme=AutopilotTheme.Create(), Visible=false, MouseFilter=Control.MouseFilterEnum.Ignore };
         AddChild(support);
         support.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        var card = new PanelContainer { CustomMinimumSize=new(478,0), MouseFilter=Control.MouseFilterEnum.Stop };
+        var card = new PanelContainer { MouseFilter=Control.MouseFilterEnum.Stop };
         card.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(18));
         support.AddChild(card);
-        var stack = new VBoxContainer();
+        var layout = new VBoxContainer();
+        layout.AddThemeConstantOverride("separation", 11);
+        card.AddChild(layout);
+        var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
+        layout.AddChild(scroll);
+        var stack = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         stack.AddThemeConstantOverride("separation", 11);
-        card.AddChild(stack);
-        supportTitle = new Label();
+        scroll.AddChild(stack);
+        supportTitle = Wrap("");
         supportTitle.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
         supportTitle.AddThemeFontSizeOverride("font_size",22);
         stack.AddChild(supportTitle);
         stack.AddChild(Wrap("两种模式都能在战斗中查看地图路线。顾问用金框标出手牌，红框标出目标。点击大肥鱼切换模式，在「设置 → 直播」调整大小。"));
-        var contacts = new HBoxContainer();
+        var contacts = new HFlowContainer();
         stack.AddChild(contacts);
         void Contact(string caption, string id)
         {
@@ -55,13 +60,25 @@ public partial class AutopilotPanel
             else supportStatus.Text=value ? "已开启自动反馈" : "已关闭自动反馈";
         };
         var footer = new HBoxContainer();
-        stack.AddChild(footer);
+        layout.AddChild(footer);
         copyReport = new Button { Text="复制诊断摘要" };
         copyReport.Pressed += () => { DisplayServer.ClipboardSet(latestReport); supportStatus.Text="已复制，可粘贴给作者或交流群"; };
         footer.AddChild(copyReport);
         var close = new Button { Text="知道了", Name="SupportClose", SizeFlagsHorizontal=Control.SizeFlags.ExpandFill };
         close.Pressed += () => { if (preferences.Version != FaultReport.Version) SavePreferences(preferences with { Version=FaultReport.Version }); support.Hide(); };
         footer.AddChild(close);
+        void FitSupport()
+        {
+            var area = support.Size;
+            if (area.X <= 0 || area.Y <= 0) return;
+            card.CustomMinimumSize = new(Math.Min(526, Math.Max(1, area.X - 24)), 0);
+            var available = Math.Max(1, area.Y - 24 - 36 - 11 - footer.GetCombinedMinimumSize().Y);
+            scroll.CustomMinimumSize = new(0, Math.Min(available, Math.Max(1, stack.GetCombinedMinimumSize().Y)));
+        }
+        support.Resized += FitSupport;
+        support.VisibilityChanged += () => { if (support.Visible) { scroll.ScrollVertical = 0; FitSupport(); } };
+        stack.MinimumSizeChanged += FitSupport;
+        footer.MinimumSizeChanged += FitSupport;
         if (preferences.Version != FaultReport.Version) OpenSupport();
     }
     private bool SavePreferences(SupportPreferences settings)

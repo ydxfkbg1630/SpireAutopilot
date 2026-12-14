@@ -20,6 +20,33 @@ DecisionFrame Frame(string run = "run-one", int act = 0, int hp = 70, int curren
 }
 ModelDecision Plan(string id = "travel-next", RouteStep[]? route = null) => new(id, "safe", route ?? Full(), "Reach boss");
 
+Test("forced Ancient is local, then plan from healed HP even on a legacy save", () =>
+{
+    var initial = Frame(act: 1, hp: 5);
+    var state = (JsonObject)initial.State;
+    state["currentMapPoint"] = null;
+    var ancient = state["context"]!["map"]![0]!.AsObject();
+    ancient["type"] = "Ancient";
+    var entry = new LegalAction("entry", "Ancient", "travel", ancient);
+    var pending = initial with { Actions = new[] { entry } };
+    var planner = new RoutePlanner();
+    planner.Observe(pending, "safe");
+    Check(!planner.PlanningRequired && planner.PlannedTravel(pending) == entry && planner.RouteOptions.Length == 0, "only Ancient is a free transition");
+    var branched = initial with { Actions = new[] { entry, initial.Actions[1] } };
+    var old = new RoutePlanner();
+    old.Observe(branched, "safe");
+    Check(old.PlanningRequired && old.PlannedTravel(branched) == null, "preserve multiple choices");
+    old.Accept(branched, Plan("entry", new[] { new RouteStep(0, 0) }.Concat(Full()).ToArray()));
+    state["player"]!["hp"] = 57;
+    state["currentMapPoint"] = new JsonObject { ["row"] = 0, ["column"] = 0 };
+    foreach (var p in new[] { old, planner })
+    {
+        p.Observe(initial, "safe");
+        Check(p.PlanningRequired && p.PlannedTravel(initial) == null, "plan after rewards");
+        p.Accept(initial, Plan());
+        Check(p.DisplayPlan?.PlannedHp == 57, "use healed baseline");
+    }
+});
 Test("complete DAG route accepted and adjacent layer reused", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Check(p.PlanningRequired, "first map requests plan"); p.Accept(f, Plan()); Check(!p.PlanningRequired && p.Remaining.Count == 3, "complete route accepted"); var next = Frame(currentRow: 1); p.Observe(next, "safe"); Check(!p.PlanningRequired && p.Remaining.Count == 2 && p.PlannedTravel(next)?.Id == "travel-next", "next layer bypasses model"); });
 Test("first step must match chosen legal action ID", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan("travel-other"))); });
 Test("supplied route option resolves complete path without routePlan", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); var option = JsonSerializer.SerializeToNode(p.RouteOptions[0])!; var id = option["id"]!.ToString(); var actionId = option["firstActionId"]!.ToString(); p.Accept(f, new ModelDecision(actionId, "safe", PlanReason: "candidate route", RouteOptionId: id)); Check(!p.PlanningRequired && p.Remaining.Count == 3 && p.Remaining[^1] == new RouteStep(3, 0), "candidate resolves to native full path"); });

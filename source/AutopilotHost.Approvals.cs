@@ -197,7 +197,7 @@ public partial class AutopilotHost
         LegalAction? next;
         if (snapshot.AtRestSite)
             next = frame.Actions.FirstOrDefault(action => action.Id == plan.Option?.ActionId);
-        else if (snapshot.Preview || snapshot.SelectedCardKeys.Count >= snapshot.RequiredCount)
+        else if (snapshot.Preview || plan.CancelActionId == null && snapshot.SelectedCardKeys.Count >= plan.Cards.Count)
             next = frame.Actions.FirstOrDefault(action => action.Kind == "confirm");
         else if (plan.CancelActionId != null)
             next = frame.Actions.FirstOrDefault(action => action.Id == plan.CancelActionId);

@@ -25,10 +25,10 @@ public partial class SolverParametersPanel : VBoxContainer
         initialized = true; SizeFlagsHorizontal = SizeFlags.ExpandFill;
         AddThemeConstantOverride("separation", 9);
         AddChild(Wrap("CombatSolver 参数；应用后下次搜索生效。"));
-        var tools = new HBoxContainer(); AddChild(tools);
+        var tools = new HFlowContainer(); AddChild(tools);
         category = new OptionButton { CustomMinimumSize = new(150, 36) }; tools.AddChild(category);
-        filter = new LineEdit { PlaceholderText = "搜索名称或字段", SizeFlagsHorizontal = SizeFlags.ExpandFill }; tools.AddChild(filter);
-        var buttons = new HBoxContainer(); AddChild(buttons);
+        filter = new LineEdit { PlaceholderText = "搜索名称或字段", CustomMinimumSize = new(160, 36), SizeFlagsHorizontal = SizeFlags.ExpandFill }; tools.AddChild(filter);
+        var buttons = new HFlowContainer(); AddChild(buttons);
         var apply = new Button { Text = "应用设置" }; apply.Pressed += () => CommitPending(); buttons.AddChild(apply);
         var reload = new Button { Text = "重新读取" }; reload.Pressed += Reload; buttons.AddChild(reload);
         var reset = new Button { Text = "恢复默认" }; reset.Pressed += () =>
@@ -149,7 +149,7 @@ public partial class SolverParametersPanel : VBoxContainer
     }
 
     private void SetStatus(string text, bool error) { if (status == null) return; status.Text = text; status.AddThemeColorOverride("font_color", error ? new Color("#ed9999") : AutopilotTheme.Model); }
-    private static Label Wrap(string text) => new() { Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill, CustomMinimumSize = new(460, 0) };
+    private static Label Wrap(string text) => new() { Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill };
     private static bool Numeric(Type type) => type == typeof(byte) || type == typeof(short) || type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(double) || type == typeof(decimal) || type == typeof(uint) || type == typeof(ulong);
     private static string GroupLabel(string value) => value.ToLowerInvariant() switch { "search" => "搜索与性能", "battle" or "combat" => "战斗与自动执行", "growth" => "成长与遗物", "potion" or "potions" => "药水策略", "display" or "ui" or "overlay" => "界面与显示", "diagnostics" or "logs" => "日志与反馈", "notification" or "notifications" => "通知", _ => value };
     private static string EnumLabel(string value) => value switch { "Low" => "低", "Medium" => "中", "High" => "高", "VeryHigh" => "极高", "Custom" => "自定义", "FollowGame" => "跟随游戏", "Normal" => "普通", "Fast" => "快速", "Instant" => "即时", "OnlyWhenGameInBackground" => "仅游戏位于后台", "Always" => "始终", "Dark" => "深色", "Light" => "浅色", "Disabled" => "关闭", "Smart" => "智能", "RequireAtLeastOne" => "至少使用一瓶", "ProgressionFirst" => "优先推进", "MinimizeHpLoss" => "减少生命损失", _ => value };

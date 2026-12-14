@@ -32,6 +32,12 @@ public sealed class AutopilotConfig
     public double DecisionDelaySeconds { get; set; } = 1;
     public double CardChoicePreviewSeconds { get; set; } = 3;
     public bool AutoCombat { get; set; } = true;
+    private int combatAnimationSpeed = 2;
+    public int CombatAnimationSpeed
+    {
+        get => combatAnimationSpeed;
+        set => combatAnimationSpeed = Math.Clamp(value, 1, 4);
+    }
 #if SPIRE_AUTOPILOT_WORKSHOP
     private CombatMethod battleMethod = CombatMethod.CombatSolver;
     public CombatMethod BattleMethod
@@ -43,6 +49,7 @@ public sealed class AutopilotConfig
     public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
 #endif
     public bool ReflectAfterRun { get; set; } = true;
+    public bool ShowForecast { get; set; } = true;
     public bool UseStrategyGuide { get; set; } = true;
     public bool SearchStrategy { get; set; } = true;
     public bool UseAdvisorStrategy { get; set; } = true;
@@ -52,6 +59,7 @@ public sealed class AutopilotConfig
     public bool SolverMaxSpeed { get; set; } = true;
     public bool BroadcastMode { get; set; } = true;
     public bool AdvisorMode { get; set; }
+    public bool AutoNextRun { get; set; }
     public const int MaxRecentDecisions = 12;
     private int recentDecisionCount = 3;
     public int RecentDecisionCount

@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Rooms;
 
 namespace SpireAutopilot;
 
@@ -12,11 +13,30 @@ public sealed partial class GameAdapter
 {
     private sealed record PotionReplacement(ulong Screen, ulong Button, Task Discard);
     private PotionReplacement? replacement;
+    private ulong rewardScreenId;
+    private readonly HashSet<string> keptPotions = new();
+    private readonly List<(string Key, object? Item)> pendingPotions = new();
+    private bool openedRewardCards;
+
+    private object? PendingPotionInfo() => pendingPotions.Count == 0 ? null : pendingPotions.Select(p => p.Item).ToArray();
+
+    private void KeepPendingPotions()
+    {
+        foreach (var potion in pendingPotions) keptPotions.Add(potion.Key);
+    }
 
     public void ClearPendingReward() => replacement = null;
 
     private object CaptureRewards(NRewardsScreen screen, Player player)
     {
+        if (rewardScreenId != screen.GetInstanceId())
+        {
+            rewardScreenId = screen.GetInstanceId();
+            keptPotions.Clear();
+        }
+        pendingPotions.Clear();
+        openedRewardCards = false;
+        int settled = 0;
         var buttons = Walk(screen).OfType<NRewardButton>().Where(LiveVisible).ToArray();
         // A skipped card reward stays clickable on the native screen so players can reconsider.
         var skipped = Items(Member(screen, "_skippedRewardButtons")).OfType<Node>().ToHashSet();
@@ -51,9 +71,17 @@ public sealed partial class GameAdapter
             ulong? group = ExclusiveGroup(button, screen);
             bool declined = canLeave && reward is CardReward && skipped.Contains(button);
             bool full = !player.HasOpenPotionSlots && reward is PotionReward;
+            if (full && canLeave && group == null && reward is PotionReward { Potion: { } potion })
+            {
+                string key = button.GetInstanceId() + "/" + ShopObjectKey(potion);
+                if (keptPotions.Contains(key)) declined = true;
+                else if (Enabled(button)) pendingPotions.Add((key, SnapshotModel(potion)));
+            }
+            if (declined) settled++;
             bool enabled = Enabled(button);
             string? quick = group != null || declined ? null : reward switch
             {
+                RelicReward { Relic: not null } when reward.GetType() == typeof(RelicReward) && player.RunState.CurrentRoom?.RoomType == RoomType.Elite => "elite_relic",
                 GoldReward when reward.GetType() == typeof(GoldReward) => "gold",
                 PotionReward when reward.GetType() == typeof(PotionReward) && !full => "potion",
                 CardReward { CanSkip: true } when reward.GetType() == typeof(CardReward) => "cards",
@@ -82,11 +110,15 @@ public sealed partial class GameAdapter
             else if (!full)
             {
                 string label = reward is CardReward ? "打开选牌：" : "领取奖励：";
-                Add(button, label + Text(reward.Description), "reward", details, () => Click(button));
+                Add(button, label + Text(reward.Description), "reward", details, () =>
+                {
+                    openedRewardCards = reward is CardReward;
+                    Click(button);
+                });
             }
         }
-        AddProgressButtons(screen);
-        return new { rewards = offers };
+        AddProgressButtons(screen, settled > 0 && settled == buttons.Length);
+        return new { rewards = offers, pendingPotions = PendingPotionInfo() };
     }
 
     private static ulong? ExclusiveGroup(NRewardButton button, NRewardsScreen screen)

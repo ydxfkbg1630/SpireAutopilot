@@ -10,6 +10,11 @@ public static class LocalDecisionPolicy
         // The room's forward arrow leaves the merchant. Inspect the stock first.
         if (frame.Actions.FirstOrDefault(action => action.Kind == "open_shop") is { } shop)
             return shop;
+        // A single native chest relic is free. Other relic selectors and competing offers stay strategic.
+        if (frame.Scene == "NTreasureRoom" &&
+            frame.Actions.Where(action => action.Kind is not ("continue" or "skip")).ToArray()
+                is [{ Kind: "open_chest" or "relic" } chest])
+            return chest;
         if (frame.Scene == "NCrystalSphereScreen")
         {
             var state = JsonSerializer.SerializeToElement(frame.State);
@@ -35,7 +40,7 @@ public static class LocalDecisionPolicy
         LegalAction only = frame.Actions[0];
         if (frame.Scene is "NRewardsScreen" or "NTreasureRoom" && only.Kind == "continue" &&
             only.Details is { } details && JsonSerializer.SerializeToElement(details).TryGetProperty("skipsRewards", out var skips)
-            && skips.ValueKind == JsonValueKind.True)
+            && skips.ValueKind == JsonValueKind.True && !RewardsSettled(only))
             return null;
         // On the approach to the boss the last travel node can be forced even after a
         // health-triggered replan. Keep the initial act plan and any future forks model-driven.
@@ -46,11 +51,15 @@ public static class LocalDecisionPolicy
             return only;
         return only.Kind is "tutorial" or "dialogue" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
     }
+    internal static bool RewardsSettled(LegalAction action) => action.Kind == "continue" && action.Details != null &&
+        JsonSerializer.SerializeToElement(action.Details) is { ValueKind: JsonValueKind.Object } details &&
+        details.TryGetProperty("rewardsSettled", out var settled) && settled.ValueKind == JsonValueKind.True;
+
     private static int RewardPriority(object? details)
     {
         var json = JsonSerializer.SerializeToElement(details);
         if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("quickAction", out var quick) || quick.ValueKind != JsonValueKind.String)
             return int.MaxValue;
-        return quick.GetString() switch { "gold" => 0, "potion" => 1, "cards" => 2, _ => int.MaxValue };
+        return quick.GetString() switch { "elite_relic" => -1, "gold" => 0, "potion" => 1, "cards" => 2, _ => int.MaxValue };
     }
 }

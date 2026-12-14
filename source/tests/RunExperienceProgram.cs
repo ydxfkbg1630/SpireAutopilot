@@ -191,4 +191,22 @@ Check(((JsonObject)fullFrame.State)["start"]?["player"]?["deckSize"]?.GetValue<i
 Check(((JsonObject)fullFrame.State)["outcome"]?["player"]?["relics"]?[0]?.GetValue<string>() == "RELIC.TEST"
     && !((JsonObject)fullFrame.State).ToJsonString().Contains("关联效果末尾"), "reflection sends final build identifiers without card effect dumps");
 Check(!fullStore.CommitReflection(fullFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "无法确认构筑"), null), "storage enforces affirmative prose");
+var parallelDir = Path.Combine(directory, "continuous");
+var continuous = new RunExperienceStore(parallelDir);
+continuous.BeginRun("old", new { hp = 68 });
+continuous.FinishRun(new { assisted = true, result = "通关", history = new[] {
+    new { act = 1, route = "Monster(61/68)→Shop(61/68)", rewards = new[] { "1层 ★电击/打击", "2层 防御/打击" } } } });
+continuous = new RunExperienceStore(parallelDir);
+var oldFrame = continuous.CreateReflectionFrame(null)!;
+var prior = ((JsonObject)oldFrame.State)["outcome"]!;
+Check(prior["assisted"]!.GetValue<bool>() && prior["history"]![0]!["route"]!.ToString().Contains("Shop") &&
+    prior["history"]![0]!["rewards"]![0]!.ToString().Contains("★电击"), "native history survives restart including assisted label and card choices");
+continuous.BeginRun("next", new { hp = 80 });
+continuous.RecordDecision("Map", "前往精英", "路线保留休息点");
+Check(continuous.CommitReflection(oldFrame.Token, new ModelDecision("write_run_experience", "", RunExperienceNote: "路线优先商店。选牌优先电击。"), null), "late response commits to its original run");
+continuous = new RunExperienceStore(parallelDir);
+continuous.BeginRun("next", new { hp = 60 });
+var nextFrame = (JsonObject)continuous.CreateReflectionFrame(new { result = "战败" })!.State;
+Check(nextFrame["start"]!["hp"]!.GetValue<int>() == 80 && nextFrame["decisions"]!["map_route"]![0]!["action"]!.ToString() == "前往精英" &&
+    nextFrame["previousExperience"]!.ToString().Contains("电击"), "new run keeps independent journal and inherits old summary");
 Console.WriteLine($"Run experience tests passed: {checks}; evidence: {directory}");

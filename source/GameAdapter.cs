@@ -20,6 +20,7 @@ using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
@@ -116,6 +117,7 @@ public sealed partial class GameAdapter
         // Menu/settings/deck inspection screens intentionally have no gameplay actions.
         string sceneType = scene.GetType().Name;
         if (IsBlocked(sceneType)) { Status = "等待返回游戏决策界面。"; return null; }
+        if (scene is not (NRewardsScreen or NCardRewardSelectionScreen)) openedRewardCards = false;
         object extra;
         if (NModalContainer.Instance?.OpenModal is Node modal && ReferenceEquals(modal, scene))
         {
@@ -165,10 +167,10 @@ public sealed partial class GameAdapter
                     Add(node, "打开宝箱", "open_chest", null, () => Click(node));
             }
             AddProgressButtons(scene);
-            // The native single-player chest deliberately unlocks Skip after a delay.
-            // Capture the complete set of alternatives before asking for a decision.
+            // Skip unlocks 2.5 s after the chest opens. A single enabled holder can resolve immediately.
             if (scene is NTreasureRoom treasure && (actions.Count == 0 ||
-                Member(scene, "_isRelicCollectionOpen") is true && !Enabled(treasure.ProceedButton)))
+                Member(scene, "_isRelicCollectionOpen") is true && !Enabled(treasure.ProceedButton) &&
+                (actions is not [{ Kind: "relic" }] || Member(treasure, "_relicCollection") is not NTreasureRoomRelicCollection { HoldersInUse.Count: 1 })))
             { Status = "等待宝箱选项就绪。"; return null; }
             extra = new { text = VisibleTexts(scene) };
         }
@@ -184,9 +186,9 @@ public sealed partial class GameAdapter
             AddProgressButtons(scene);
             extra = new { text = VisibleTexts(scene) };
         }
-        else if (scene is NRestSiteRoom)
+        else if (scene is NRestSiteRoom restSite)
         {
-            extra = CaptureRestSite(scene, player);
+            extra = CaptureRestSite(restSite, player);
         }
         else if (sceneType == "NEventRoom" || Walk(scene).OfType<NEventOptionButton>().Any(LiveVisible))
         {
@@ -231,7 +233,7 @@ public sealed partial class GameAdapter
         return Task.CompletedTask;
     }
 
-    internal bool TryExecuteCurrent(string token, string actionId)
+    internal bool TryExecuteCurrent(string token, string actionId, bool keepPotions = false)
     {
         var fresh = Capture();
         if (fresh == null || !StringComparer.Ordinal.Equals(token, fresh.Token)) return false;
@@ -244,7 +246,11 @@ public sealed partial class GameAdapter
             && ActiveScreenContext.Instance.GetCurrentScreen() is Node screen
             && Member(screen, "_completionSource") is { } completion)
             submittedSelection = (screen.GetInstanceId(), ShopObjectKey(completion), choice.cardKey);
+        var selectedAction = fresh.Actions.First(a => a.Id == actionId);
+        bool keep = fresh.Scene == "NRewardsScreen" && (selectedAction.Kind == "continue" || keepPotions && selectedAction.Kind == "reward")
+            || fresh.Scene == "NCardRewardSelectionScreen" && openedRewardCards && keepPotions;
         execute();
+        if (keep) KeepPendingPotions();
         Status = "已提交原生动作：" + actionId;
         return true;
     }
@@ -259,13 +265,57 @@ public sealed partial class GameAdapter
         return new { screen.IsTravelEnabled, screen.IsTraveling, map = points.Select(n => MapInfo(n.Point)).ToArray() };
     }
 
+    // Event buttons expose a relic directly or describe the exchange in public hover tips.
+    // Keep costs separate from rewards. Never inspect the event's RNG, state or callback.
+    private static object EventOffer(NEventOptionButton button, bool lethal)
+    {
+        var option = button.Option;
+        var evt = button.Event;
+        string eventId = evt.Id.ToString();
+        string optionId = option.TextKey[(option.TextKey.LastIndexOf('.') + 1)..];
+        bool ancient = evt is AncientEventModel;
+        RelicModel? relic = option.Relic;
+        object? card = null, costCard = null, costRelic = null;
+        if (!ancient && !option.IsProceed && relic == null)
+        {
+            // These three choices explicitly omit the tea's own hover tip.
+            relic = option.TextKey switch
+            {
+                "TEA_MASTER.pages.INITIAL.options.BONE_TEA" => ModelDb.Relic<MegaCrit.Sts2.Core.Models.Relics.BoneTea>(),
+                "TEA_MASTER.pages.INITIAL.options.EMBER_TEA" => ModelDb.Relic<MegaCrit.Sts2.Core.Models.Relics.EmberTea>(),
+                "TEA_MASTER.pages.INITIAL.options.TEA_OF_DISCOURTESY" => ModelDb.Relic<MegaCrit.Sts2.Core.Models.Relics.TeaOfDiscourtesy>(),
+                _ => null
+            };
+            foreach (var tip in option.HoverTips)
+            {
+                if (tip.CanonicalModel is RelicModel item)
+                {
+                    if (evt is MegaCrit.Sts2.Core.Models.Events.RanwidTheElder ||
+                        evt is MegaCrit.Sts2.Core.Models.Events.RelicTrader && costRelic == null)
+                        costRelic = SnapshotModel(item);
+                    else relic ??= item;
+                }
+                else if (tip is MegaCrit.Sts2.Core.HoverTips.CardHoverTip preview)
+                {
+                    var c = preview.Card;
+                    if (evt is MegaCrit.Sts2.Core.Models.Events.SlipperyBridge or MegaCrit.Sts2.Core.Models.Events.WarHistorianRepy ||
+                        c.Type == MegaCrit.Sts2.Core.Entities.Cards.CardType.Curse)
+                        costCard ??= SnapshotCard(c);
+                    else if (relic == null) card ??= SnapshotCard(c);
+                }
+            }
+        }
+        return new { eventId, optionId, eventKey = $"{eventId}.{optionId}", ancient,
+            description = Text(option.Description), lethal, relic = SnapshotModel(relic), card, costRelic, costCard };
+    }
+
     private object CaptureEvent(Node scene)
     {
         foreach (var option in Walk(scene).OfType<NEventOptionButton>().Where(b => Enabled(b) && !b.Option.IsLocked))
         {
             var o = option.Option;
             bool lethal = o.WillKillPlayer != null && option.Event.Owner != null && o.WillKillPlayer(option.Event.Owner);
-            Add(option, Text(o.Title), o.IsProceed ? "continue" : "event", new { description = Text(o.Description), lethal, relic = SnapshotModel(o.Relic) }, () => Click(option));
+            Add(option, Text(o.Title), o.IsProceed ? "continue" : "event", EventOffer(option, lethal), () => Click(option));
         }
         if (actions.Count == 0)
         {
@@ -273,7 +323,7 @@ public sealed partial class GameAdapter
                 Add(dialogue, "继续古神对话", "dialogue", null, () => Click(dialogue));
             AddProgressButtons(scene);
         }
-        return new { text = VisibleTexts(scene), options = Walk(scene).OfType<NEventOptionButton>().Select(n => new { title = Text(n.Option.Title), description = Text(n.Option.Description), n.Option.IsLocked }).ToArray() };
+        return new { text = VisibleTexts(scene), options = Walk(scene).OfType<NEventOptionButton>().Where(LiveVisible).Select(n => new { title = Text(n.Option.Title), description = Text(n.Option.Description), n.Option.IsLocked }).ToArray() };
     }
 
     private static Node CardSelectionScope(Node scene)
@@ -334,7 +384,7 @@ public sealed partial class GameAdapter
             }
             // A large deck has native holders for only the visible rows. The same
             // selection callback accepts any card in the grid's filtered list.
-            if (scene is NDeckCardSelectScreen or NDeckUpgradeSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen &&
+            if (scene is NDeckCardSelectScreen or NDeckUpgradeSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NSimpleCardSelectScreen &&
                 grid != null && actions.Any(action => action.Kind == "select_card"))
             {
                 var displayed = holders.Select(holder => holder.CardModel).ToHashSet(ReferenceEqualityComparer.Instance);
@@ -360,10 +410,13 @@ public sealed partial class GameAdapter
             else if (type == "NBackButton")
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
-        if (scene is NDeckUpgradeSelectScreen upgrade && player != null)
-            return CaptureUpgradeSelection(upgrade, player, selected, preview, prefs);
+        if (player != null && (scene is NDeckUpgradeSelectScreen ||
+            (scene is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NSimpleCardSelectScreen &&
+             Member(prefs, "MaxSelect") is int max && max > 1)))
+            return CaptureUpgradeSelection(scene, player, selected, preview, prefs);
         return new
         {
+            pendingPotions = openedRewardCards && scene is NCardRewardSelectionScreen ? PendingPotionInfo() : null,
             selectionScreen = scene.GetType().Name, selectionInstance = scene.GetInstanceId(),
             selectionSession = completion == null ? (int?)null : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(completion),
             prompt = Text(Member(prefs, "Prompt")), minSelect = Member(prefs, "MinSelect"), maxSelect = Member(prefs, "MaxSelect"),
@@ -375,12 +428,12 @@ public sealed partial class GameAdapter
         };
     }
 
-    private void AddProgressButtons(Node scene)
+    private void AddProgressButtons(Node scene, bool rewardsSettled = false)
     {
         foreach (var button in Walk(scene).OfType<NClickableControl>().Where(Enabled))
             if (button.GetType().Name is "NProceedButton" or "NChoiceSelectionSkipButton")
                 Add(button, ButtonText(button, "继续前进"), button.GetType().Name == "NProceedButton" ? "continue" : "skip",
-                    new { skipsRewards = scene is NRewardsScreen or NTreasureRoom && Member(button, "IsSkip") is true }, () => Click(button));
+                    new { skipsRewards = scene is NRewardsScreen or NTreasureRoom && Member(button, "IsSkip") is true, rewardsSettled }, () => Click(button));
     }
 
     private string? crystalObservationKey;

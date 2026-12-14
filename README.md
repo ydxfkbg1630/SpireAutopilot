@@ -8,7 +8,7 @@
 
 ## 开始使用
 
-**领航 0.5.31 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** 工坊订阅版内置 CombatSolver。GitHub 与玩家动力的完整版另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
+**领航 0.5.32 适配 Windows 单人游戏 v0.115.0（Steam 公开测试分支）。** 工坊订阅版内置 CombatSolver。GitHub 与玩家动力的完整版另含 SpireAdvisor、六名原版角色的权重及本地推理环境。游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。
 
 1. 在工坊订阅并启用[尖塔全程领航](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748)。此前为领航安装的独立求解器可在模组列表中停用。手动安装时，将 ZIP 内的 `SpireAutopilot` 文件夹放入游戏的 `mods/`。
 2. 按 **F8** 打开设置，在「模型」页填写接口地址、模型 ID 和 API Key，选择服务支持的协议。
@@ -47,9 +47,17 @@ SpireAdvisor 在本机运行。地图、事件等局外决策及「我的 API �
 - **CombatSolver（工坊版默认）** 随领航安装，由求解器计算并执行出牌路线。
 - **我的 API 模型** 每回合读取牌堆、药水、遗物和双方状态，一次规划出牌、目标及结算时的选牌。沿用整局模型策略。此模式可能大幅增加 API 用量和费用。
 
-## 0.5.31 如何辅助构筑和规划路线
+## 0.5.32 新功能
 
-按 **F8 → 策略** 可分别调整以下功能。构筑统计与联网查询默认开启。如需在局外决策时同时参考本机 SpireAdvisor 的建议，可安装 [GitHub 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.31/SpireAutopilot-0.5.31-Windows.zip)。
+按 **F8 → 直播** 调整自动战斗动画速度（默认 2 倍），也可开启「自动开始下一局」。标准、恐惧和闪电模式会沿用角色与难度，按 F9 可中止续局。上一局的路线和选牌记录会在后台合并到长期经验中。
+
+按 **F8 → 策略** 切换胜率显示。工坊版按历史战绩估算，完整版在 SpireAdvisor 作出战斗或局外决策时读取其本地预测。数字代表当前局面下的整局通关概率估计。
+
+## 构筑和路线规划
+
+领航在先古节点结算后比较路线，按血量、金币和补给机会评估各条分支。选牌、先古遗物和事件交易会参考内置的 Spire Codex 单人 A10 统计，结合样本量、按楼层与玩家基准校正的胜率差，以及当前牌组协同作出选择。
+
+按 **F8 → 策略** 可分别调整以下功能。构筑统计与联网查询默认开启。如需在局外决策时同时参考本机 SpireAdvisor 的建议，可安装 [GitHub 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.32/SpireAutopilot-0.5.32-Windows.zip)。
 
 - **构筑与路线**。领航根据当前角色、已有卡牌、遗物和候选奖励，匹配相近构筑，比较选牌与跳牌的战绩。走地图时参考相近血量下的精英选择，逛商店和进火堆时结合后续路线分配金币与生命。
 - **恐惧模式**。模型读取当前领域、进阶规则、首领与换幕诅咒。内置资料来自 [SpireNet](https://spirenet.dev/data/) 的游戏 v0.114.0 战绩，含六名角色的普通 A10 对局各 1,000 局，另有故障机器人恐惧 A10 对局 1,000 局。其余角色在恐惧模式下参考各自的普通 A10 数据。统计反映来源 AI 的历史表现，具体效果以当前游戏为准。

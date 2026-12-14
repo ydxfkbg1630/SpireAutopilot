@@ -56,6 +56,36 @@ public static class SceneProbe
             Assert("starting_event_and_native_map", observed.Contains("NEventRoom") && observed.Contains("NMapScreen"), new { scenes = observed.ToArray() });
             var run = RunManager.Instance.DebugOnlyGetState()!;
             Player player = LocalContext.GetMe(run)!;
+            if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_ROOMS_FIXTURE") == "1")
+            {
+                await Enter(RoomType.Treasure, "local_treasure");
+                int beforeChest = player.Relics.Count;
+                var closed = await Frame(f => f.Scene == "NTreasureRoom" && f.Actions.Any(a => a.Kind == "open_chest"));
+                var openChest = LocalDecisionPolicy.Choose(closed);
+                Assert("open_chest_locally", openChest?.Kind == "open_chest", closed.Actions);
+                await Execute(closed, openChest!);
+                var opened = await Frame(f => f.Scene == "NTreasureRoom" && f.Actions.Any(a => a.Kind == "relic"));
+                var takeRelic = LocalDecisionPolicy.Choose(opened);
+                Assert("take_chest_relic_locally", takeRelic?.Kind == "relic", opened.Actions);
+                await Execute(opened, takeRelic!);
+                await Wait(() => player.Relics.Count > beforeChest, "chest_relic_in_inventory");
+                var finished = await Frame(f => f.Scene == "NTreasureRoom" && LocalDecisionPolicy.Choose(f)?.Kind == "continue");
+                Assert("chest_relic_received", player.Relics.Count == beforeChest + 1, new { beforeChest, afterChest = player.Relics.Count });
+                await Execute(finished, LocalDecisionPolicy.Choose(finished)!);
+                await Frame(f => f.Scene == "NMapScreen");
+                await Enter(RoomType.RestSite, "spend_rest_action");
+                var atFire = await Frame(f => f.Scene == "NRestSiteRoom" && f.Actions.Any(a => a.Kind == "rest"));
+                Assert("campfire_spend_before_proceed", atFire.Actions.All(a => a.Kind == "rest") &&
+                    game.CurrentUpgrade?.RestOptions.All(o => o.OptionId != "PROCEED") == true, atFire.Actions);
+                int beforeSmith = player.Deck.Cards.Sum(c => c.CurrentUpgradeLevel);
+                await Execute(atFire, atFire.Actions.First(a => JsonSerializer.Serialize(a.Details).Contains("SMITH", StringComparison.OrdinalIgnoreCase)));
+                await SelectAndConfirm("campfire_upgrade", () => player.Deck.Cards.Sum(c => c.CurrentUpgradeLevel) > beforeSmith);
+                await DriveUntil(f => f.Scene == "NMapScreen", "campfire_proceed", "tutorial", "confirm", "continue");
+                Assert("campfire_upgraded_then_left", player.Deck.Cards.Sum(c => c.CurrentUpgradeLevel) == beforeSmith + 1, new { beforeSmith });
+                success = true;
+                stage = "rooms_completed";
+                return;
+            }
             if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_UPGRADE_FIXTURE") == "1")
             {
                 await Enter(RoomType.RestSite, "upgrade_plan_room");

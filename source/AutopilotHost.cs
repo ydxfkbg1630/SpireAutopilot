@@ -67,10 +67,10 @@ public partial class AutopilotHost : Node
         decisionContext.Commit(request);
         requestedStudy = (game.RunIdentity, config.SearchStrategy ? decision?.StrategyLookup : null);
     }
-    private async Task<DecisionFrame> PrepareNavigation(DecisionFrame frame, CancellationToken token)
+    private async Task<DecisionFrame> PrepareNavigation(DecisionFrame frame, CancellationToken token, DecisionFrame? guideFrame = null)
     {
         string reference = "";
-        try { reference = await StrategyGuide.ReadAsync(frame, config, requestedStudy.Run == game.RunIdentity ? requestedStudy.Id : null, token); }
+        try { reference = await StrategyGuide.ReadAsync(guideFrame ?? frame, config, requestedStudy.Run == game.RunIdentity ? requestedStudy.Id : null, token, route.RouteOptions); }
         catch (Exception e) when (e is not OperationCanceledException) { GD.PrintErr("[SpireAutopilot] Strategy: " + e.GetType().Name); }
         token.ThrowIfCancellationRequested();
         decisionContext.StrategyReference = reference;
@@ -160,9 +160,12 @@ public partial class AutopilotHost : Node
     }
     public override void _Process(double delta)
     {
-        clock += delta;
+        // Keep planning, request deadlines and UI timers on their original clock.
+        clock += delta / Math.Max(1, ownedCombatSpeed);
+        UpdateCombatSpeed();
         if (!exiting) game.UpdateMapRoute(route, config.Strategy);
         UpdateRunExperience();
+        UpdateForecast();
         if (clock >= nextJournalRunCheck)
         {
             nextJournalRunCheck = clock + .5;
@@ -278,6 +281,7 @@ public partial class AutopilotHost : Node
     {
         Record("领航暂停 · " + reason);
         enabled = false;
+        ReleaseCombatSpeed();
         generation++;
         bool cancelled = modelThinking;
         pending?.Cancel();
@@ -575,6 +579,7 @@ public partial class AutopilotHost : Node
             bool modelConfigured = ProviderConfigured;
             if (game.RunFinished)
             {
+                if (await TryReplayAsync(cts.Token)) return;
                 string summary = game.RunIdentity is { } id && MischiefUsed(id) ? MischiefSummary(id) : "";
                 Pause(summary.Length > 0 ? "辅助结算 · " + summary : "本局结束，领航已停止。");
                 return;
@@ -619,7 +624,8 @@ public partial class AutopilotHost : Node
             if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
             route.Observe(frame, config.Strategy);
             LegalAction? localAction = retained == null
-                ? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
+                ? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
+                    ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
                     ?? (config.LocalMechanicalActions ? LocalDecisionPolicy.Choose(frame) : null)
                 : null;
             if (localAction != null)
@@ -721,7 +727,7 @@ public partial class AutopilotHost : Node
                 route.Accept(frame, accepted);
                 game.UpdateMapRoute(route, config.Strategy);
             }
-            if (!game.TryExecuteCurrent(frame.Token, action.Id))
+            if (!game.TryExecuteCurrent(frame.Token, action.Id, retainedDecision?.KeepPotions == true))
             {
                 FinishEntry("局面已变化");
                 retained = null;
@@ -745,7 +751,8 @@ public partial class AutopilotHost : Node
             Record($"{frame.Scene} → {action.Label}；{reason}");
             if (requestFrame != null) CommitNavigation(requestFrame, decision);
             awaitingModel = false;
-            runExperience.RecordDecision(frame.Scene, action.Label, reason);
+            runExperience.RecordDecision(frame.Scene, action.Label,
+                frame.Scene == "NMapScreen" ? decision?.PlanReason ?? reason : reason);
             retryToken = null;
             retryCount = 0;
             lastActionToken = frame.Token;
@@ -921,6 +928,7 @@ public partial class AutopilotHost : Node
     public override void _ExitTree()
     {
         exiting = true;
+        ReleaseCombatSpeed();
         CancelConnectionTest();
         combat.PlayerCombatAction -= RecordPlayerCombatAction;
         journal?.Flush();

@@ -15,6 +15,7 @@ public sealed class RoutePlanner
     private JsonArray? map;
     private Dictionary<RouteStep, JsonObject> nodes = new();
     private RouteStep? current;
+    private LegalAction? ancientEntry;
     private int hp;
     private int maxHp;
     private bool restoredFileBackedUp;
@@ -51,6 +52,7 @@ public sealed class RoutePlanner
         maxHp = state["player"]?["maxHp"]?.GetValue<int>() ?? 1;
         current = ReadStep(state["currentMapPoint"]);
         PlanningRequired = false;
+        ancientEntry = null;
         if (frame.Scene != "NMapScreen" || state["context"]?["map"] is not JsonArray actualMap) return;
         var actualNodes = actualMap.OfType<JsonObject>().ToDictionary(n => ReadStep(n)!, n => n);
         string topology = Hash(JsonSerializer.Serialize(actualNodes.OrderBy(n => n.Key.Row).ThenBy(n => n.Key.Column)
@@ -61,6 +63,22 @@ public sealed class RoutePlanner
             map = (JsonArray)actualMap.DeepClone();
             nodes = actualNodes;
         }
+        // The game applies act healing inside the Ancient room. Wait for its rewards
+        // before planning, including saves made by a version that planned on row zero.
+        if (current == null && frame.Actions.Where(a => a.Kind == "travel").Take(2).ToArray() is [var entry]
+            && JsonSerializer.SerializeToNode(entry.Details) is JsonObject detail && detail["type"]?.ToString() == "Ancient"
+            && ReadStep(detail) is { Row: 0 } start && nodes.GetValueOrDefault(start)?["type"]?.ToString() == "Ancient")
+        {
+            ancientEntry = entry;
+            if (saved?.Key == key) saved = null;
+            Remaining = Array.Empty<RouteStep>();
+            options.Clear();
+            RouteOptions = Array.Empty<object>();
+            Summary = "先进入先古节点，领取奖励后规划本幕路线。";
+            return;
+        }
+        if (current is { Row: 0 } && saved?.Key == key && saved.Route[0] == current
+            && nodes.GetValueOrDefault(current)?["type"]?.ToString() == "Ancient") saved = null;
         if (saved?.Key != key || saved.MapHash != mapHash)
         { Require("首次进入本幕或地图连接发生变化", frame); return; }
         int index = current == null ? -1 : Array.FindIndex(saved.Route, p => p == current);
@@ -81,7 +99,9 @@ public sealed class RoutePlanner
         saved != null && saved.Key == runKey + ":" + act + ":" + Hash(strategy);
 
     public LegalAction? PlannedTravel(DecisionFrame frame)
-        => frame.Scene == "NMapScreen" && !PlanningRequired && Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
+        => frame.Scene != "NMapScreen" || PlanningRequired ? null
+            : ancientEntry != null ? frame.Actions.FirstOrDefault(a => a == ancientEntry)
+            : Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
 
     public void Accept(DecisionFrame frame, ModelDecision decision)
     {

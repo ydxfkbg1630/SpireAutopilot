@@ -2,6 +2,9 @@ using Godot;
 namespace SpireAutopilot;
 public partial class AutopilotPanel : CanvasLayer
 {
+    internal void SetForecast(string text) => monitor.SetForecast(text);
+    private CheckBox forecastBox=null!;
+    private CheckBox autoNextRun = null!;
     private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
     private CheckBox? advisorBox = null;
     private PanelContainer body=null!;
@@ -18,6 +21,7 @@ public partial class AutopilotPanel : CanvasLayer
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
     private OptionButton battleMethod = null!;
     private Label battleStatus = null!;
+    private OptionButton combatAnimationSpeed = null!;
     private SpinBox recentRounds=null!,petSize=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
@@ -53,7 +57,18 @@ public partial class AutopilotPanel : CanvasLayer
         var close = new Button { Text = "收起", TooltipText = "F8" };
         close.Pressed += body.Hide;
         header.AddChild(close);
-        status=Wrap("就绪");status.MaxLinesVisible=2;root.AddChild(status);
+        status = Wrap("就绪");
+        var statusArea = new ScrollContainer { Name = "SettingsStatus", HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        root.AddChild(statusArea);
+        statusArea.AddChild(status);
+        void FitStatus()
+        {
+            // Keep short status messages compact and make long diagnostics scrollable.
+            float limit = status.GetLineHeight() * 3 + status.GetThemeConstant("line_spacing") * 2;
+            statusArea.CustomMinimumSize = new(0, Mathf.Clamp(status.GetCombinedMinimumSize().Y, status.GetLineHeight(), limit));
+        }
+        status.MinimumSizeChanged += FitStatus;
+        FitStatus();
         var actions = new HBoxContainer();
         root.AddChild(actions);
         toggle = new Button { Text = "开始领航", TooltipText = "F9" };
@@ -68,13 +83,18 @@ public partial class AutopilotPanel : CanvasLayer
         UpdatePetButton();
         show.Pressed += ToggleMonitor;
         actions.AddChild(show);
-        tabs=new TabContainer{CustomMinimumSize=new(540,450),SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};root.AddChild(tabs);
+        tabs = new TabContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        root.AddChild(tabs);
         var live = Page("直播");
         var runModeRow = Row(live, "领航模式");
         navigationMode = Select(runModeRow, ["全自动", "顾问 · 手动操作"], config.AdvisorMode ? 1 : 0);
         var modeNote = Wrap("");
         modeNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(modeNote);
+        autoNextRun = Check(live, "自动开始下一局", config.AutoNextRun);
+        var nextRunNote = Wrap("单人标准、恐惧或闪电模式胜败后，沿用模式、角色和难度开新局。按 F9 可中止。");
+        nextRunNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+        live.AddChild(nextRunNote);
         void ModeChanged()
         {
             bool advisor = navigationMode.Selected == 1;
@@ -107,6 +127,10 @@ public partial class AutopilotPanel : CanvasLayer
         live.AddChild(battleStatus);
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
+        combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
+        var speedNote = Wrap("仅自动战斗时加速。暂停领航或切换到顾问模式时恢复原速。");
+        speedNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+        live.AddChild(speedNote);
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
         localActions = Check(live, "本地处理普通奖励与继续操作", config.LocalMechanicalActions);
         delay = Number(live, "动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
@@ -187,8 +211,10 @@ public partial class AutopilotPanel : CanvasLayer
         models.AddChild(experienceFolder);
 
         var guides = Page("策略");
+        forecastBox = Check(guides,"大肥鱼显示当前胜率预测",config.ShowForecast);
+        guides.AddChild(Wrap("基于 175 局历史记录，结合进阶、楼层、血量、金币和构筑变化在本机估算。恐惧模式样本为 23 局，六角色合并估算。"));
         guideBox = Check(guides,"参考高进阶构筑与路线统计",config.UseStrategyGuide);
-        guides.AddChild(Wrap("SpireNet v0.114.0 · 六角色 A10 共 6,000 局，另含故障机器人恐惧模式 1,000 局。按当前牌组与遗物匹配。"));
+        guides.AddChild(Wrap("Spire Codex 单人 A10 · 按角色比较卡牌、遗物与事件选项，参考 v0.115.0 和高胜率玩家数据。SpireNet 补充跳牌、构筑与路线统计。"));
         searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
         guides.AddChild(Wrap("向 Spire Codex 查询候选物品，模型也可点名补查持有物品。仅发送物品 ID，结果缓存 36 小时。"));
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -196,7 +222,7 @@ public partial class AutopilotPanel : CanvasLayer
 #endif
         guides.AddChild(new HSeparator());
         trickBox = Check(guides,"调皮模式 · 单人自动领航",config.MischiefMode);
-        guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。干预局单独记录，常规经验只学习自然对局。"));
+        guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。辅助局单独标记，复盘只提炼选牌协同和路线取舍。"));
         var advanced = Page("高级");
         persistentSession = Check(advanced, "持续会话（复用历史前缀）", config.PersistentSession);
         jsonMode = Check(advanced, "要求标准 JSON 决策", config.UseJsonMode);
@@ -236,7 +262,19 @@ public partial class AutopilotPanel : CanvasLayer
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         monitor.ShowMonitor();
         InitializeSupport();
-        VBoxContainer Page(string name){var scroll=new ScrollContainer{Name=name,HorizontalScrollMode=ScrollContainer.ScrollMode.Disabled};tabs.AddChild(scroll);var content=new VBoxContainer{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};content.AddThemeConstantOverride("separation",10);scroll.AddChild(content);return content;}
+        VBoxContainer Page(string name)
+        {
+            var scroll = new ScrollContainer { Name = name, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
+            tabs.AddChild(scroll);
+            var margin = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            margin.AddThemeConstantOverride("margin_right", 8);
+            margin.AddThemeConstantOverride("margin_bottom", 8);
+            scroll.AddChild(margin);
+            var content = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            content.AddThemeConstantOverride("separation", 10);
+            margin.AddChild(content);
+            return content;
+        }
     }
     private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
     internal void SetConnectionFeedback(string message, bool testing = false)
@@ -289,13 +327,13 @@ public partial class AutopilotPanel : CanvasLayer
     {
         var row = new HBoxContainer();
         parent.AddChild(row);
-        row.AddChild(new Label { Text = title, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        row.AddChild(Wrap(title));
         return row;
     }
     private static void Section(VBoxContainer parent, string title)
     {
         parent.AddChild(new HSeparator());
-        var caption = new Label { Text = title };
+        var caption = Wrap(title);
         caption.AddThemeColorOverride("font_color", AutopilotTheme.Model);
         caption.AddThemeFontSizeOverride("font_size", 15);
         parent.AddChild(caption);
@@ -308,9 +346,9 @@ public partial class AutopilotPanel : CanvasLayer
         row.AddChild(selector);
         return selector;
     }
-    private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(new Label{Text=title});var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
-    private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed};parent.AddChild(box);return box;}
-    private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=new HBoxContainer();parent.AddChild(row);row.AddChild(new Label{Text=title,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill});var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
+    private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(Wrap(title));var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
+    private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed,AutowrapMode=TextServer.AutowrapMode.WordSmart};parent.AddChild(box);return box;}
+    private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=Row(parent,title);var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
     public AutopilotConfig ReadConfig() => new()
     {
         BaseUrl = url.Text.Trim(),
@@ -318,6 +356,7 @@ public partial class AutopilotPanel : CanvasLayer
         Model = model.Text.Trim(),
         ApiMode = mode.Selected == 0 ? "Responses" : "ChatCompletions",
         AdvisorMode = navigationMode.Selected == 1,
+        AutoNextRun = autoNextRun.ButtonPressed,
         BattleMethod = (CombatMethod)battleMethod.Selected,
         RecentDecisionCount = (int)recentRounds.Value,
         PetSizePercent = (int)petSize.Value,
@@ -336,8 +375,9 @@ public partial class AutopilotPanel : CanvasLayer
         DecisionDelaySeconds = delay.Value,
         CardChoicePreviewSeconds = cardPreview.Value,
         AutoCombat = autoCombat.ButtonPressed,
+        CombatAnimationSpeed = combatAnimationSpeed.Selected + 1,
         ReflectAfterRun = reflectAfterRun.ButtonPressed,
-        UseRunExperience = useRunExperience.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,UseAdvisorStrategy=advisorBox?.ButtonPressed??false,MischiefMode=trickBox.ButtonPressed,
+        UseRunExperience = useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,UseAdvisorStrategy=advisorBox?.ButtonPressed??false,MischiefMode=trickBox.ButtonPressed,
         SolverMaxSpeed = maxSpeed.ButtonPressed,
         BroadcastMode = broadcast.ButtonPressed,
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,
@@ -366,7 +406,7 @@ public partial class AutopilotPanel : CanvasLayer
     }
     public void ToggleVisible(){if(body.Visible)body.Hide();else ShowPanel();}
     public void ShowPanel(){monitor.CloseMenu();if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;RefreshBattleStatus();FitSettings();body.Show();}
-    public void SetStatus(string text,bool running){if(status.Text!=text)status.Text=text;monitor.SetRunning(running);string label=running?"暂停领航":"开始领航";if(toggle.Text!=label)toggle.Text=label;}
+    public void SetStatus(string text,bool running){if(status.Text!=text){status.Text=text;status.GetParent<ScrollContainer>().ScrollVertical=0;}monitor.SetRunning(running);string label=running?"暂停领航":"开始领航";if(toggle.Text!=label)toggle.Text=label;}
     public void SetMonitorState(string text)=>monitor.SetPhase(text);
     public void SetPetMotion(string motion)=>monitor.SetPetMotion(motion);
     public void SetDecision(string text)=>monitor.SetCurrentDetails(text);
@@ -381,12 +421,15 @@ public partial class AutopilotPanel : CanvasLayer
     public void ToggleMonitor()=>monitor.ToggleMonitor();public void ShowMonitor()=>monitor.ShowMonitor();
     private void FitSettings()
     {
-        var viewport=GetViewport().GetVisibleRect().Size;
-        float overhead=Math.Max(150,body.GetCombinedMinimumSize().Y-tabs.GetCombinedMinimumSize().Y);
-        tabs.CustomMinimumSize=new Vector2(540,Mathf.Clamp(viewport.Y-overhead-45,200,450));
-        float height=Math.Min(viewport.Y-32,Math.Max(420,body.GetCombinedMinimumSize().Y));
-        body.Size=new Vector2(580,height);
-        body.Position=new Vector2(Math.Max(12,Math.Min(30,viewport.X-body.Size.X-12)),Math.Max(16,Math.Min(105,viewport.Y-height-16)));
+        var viewport = GetViewport().GetVisibleRect().Size;
+        if (viewport.X <= 0 || viewport.Y <= 0) return;
+        var available = (viewport - new Vector2(24, 24)).Max(Vector2.One);
+        // Reflow pages at normal window sizes. Scale only below the width of the action bar.
+        var scale = Math.Min(1f, Math.Min(available.X / 416f, available.Y / 364f));
+        body.Scale = Vector2.One * scale;
+        body.Size = (available / scale).Min(new Vector2(612, 662)).Floor();
+        var room = viewport - body.Size * scale;
+        body.Position = new Vector2(Mathf.Clamp(room.X - 12, 12, 30), Mathf.Clamp(room.Y - 12, 12, 105));
     }
     public override void _ExitTree(){if(body!=null&&GetViewport() is {} viewport){viewport.SizeChanged-=FitSettings;viewport.SizeChanged-=FitChat;}}
 }

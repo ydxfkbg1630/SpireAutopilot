@@ -2,30 +2,31 @@ using System.Text.Json;
 
 namespace SpireAutopilot;
 
-internal sealed record UpgradePlan(RestOption? Option, IReadOnlyList<UpgradeCard> Cards, string? CancelActionId)
+internal sealed record UpgradePlan(RestOption? Option, IReadOnlyList<UpgradeCard> Cards, string? CancelActionId, string Operation = "升级")
 {
     internal const string ActionId = "upgrade-plan";
     internal bool OpensUpgrade => Option?.OpensUpgrade == true;
     internal string Scope => Cards.Count > 0 ? "upgrade:cards" : Option is { } option
         ? "rest:" + option.OptionId : "upgrade:skip";
-    internal string Label => Cards.Count > 0 ? "升级 " + string.Join("、", Cards.Select(card => card.Name))
-        : Option?.Name ?? "跳过升级";
+    internal string Label => Cards.Count > 0 ? Operation + " " + string.Join("、", Cards.Select(card => card.Name))
+        : Option?.Name ?? "跳过" + Operation;
 
     internal static DecisionFrame Prepare(DecisionFrame frame) => frame with
     {
         ResponseInstructions = """
-            Plan this whole native upgrade flow in one response. Return {"actionId":"upgrade-plan","reason":"brief reason in the player's language","upgradePlan":{"restActionId":null,"cardKeys":[]}}.
-            At a rest site, use one exact restActionId from context.restOptions. Compare recovery and other actions with upgrading. If the selected option opensUpgrade, give the exact requiredCount of distinct cardKeys from context.candidates. Any other rest action uses an empty cardKeys array.
-            In the upgrade overlay, use restActionId null and give the exact requiredCount of distinct cardKeys from context.candidates, including all context.selectedCardKeys. Use an empty array to cancel only when context.cancelActionId is supplied and no cards are already selected.
-            Each candidate's deckIndex is its zero-based position in player.deck. Compare native description, upgradeDescription and costs, along with health, relics and the next map steps. The game handles the native selection and confirmation.
+            Plan the entire operation in ONE response. upgradePlan is the shared format for all deck operations. Return {"actionId":"upgrade-plan","reason":"brief reason in the player's language","upgradePlan":{"restActionId":null,"cardKeys":[]}}.
+            At a rest site, spend the available campfire action before leaving. Choose one exact restActionId from context.restOptions. Prioritize recovery when health and upcoming fights make survival risky, otherwise compare impactful upgrades and other useful actions. If the selected option opensUpgrade, give the exact requiredCount of distinct cardKeys from context.candidates. Any other rest action uses an empty cardKeys array.
+            In a deck picker follow context.operation and context.prompt. Use restActionId null. Return ALL targets together in order, minimumCount through requiredCount distinct cardKeys from context.candidates, including all selectedCardKeys. For a fixed count give exactly requiredCount. Empty is legal only for an optional selection or explicit cancel with no prior picks.
+            Evaluate the resulting deck as a whole. Remove weak cards, transform expendable cards, match enchantment effects in context.enchantment to their best recipients, or compare upgrade gains according to the actual operation. Identical names have separate keys.
+            For deckIndex -1, read the offered card from candidate.offer and choose the strongest combination for this deck according to the prompt. Otherwise deckIndex is the zero-based position in player.deck. Compare native description, upgradeDescription and costs, along with health, relics and the next map steps. The game handles the native selection and confirmation.
             """,
         PlanProperty = "upgradePlan",
-        Actions = [new LegalAction(ActionId, "规划整次升级", "upgrade_plan")]
+        Actions = [new LegalAction(ActionId, "规划整组选牌与确认", "upgrade_plan")]
     };
 
     internal static UpgradePlan Parse(UpgradeSnapshot snapshot, ModelDecision decision)
     {
-        static ModelProtocolException Invalid() => new("升级计划需要使用当前休息选项与可升级卡牌。");
+        static ModelProtocolException Invalid() => new("请按本次可选范围和数量提交整组目标。");
         if (decision.Plan is not { ValueKind: JsonValueKind.Object } plan ||
             !plan.TryGetProperty("restActionId", out var restId) ||
             !plan.TryGetProperty("cardKeys", out var keys) || keys.ValueKind != JsonValueKind.Array ||
@@ -50,13 +51,13 @@ internal sealed record UpgradePlan(RestOption? Option, IReadOnlyList<UpgradeCard
         if (option is { OpensUpgrade: false })
         {
             if (picked.Count != 0) throw Invalid();
-            return new UpgradePlan(option, picked, null);
+            return new UpgradePlan(option, picked, null, snapshot.Operation);
         }
         if (option == null && picked.Count == 0 && snapshot.SelectedCardKeys.Count == 0 &&
             snapshot.CancelActionId is { } cancel)
-            return new UpgradePlan(null, picked, cancel);
-        if (picked.Count == 0 || picked.Count != snapshot.RequiredCount || !snapshot.SelectedCardKeys.All(seen.Contains))
+            return new UpgradePlan(null, picked, cancel, snapshot.Operation);
+        if (picked.Count < snapshot.MinimumCount || picked.Count > snapshot.RequiredCount || !snapshot.SelectedCardKeys.All(seen.Contains))
             throw Invalid();
-        return new UpgradePlan(option, picked, null);
+        return new UpgradePlan(option, picked, null, snapshot.Operation);
     }
 }

@@ -15,10 +15,10 @@ public partial class AutopilotHost
 
     private async Task DecideUpgradeAsync(DecisionFrame frame, UpgradeSnapshot snapshot, long ownerGeneration, CancellationToken token)
     {
-        BeginModelDecision(frame.Scene, frame.Token, "比较升级效果，规划完整步骤");
+        BeginModelDecision(frame.Scene, frame.Token, snapshot.AtRestSite ? "规划休息点操作" : $"一次规划整组{snapshot.Operation}目标");
         DecisionFrame fresh;
         UpgradePlan plan;
-        var request = await PrepareNavigation(UpgradePlan.Prepare(frame), token);
+        var request = await PrepareNavigation(UpgradePlan.Prepare(frame), token, frame.Scene == "NSimpleCardSelectScreen" ? frame : null);
         var decision = await provider.DecideAsync(config, request, token);
         try
         {
@@ -51,17 +51,17 @@ public partial class AutopilotHost
         {
             if (!RunUpgradeAction(frame, first, active.Reason))
             {
-                ReplanUpgrade("局面已更新，重新读取升级选项");
+                ReplanUpgrade("局面已更新，重新读取可选项");
                 return;
             }
             if (plan.CancelActionId != null)
             {
-                FinishEntry("已跳过升级");
+                FinishEntry("已跳过" + plan.Operation);
                 return;
             }
         }
         approvedUpgrade = active;
-        panel.SetMonitorState("执行升级计划");
+        panel.SetMonitorState("执行整组计划");
         nextPoll = clock + .12;
     }
 
@@ -91,7 +91,7 @@ public partial class AutopilotHost
             return true;
         }
 
-        bool upgraded = active.Confirmed && game.UpgradeLevelsIncreased(active.Plan.Cards);
+        bool upgraded = active.Plan.Operation == "升级" && active.Confirmed && game.UpgradeLevelsIncreased(active.Plan.Cards);
         if (active.Rest != null && active.Rest == rest && frame.Scene == "NRestSiteRoom")
         {
             if (active.Plan.OpensUpgrade && !upgraded && current == null &&
@@ -108,18 +108,18 @@ public partial class AutopilotHost
         }
 
         approvedUpgrade = null;
-        FinishEntry(upgraded ? "升级完成" : active.Rest != null ? "休息点选项已执行" : "重新读取当前选项");
+        FinishEntry(upgraded ? "升级完成" : active.Rest != null ? "休息点选项已执行" : active.Confirmed || active.Selected.Count == active.Plan.Cards.Count ? active.Plan.Operation + "已提交" : "重新读取当前选项");
         return false;
     }
 
     private void AdvanceUpgradeSelection(DecisionFrame frame, UpgradeSnapshot current, ApprovedUpgrade active)
     {
         if (active.Confirmed) return;
-        if (!active.Selected.SetEquals(current.SelectedCardKeys) || active.Plan.Cards.Count != current.RequiredCount ||
+        if (!active.Selected.SetEquals(current.SelectedCardKeys) || active.Plan.Cards.Count < current.MinimumCount || active.Plan.Cards.Count > current.RequiredCount ||
             !active.Plan.Cards.All(target => current.Candidates.Any(card =>
                 card.CardKey == target.CardKey && card.UpgradeLevel == target.UpgradeLevel)))
         {
-            ReplanUpgrade("升级目标已更新，按当前牌组重新规划");
+            ReplanUpgrade("选牌目标已更新，按当前牌组重新规划");
             return;
         }
         var next = active.Plan.Cards.FirstOrDefault(card => !active.Selected.Contains(card.CardKey));
@@ -128,12 +128,15 @@ public partial class AutopilotHost
             var pick = frame.Actions.FirstOrDefault(action =>
                 action.Details is ShopCardChoice { selected: false } choice && choice.cardKey == next.CardKey);
             if (pick == null)
-                ReplanUpgrade("升级目标已变化，按当前选牌重新规划");
+                ReplanUpgrade("选牌目标已变化，按当前选牌重新规划");
             else if (RunUpgradeAction(frame, pick.Id, active.Reason))
                 active.Selected.Add(next.CardKey);
         }
-        else if (current.Preview && frame.Actions.FirstOrDefault(action => action.Kind == "confirm") is { } confirm)
-            active.Confirmed = RunUpgradeAction(frame, confirm.Id, active.Reason);
+        else if (frame.Actions.FirstOrDefault(action => action.Kind == "confirm") is { } confirm)
+        {
+            // Flexible counts can require both a grid confirmation and a preview confirmation.
+            if (RunUpgradeAction(frame, confirm.Id, active.Reason)) active.Confirmed = current.Preview;
+        }
     }
 
     private bool RunUpgradeAction(DecisionFrame frame, string actionId, string reason)
@@ -147,7 +150,7 @@ public partial class AutopilotHost
         nextPoll = clock + .12;
         panel.SetMonitorState(Redact(action.Label));
         SetStatus(action.Label);
-        Record($"升级计划 → {action.Label}");
+        Record($"整组计划 → {action.Label}");
         return true;
     }
 }

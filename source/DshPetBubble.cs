@@ -12,6 +12,27 @@ public partial class DshPetBubble : HBoxContainer
     private static readonly Color BubbleNote = new("#4e5055");
     private static readonly Color BubbleMeta = new("#57514a");
     private DshPetPortrait portrait = null!;
+    private ScrollContainer reader = null!;
+    private VBoxContainer lines = null!;
+    internal event Action? LayoutChanged;
+
+    internal void FitSpeech(float height)
+    {
+        float content = lines.GetCombinedMinimumSize().Y;
+        float limit = Math.Max(36, Math.Min(290, height * .34f - (forecastLabel.Visible ? forecastLabel.GetCombinedMinimumSize().Y + 5 : 0)));
+        var target = new Vector2(0, Math.Min(content, limit));
+        if (reader.CustomMinimumSize != target) reader.CustomMinimumSize = target;
+        reader.MouseFilter = content > limit ? MouseFilterEnum.Stop : MouseFilterEnum.Ignore;
+    }
+
+    private Label forecastLabel = null!;
+    internal void SetForecast(string text)
+    {
+        EnsureBuilt();
+        if (forecastLabel.Text == text) return;
+        SetLine(forecastLabel, text);
+        LayoutChanged?.Invoke();
+    }
     private Label phaseLabel = null!, decisionLabel = null!, reasonLabel = null!, statusLabel = null!;
 
     public override void _Ready() => EnsureBuilt();
@@ -20,6 +41,7 @@ public partial class DshPetBubble : HBoxContainer
     {
         EnsureBuilt();
         portrait.SelectMotion(motion);
+        if (phaseLabel.Text != phase || decisionLabel.Text != decision) reader.ScrollVertical = 0;
         SetLine(phaseLabel, phase);
         SetLine(decisionLabel, decision);
         SetLine(reasonLabel, reason);
@@ -37,7 +59,7 @@ public partial class DshPetBubble : HBoxContainer
         {
             Name = "PetPortrait",
             CustomMinimumSize = new Vector2(BaseSide, BaseSide),
-            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin,
             MouseFilter = MouseFilterEnum.Ignore,
             TextureFilter = TextureFilterEnum.Linear
         };
@@ -59,22 +81,36 @@ public partial class DshPetBubble : HBoxContainer
         bubble.Draw += () =>
         {
             bubble.DrawStyleBox(shape, new Rect2(Vector2.Zero, bubble.Size));
-            float y = bubble.Size.Y * .5f;
+            float y = Math.Min(bubble.Size.Y, portrait.CustomMinimumSize.Y) * .5f;
             Vector2[] tail = [new(1, y - 4), new(-7, y + 2), new(1, y + 5)];
             bubble.DrawColoredPolygon(tail, BubbleFill);
             bubble.DrawPolyline(tail, BubbleEdge, 1, true);
         };
         AddChild(bubble);
-        var lines = new VBoxContainer { Name = "PetSpeechLines", MouseFilter = MouseFilterEnum.Ignore };
-        lines.AddThemeConstantOverride("separation", 3);
-        bubble.AddChild(lines);
+        reader = new ScrollContainer { Name = "PetReader", HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto, MouseFilter = MouseFilterEnum.Ignore };
+        var body = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        bubble.AddChild(body);
+        body.AddThemeConstantOverride("separation", 5);
+        forecastLabel = Line(body, "PetForecast", 20, new Color("#fff4d3"));
+        forecastLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        var badge = new StyleBoxFlat { BgColor = new Color("#174b50"), CornerDetail = 5 };
+        badge.SetCornerRadiusAll(6);
+        badge.SetContentMarginAll(3);
+        forecastLabel.AddThemeStyleboxOverride("normal", badge);
+        body.AddChild(reader);
+        lines = new VBoxContainer { Name = "PetSpeechLines", MouseFilter = MouseFilterEnum.Ignore };
+        lines.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        lines.AddThemeConstantOverride("separation", 5);
+        reader.AddChild(lines);
+        lines.MinimumSizeChanged += () => LayoutChanged?.Invoke();
         phaseLabel = Line(lines, "PetPhase", 14, BubbleTitle);
         decisionLabel = Line(lines, "PetDecision", 18, BubbleInk);
         reasonLabel = Line(lines, "PetReason", 15, BubbleNote);
         statusLabel = Line(lines, "PetStatus", 13, BubbleMeta);
     }
 
-    private static Label Line(VBoxContainer parent, string name, int size, Color color)
+    private static Label Line(BoxContainer parent, string name, int size, Color color)
     {
         var label = new Label
         {
@@ -84,6 +120,7 @@ public partial class DshPetBubble : HBoxContainer
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
+        label.AddThemeConstantOverride("line_spacing", 2);
         label.AddThemeFontSizeOverride("font_size", size);
         label.AddThemeColorOverride("font_color", color);
         parent.AddChild(label);

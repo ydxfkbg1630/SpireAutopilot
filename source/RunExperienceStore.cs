@@ -326,6 +326,19 @@ public sealed class RunExperienceStore
         var compact = CompactSnapshot(outcome);
         if (outcome is not JsonObject source) return compact;
         if (source["result"] is JsonValue result) compact["result"] = Clean(result.ToString(), 40);
+        if (source["assisted"] is JsonValue assisted) compact["assisted"] = assisted.DeepClone();
+        if (source["history"] is JsonArray acts)
+        {
+            var history = new JsonArray();
+            foreach (var act in acts.OfType<JsonObject>().Take(8))
+            {
+                var rewards = new JsonArray();
+                if (act["rewards"] is JsonArray offers)
+                    foreach (var row in offers.Take(48)) rewards.Add(Clean(row?.ToString(), 180));
+                history.Add(new JsonObject { ["act"] = history.Count + 1, ["route"] = Clean(act["route"]?.ToString(), 1200), ["rewards"] = rewards });
+            }
+            compact["history"] = history;
+        }
         if (source["finalState"] is JsonObject state) compact["finalState"] = CompactSnapshot(state);
         return compact;
     }
