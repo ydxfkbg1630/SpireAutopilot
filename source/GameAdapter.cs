@@ -87,6 +87,7 @@ public sealed partial class GameAdapter
         CurrentShop = null;
         SelectedShopCard = null;
         CurrentUpgrade = null;
+        ToyScreen = 0;
         dispatch.Clear();
         actions.Clear();
         selectionWaiting = false;

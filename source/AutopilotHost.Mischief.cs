@@ -183,7 +183,12 @@ public partial class AutopilotHost
                     applied = player.Gold - before;
                     break;
                 case Trick.Rescue when target is { IsAlive: true }:
+                    var manager = CombatManager.Instance;
+                    var battle = manager.DebugOnlyGetState();
                     await CreatureCmd.Kill(target, force: true);
+                    // Match KillConsoleCmd: direct kills bypass the action queue's victory check.
+                    if (battle != null && manager.IsInProgress && ReferenceEquals(manager.DebugOnlyGetState(), battle))
+                        await manager.CheckWinCondition();
                     applied = target.IsDead ? 1 : 0;
                     break;
             }

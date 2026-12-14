@@ -288,6 +288,7 @@ public partial class AutopilotHost : Node
         ResetAdvice();
         CancelApprovedShop();
         CancelApprovedUpgrade();
+        toyOrder = null;
         combat.SetAutomaticDeploymentAllowed(false);
         game.ClearPendingReward();
         game.StopObservingPlayerChoice();
@@ -618,6 +619,28 @@ public partial class AutopilotHost : Node
             {
                 if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
                 return;
+            }
+            if (game.ToyScreen != 0)
+            {
+                var offers = frame.Actions.Where(a => a.Kind == "reward").ToArray();
+                if (offers.Length == 0) return;
+                if (toyOrder is { } plan && plan.Screen == game.ToyScreen && offers.All(a => plan.Ids.Contains(a.Id)))
+                {
+                    ApplyToyOrder(frame, plan);
+                    return;
+                }
+                if (offers.Length == 1)
+                {
+                    ApplyToyOrder(frame, new ToyOrder(game.ToyScreen, [offers[0].Id], "领取最后一件蜡制遗物"));
+                    return;
+                }
+                if (modelConfigured)
+                {
+                    if (config.AdvisorMode) WatchPendingAdvice(frame, requestToken, cts);
+                    awaitingModel = true;
+                    await DecideToyOrder(frame, offers, game.ToyScreen, requestGeneration, cts.Token);
+                    return;
+                }
             }
             if (TryMischiefRoom(frame)) return;
             if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;

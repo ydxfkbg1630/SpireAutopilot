@@ -76,7 +76,7 @@ public sealed class ProviderClient : IDisposable
         var fullStableInput = JsonSerializer.Serialize(new { strategy, stableContext = frame.FullStableContext ?? frame.StableContext }, JsonOptions);
         // Structured-output services validate the actual user input, including server-side continuation turns.
         // Only the current turn owns its plan schema. Keep the navigation prefix identical across rooms.
-        bool navigationPlan = frame.PlanProperty is "shopPlan" or "upgradePlan";
+        bool navigationPlan = frame.PlanProperty is "shopPlan" or "upgradePlan" or "toyPlan";
         string EncodeTurn(object state) => navigationPlan
             ? JsonSerializer.Serialize(new { frame.Scene, State = state, frame.Actions, task = frame.ResponseInstructions, responseFormat = "Return JSON." }, JsonOptions)
             : config.UseJsonMode

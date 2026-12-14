@@ -14,6 +14,7 @@ public sealed partial class GameAdapter
     private sealed record PotionReplacement(ulong Screen, ulong Button, Task Discard);
     private PotionReplacement? replacement;
     private ulong rewardScreenId;
+    internal ulong ToyScreen { get; private set; }
     private readonly HashSet<string> keptPotions = new();
     private readonly List<(string Key, object? Item)> pendingPotions = new();
     private bool openedRewardCards;
@@ -115,6 +116,17 @@ public sealed partial class GameAdapter
                     openedRewardCards = reward is CardReward;
                     Click(button);
                 });
+            }
+        }
+        // Toy Box creates independent wax rewards. Wait for every remaining button to be actionable.
+        if (buttons.Length > 0 && buttons.All(b => b.Reward is RelicReward { Relic.IsWax: true }
+            && ExclusiveGroup(b, screen) == null))
+        {
+            ToyScreen = rewardScreenId;
+            if (buttons.Any(b => !Enabled(b)))
+            {
+                selectionWaiting = true;
+                Status = "等待蜡制遗物就绪";
             }
         }
         AddProgressButtons(screen, settled > 0 && settled == buttons.Length);
