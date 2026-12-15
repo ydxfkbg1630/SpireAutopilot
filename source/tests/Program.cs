@@ -22,6 +22,41 @@ DecisionFrame Frame() => new("token-123", "Map", new { hp = 30 }, new[] { new Le
 HttpResponseMessage JsonResponse(object value) => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 HttpResponseMessage Chat(string text) => JsonResponse(new { choices = new[] { new { message = new { content = text } } } });
 
+await Test("fault summaries preserve protocol stage and status within RSA OAEP capacity and exclude private fields", () =>
+{
+    const string secret = "secretToken123";
+    string diagnostic = $"https://example.test/{secret} sk-{secret} private dialog";
+    foreach (string stage in new[] { "outer_response", "model_content", secret })
+    {
+        var ex = new ProviderFormatException(stage, diagnostic) { HttpStatusCode = 200 };
+        var summary = FaultReport.Create(secret, ex, secret);
+        Check(!summary.Contains(secret) && !summary.Contains("private") && !summary.Contains("example.test"), "diagnostic leaked");
+        using var json = JsonDocument.Parse(summary);
+        var data = json.RootElement;
+        Check(data.GetProperty("stage").GetString() == (stage == secret ? "unknown" : stage)
+            && data.GetProperty("http").GetInt32() == 200 && data.GetProperty("reason").GetString() == "invalid_json", "stage or status");
+    }
+    var failure = FaultReport.Create("connection", new ProviderTransientException(diagnostic, 429), "NChooseABundleSelectionScreen");
+    using var status = JsonDocument.Parse(failure);
+    Check(status.RootElement.GetProperty("http").GetInt32() == 429 && !failure.Contains(secret), "transient status");
+    Check(Encoding.UTF8.GetByteCount(failure) <= 318, "RSA-3072 OAEP-SHA256 capacity");
+    return Task.CompletedTask;
+});
+
+await Test("invalid action diagnostics use a fixed reason and preserve scene without the action value", () =>
+{
+    try { ProviderClient.ParseDecision("""{"actionId":"privateAction"}""", Frame().Actions); }
+    catch (ModelProtocolException ex)
+    {
+        var report = FaultReport.Create("model", ex, "NMapScreen");
+        using var json = JsonDocument.Parse(report);
+        Check(json.RootElement.GetProperty("reason").GetString() == "invalid_action"
+            && json.RootElement.GetProperty("scene").GetString() == "NMapScreen" && !report.Contains("privateAction"), report);
+        return Task.CompletedTask;
+    }
+    throw new Exception("Invalid action accepted");
+});
+
 await Test("pilot chat exact questions use the current native snapshot", () =>
 {
     var current = ChatContext.Snapshot(new { TotalFloor = 5, controls = new[] { 12 }, player = new
@@ -722,6 +757,50 @@ await Test("response body interruption is retryable and leaves session intact", 
     await Throws<ProviderTransientException>(() => client.DecideAsync(Config(), Frame(), CancellationToken.None));
 });
 
+await Test("unique first step binds the complete native route", async () =>
+{
+    var frame = Frame() with { State = new { mapPlanningRequired = true, routeOptions = new[] { new { id="r1", firstActionId="map:1" }, new { id="r2", firstActionId="map:2" } } } };
+    using var http = new HttpClient(new FakeHandler((_,_) => Task.FromResult(Chat("""{"action_id":"map:1"}"""))));
+    using var client = new ProviderClient(http);
+    Check((await client.DecideAsync(Config(),frame,default)).RouteOptionId == "r1", "deduced route");
+});
+await Test("Responses schema negotiation preserves gateway protocol and caches format", async () =>
+{
+    var cfg = Config(); cfg.ApiMode="Responses"; cfg.Model="format-test";
+    var frame = Frame() with { State = new { mapPlanningRequired=true, routeOptions=new[] { new { id="r1", firstActionId="map:1" } } } };
+    int calls=0;
+    using var http = new HttpClient(new FakeHandler(async (request,ct) => {
+        Check(request.RequestUri!.AbsolutePath.EndsWith("/responses"),"protocol preserved");
+        using var body=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var format=body.RootElement.GetProperty("text").GetProperty("format");
+        if(++calls==1){
+            Check(format.GetProperty("strict").GetBoolean() && format.GetProperty("schema").GetProperty("properties").GetProperty("routeOptionId").GetProperty("enum")[0].GetString()=="r1","strict allowed IDs");
+            return new HttpResponseMessage(HttpStatusCode.BadRequest){Content=new StringContent("""{"error":{"message":"json_schema is not supported"}}""", Encoding.UTF8,"application/json")};
+        }
+        Check(format.GetProperty("type").GetString()=="json_object","compatible JSON");
+        return JsonResponse(new {output_text="""{"decision":{"route_id":"r1"}}"""});
+    }));
+    using var client = new ProviderClient(http);
+    for(int i=0;i<2;i++)Check((await client.DecideAsync(cfg,frame,default)).ActionId=="map:1","mapped");
+    Check(calls==3,"cache format");
+});
+await Test("map path and ID must agree even with nested trailing commas", async () =>
+{
+    var frame = Frame() with { State = new { mapPlanningRequired=true, routeOptions=new[] { new { id="r1", firstActionId="map:1", path=new[]{new[]{1,2}} } } } };
+    int call = 0;
+    using var http = new HttpClient(new FakeHandler((_,_) => Task.FromResult(Chat(++call == 1
+        ? """{"routeOptionId":"r1","routePlan":[[1,3]]}""" : """{"routeOptionId":"r1","routePlan":[[1,2],]}"""))));
+    using var client = new ProviderClient(http);
+    await Throws<ModelProtocolException>(() => client.DecideAsync(Config(),frame,default));
+    Check((await client.DecideAsync(Config(),frame,default)).RouteOptionId == "r1", "consistent path");
+});
+await Test("route ID conflicts and duplicate aliases fail with HTTP evidence",async()=>{
+    var frame=Frame() with {State=new {mapPlanningRequired=true,routeOptions=new[] {new {id="r1",firstActionId="map:1"}}}};
+    foreach(var reply in new[]{"""{"routeOptionId":"r1","actionId":"map:2"}""","""{"routeOptionId":"r1","route_id":"r1"}""","""{"actionId":"map:1","routeOptionId":"invented"}"""}){
+        using var http = new HttpClient(new FakeHandler((_,_)=>Task.FromResult(Chat(reply))));using var client=new ProviderClient(http);
+        try{await client.DecideAsync(Config(),frame,default);throw new Exception("conflict accepted");}catch(ModelProtocolException ex){Check(ex.HttpStatusCode==200,"response status");}
+    }
+});
 await Test("map planning requires the model selected full route before session commit", async () =>
 {
     int call = 0; var counts = new List<int>();
@@ -730,10 +809,11 @@ await Test("map planning requires the model selected full route before session c
         using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
         counts.Add(body.RootElement.GetProperty("messages").GetArrayLength());
         Check(body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!.Contains("routeOptionId"), "map reply contract in instructions");
+        if (call == 1) Check(body.RootElement.GetRawText().Contains("ambiguous"), "targeted repair");
         return Chat(++call == 1 ? "{\"actionId\":\"map:1\"}" : "{\"actionId\":\"map:1\",\"routeOptionId\":\"route-001\"}");
     }));
     using var client = new ProviderClient(http);
-    var frame = Frame() with { State = new { mapPlanningRequired = true, routeOptions = new[] { new { id = "route-001", firstActionId = "map:1" } } } };
+    var frame = Frame() with { State = new { mapPlanningRequired = true, routeOptions = new[] { new { id = "route-001", firstActionId = "map:1" }, new { id = "route-002", firstActionId = "map:1" } } } };
     await Throws<ModelProtocolException>(() => client.DecideAsync(Config(), frame, CancellationToken.None));
     Check((await client.DecideAsync(Config(), frame, CancellationToken.None)).RouteOptionId == "route-001", "model owns complete route choice");
     Check(counts.SequenceEqual(new[] { 3, 3 }), "incomplete map proposal stays outside session");

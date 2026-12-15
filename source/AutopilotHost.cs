@@ -544,12 +544,12 @@ public partial class AutopilotHost : Node
         using var cts = new CancellationTokenSource();
         connectionTest = cts;
         var candidate = panel.ReadConfig();
-        panel.SetConnectionFeedback("正在测试模型连接…", testing: true);
+        panel.SetConnectionFeedback("正在检测协议、系统指令与两步路线…", testing: true);
         try
         {
             string result = await provider.TestAsync(candidate, cts.Token);
             if (ReferenceEquals(connectionTest, cts) && !exiting)
-                panel.SetConnectionFeedback(result + "。点击「保存设置」应用当前配置。");
+                panel.SetConnectionFeedback(result + "\n点击「保存设置」应用当前配置。");
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -558,7 +558,7 @@ public partial class AutopilotHost : Node
             {
                 string message = string.IsNullOrEmpty(candidate.ApiKey) ? ex.Message
                     : ex.Message.Replace(candidate.ApiKey, "[密钥已隐藏]", StringComparison.Ordinal);
-                panel.SetConnectionFeedback("连接测试：" + Redact(message));
+                panel.SetConnectionFeedback("兼容性检测 · " + Redact(message));
                 panel.ReportFault("connection", ex);
             }
         }

@@ -162,7 +162,7 @@ public partial class AutopilotPanel : CanvasLayer
             connection.Visible = !connection.Visible;
             connectionToggle.Text = connection.Visible ? "收起连接设置" : "展开连接设置";
         };
-        testButton = new Button { Text = "测试连接" };
+        testButton = new Button { Text = "测试连接与兼容性", TooltipText = "用一条模拟路线检测模型指令、JSON 和多步决策。按服务商规则计费。" };
         testButton.Pressed += async () => await test();
         models.AddChild(testButton);
         connectionFeedback = Wrap(config.CredentialNotice ?? "");
@@ -282,6 +282,7 @@ public partial class AutopilotPanel : CanvasLayer
         connectionFeedback.Text = message;
         connectionFeedback.Visible = message.Length > 0;
         testButton.Disabled = testing;
+        testButton.Text = testing ? "检测中…" : "测试连接与兼容性";
     }
 
     internal void AcceptSavedConfig(AutopilotConfig saved)
