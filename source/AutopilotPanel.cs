@@ -368,6 +368,8 @@ public partial class AutopilotPanel : CanvasLayer
 #if !SPIRE_AUTOPILOT_WORKSHOP
         UseClaudeCode = claudeCode.ButtonPressed,
         SolverWorkerLimit = (int)workerLimit.Value,
+#else
+        SolverWorkerLimit = initial.SolverWorkerLimit,
 #endif
         PersistentSession = persistentSession.ButtonPressed,
         SessionMaxTurns = (int)sessionTurns.Value,
@@ -381,7 +383,12 @@ public partial class AutopilotPanel : CanvasLayer
         AutoCombat = autoCombat.ButtonPressed,
         CombatAnimationSpeed = combatAnimationSpeed.Selected + 1,
         ReflectAfterRun = reflectAfterRun.ButtonPressed,
-        UseRunExperience = useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,UseAdvisorStrategy=advisorBox?.ButtonPressed??false,MischiefMode=trickBox.ButtonPressed,
+        UseRunExperience = useRunExperience.ButtonPressed,
+        ShowForecast = forecastBox.ButtonPressed,
+        UseStrategyGuide = guideBox.ButtonPressed,
+        SearchStrategy = searchBox.ButtonPressed,
+        UseAdvisorStrategy = advisorBox?.ButtonPressed ?? initial.UseAdvisorStrategy,
+        MischiefMode = trickBox.ButtonPressed,
         SolverMaxSpeed = maxSpeed.ButtonPressed,
         BroadcastMode = broadcast.ButtonPressed,
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,

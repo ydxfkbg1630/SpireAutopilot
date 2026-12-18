@@ -16,7 +16,7 @@ public sealed class AutopilotConfig
     public string Model { get; set; } = "";
     public string ApiMode { get; set; } = "Responses";
 #if SPIRE_AUTOPILOT_WORKSHOP
-    [JsonIgnore] public bool UseClaudeCode { get => false; set { } }
+    public bool UseClaudeCode { get => false; set { } }
 #else
     public bool UseClaudeCode { get; set; }
 #endif
