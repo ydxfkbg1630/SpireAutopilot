@@ -27,6 +27,7 @@ public partial class AutopilotHost : Node
     private ApiCombatSession apiCombat = null!;
     private readonly DecisionContext decisionContext = new();
     private RoutePlanner route = null!;
+    private long countedOutputTokens;
     private long countedPromptTokens;
     private long countedCachedTokens;
     private int countedRequests;
@@ -64,7 +65,7 @@ public partial class AutopilotHost : Node
     private async Task<DecisionFrame> PrepareNavigation(DecisionFrame frame, CancellationToken token, DecisionFrame? guideFrame = null)
     {
         string reference = "";
-        try { reference = await StrategyGuide.ReadAsync(guideFrame ?? frame, config, requestedStudy.Run == game.RunIdentity ? requestedStudy.Id : null, token, route.RouteOptions); }
+        try { reference = await StrategyGuide.ReadAsync(guideFrame ?? frame, config, requestedStudy.Run == game.RunIdentity ? requestedStudy.Id : null, token); }
         catch (Exception e) when (e is not OperationCanceledException) { GD.PrintErr("[SpireAutopilot] Strategy: " + e.GetType().Name); }
         token.ThrowIfCancellationRequested();
         decisionContext.StrategyReference = reference;
@@ -621,6 +622,7 @@ public partial class AutopilotHost : Node
             LegalAction? localAction = retained == null
                 ? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
+                    ?? (frame.Scene == "NSimpleCardsViewScreen" ? LocalDecisionPolicy.Choose(frame) : null)
                     ?? (config.LocalMechanicalActions ? LocalDecisionPolicy.Choose(frame) : null)
                 : null;
             if (localAction != null)
@@ -818,7 +820,7 @@ public partial class AutopilotHost : Node
 
     private static bool SameDecisionSettings(AutopilotConfig a, AutopilotConfig b) =>
         a.BaseUrl == b.BaseUrl && a.ApiKey == b.ApiKey && a.Model == b.Model && a.Strategy == b.Strategy &&
-        a.ApiMode == b.ApiMode && a.ThinkingEnabled == b.ThinkingEnabled && a.UseClaudeCode == b.UseClaudeCode &&
+        a.ApiMode == b.ApiMode && a.ThinkingEnabled == b.ThinkingEnabled && a.DeepSeekEconomy == b.DeepSeekEconomy && a.UseClaudeCode == b.UseClaudeCode &&
         a.UseStrategyGuide == b.UseStrategyGuide && a.SearchStrategy == b.SearchStrategy && a.UseAdvisorStrategy == b.UseAdvisorStrategy && a.MischiefMode == b.MischiefMode && a.UseRunExperience == b.UseRunExperience && a.Temperature == b.Temperature;
 
     internal async Task<bool> PreviewCardChoiceAsync(string token, LegalAction action, string reason, CancellationToken cancellation)
@@ -858,8 +860,9 @@ public partial class AutopilotHost : Node
             {
                 request = totalRequests, elapsedMs = usage.ElapsedMilliseconds,
                 inputTokens = usage.PromptTokens, cachedTokens = usage.CachedTokens,
-                outputTokens = usage.CompletionTokens, session = usage.Session,
+                outputTokens = usage.CompletionTokens, reasoningTokens = usage.ReasoningTokens, scene = usage.Scene, session = usage.Session,
             }));
+        countedOutputTokens += usage?.CompletionTokens ?? 0;
         if (usage is { PromptTokens: > 0, CachedTokens: >= 0 })
         {
             countedPromptTokens += usage.PromptTokens.Value;
@@ -869,7 +872,7 @@ public partial class AutopilotHost : Node
         string last = usage is { PromptTokens: > 0, CachedTokens: >= 0 }
             ? $"本次缓存：{usage.CachedTokens}/{usage.PromptTokens} tokens（{100d * usage.CachedTokens / usage.PromptTokens:F1}%）"
             : "本次缓存：待统计";
-        string aggregate = countedPromptTokens > 0 ? $"累计：{100d * countedCachedTokens / countedPromptTokens:F1}%，普通输入 {countedPromptTokens - countedCachedTokens:N0} tokens（{countedRequests}/{totalRequests}次含统计）" : "累计缓存：待统计";
+        string aggregate = countedPromptTokens > 0 ? $"累计：{100d * countedCachedTokens / countedPromptTokens:F1}%，普通输入 {countedPromptTokens - countedCachedTokens:N0}，输出 {countedOutputTokens:N0} tokens（{countedRequests}/{totalRequests}次含统计）" : "累计缓存：待统计";
         string misses = usage is { PromptTokens: not null, CachedTokens: not null } ? $"\n本次新增未缓存：{usage.PromptTokens.Value - usage.CachedTokens.Value} tokens" : "";
         string session = usage?.Session is { } info ? $"\n会话：{SessionMode(info.Mode)}，第{info.TurnCount}轮，输入{info.InputBytes / 1024d:F1}KiB" + (info.RebaseReason == "bounded_history_rebase" ? "；已按预算整理" : "") : "";
         panel.SetUsage(last + "\n" + aggregate + misses + (usage == null ? "" : $"\n请求：{usage.ElapsedMilliseconds / 1000d:F2}秒；输出：{usage.CompletionTokens?.ToString() ?? "待统计"} tokens") + session + $"\n本地处理：{savedModelCalls} 次");
@@ -904,6 +907,7 @@ public partial class AutopilotHost : Node
 #endif
     private string DecisionFocus(DecisionFrame frame)
     {
+        if (frame.Actions.Any(action => action.Kind == "throw_foul_potion")) return "评估是否向商人投掷污浊药水";
         if (frame.Scene == "NMapScreen" && route.PlanningRequired) return route.PlanningTrigger;
         if (frame.Scene == "NCardRewardSelectionScreen")
         {

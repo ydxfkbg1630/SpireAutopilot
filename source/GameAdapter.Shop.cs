@@ -5,6 +5,8 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Models.Potions;
+using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
@@ -51,6 +53,57 @@ public sealed partial class GameAdapter
     internal Task<bool>? LastShopPurchase { get; private set; }
     internal bool AtMerchantEntrance => MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext.ActiveScreenContext.Instance
         .GetCurrentScreen() is NMerchantRoom or NFakeMerchant;
+
+    internal sealed record MerchantThrow(int slot, int heldCount, bool fakeMerchant, string consequence, object? potion);
+    private string? inspectedShopVisit;
+
+    // Only the entrance can be targeted. The native action removes the potion before the
+    // fake merchant finishes speaking, so keep the proceed button out of that transition.
+    private bool CaptureMerchantChoice(Node scene, Player player)
+    {
+        var manager = RunManager.Instance;
+        if (manager.ActionExecutor.CurrentlyRunningAction is UsePotionAction)
+        {
+            Status = "等待商人回应";
+            return true;
+        }
+        FoulPotion? potion = null;
+        int slot = -1, count = 0;
+        for (int i = 0; i < player.PotionSlots.Count; i++)
+        {
+            if (player.PotionSlots[i] is not FoulPotion held || held.HasBeenRemovedFromState) continue;
+            if (held.IsQueued)
+            {
+                Status = "正在投掷污浊药水";
+                return true;
+            }
+            count++;
+            if (potion != null) continue;
+            potion = held;
+            slot = i;
+        }
+        // On return from the shelves the shopping plan needs the native proceed action.
+        if (potion == null || (inspectedShopVisit != null && inspectedShopVisit == ShopVisit)) return false;
+        if (player.RunState.CurrentRoom is not { } currentRoom || !player.CanUseOrRemovePotions ||
+            manager.IsPotionUseLocked || !potion.PassesCustomUsabilityCheck) return false;
+        var (merchant, screen) = FoulPotion.GetFoulPotionMerchantTarget(currentRoom);
+        if (merchant == null || screen != scene) return false;
+        if (!Enabled(merchant))
+        {
+            Status = "等待商人就绪";
+            return true;
+        }
+        bool fake = scene is NFakeMerchant;
+        string outcome = fake
+            ? "立即与假商人战斗，获胜可获得假商人的地毯和货架剩余遗物。结合血量和战力评估风险。"
+            : $"获得 {potion.DynamicVars.Gold.BaseValue} 金币，然后照常购物。优先使用，除非计划留给后续假商人或战斗。";
+        Add(merchant, fake ? "向假商人投掷污浊药水，进入战斗" : $"向商人投掷污浊药水，获得 {potion.DynamicVars.Gold.BaseValue} 金币",
+            "throw_foul_potion", new MerchantThrow(slot, count, fake, outcome, SnapshotModel(potion)),
+            () => potion.EnqueueManualUse(null));
+        Add(merchant, "保留污浊药水，查看商品", "open_shop", null,
+            () => { if (scene is NMerchantRoom room) room.OpenInventory(); else Click(merchant); });
+        return true;
+    }
 
     private ShopSnapshot CaptureShop(NMerchantInventory inventory, Player player)
     {
@@ -117,7 +170,8 @@ public sealed partial class GameAdapter
             ? player.Deck.Cards.Select((card, index) => (card, index)).Where(entry => entry.card.IsRemovable)
                 .Select(entry => new ShopDeckCard(ShopObjectKey(entry.card), entry.card.Title, entry.index)).ToArray()
             : Array.Empty<ShopDeckCard>();
-        return CurrentShop = new ShopSnapshot(ShopVisit ?? ShopObjectKey(inventory), blocked, player.Gold,
+        inspectedShopVisit = ShopVisit ?? ShopObjectKey(inventory);
+        return CurrentShop = new ShopSnapshot(inspectedShopVisit, blocked, player.Gold,
             player.PotionSlots.Count(slot => slot == null), offers, cards, potions);
     }
 }

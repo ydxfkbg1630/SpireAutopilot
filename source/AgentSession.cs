@@ -29,6 +29,13 @@ public sealed class AgentSession
         var history = new List<JsonNode>(ledger);
         var additions = new List<JsonNode>();
         bool rebase = history.Count == 0;
+        // A snapshot only needs definitions used by its current state and legal actions.
+        // Incremental turns retain the exact previously transmitted dictionary and add newly used ids.
+        if (stable == fullStable && fullStable.Contains("\"cardDictionary\"", StringComparison.Ordinal))
+        {
+            fullStable = LiveDictionary(fullStable, fullChanging);
+            stable = !rebase && lastStable != null ? ExtendDictionary(lastStable, fullStable) : fullStable;
+        }
         if (rebase || stable != lastStable)
             additions.Add(Message("user", rebase ? fullStable : StableAddition(lastStable, stable)));
         additions.Add(Message("user", rebase ? fullChanging : changing));
@@ -45,6 +52,7 @@ public sealed class AgentSession
             history = additions;
             historyBytes = Bytes(history);
         }
+        if (rebase) stable = fullStable;
         string anchor = stableAnchor ?? fullStable;
         if (rebase && anchor != fullStable)
         {
@@ -103,6 +111,60 @@ public sealed class AgentSession
     private static JsonObject Message(string role, string content) => new() { ["role"] = role, ["content"] = content };
     private static int Bytes(IReadOnlyList<JsonNode> items) =>
         2 + Math.Max(0, items.Count - 1) + items.Sum(n => Encoding.UTF8.GetByteCount(n.ToJsonString(TextJson)));
+    private static string LiveDictionary(string stable, string current)
+    {
+        var root = JsonNode.Parse(stable);
+        if (root?["stableContext"] is not JsonObject context || context["cardDictionary"] is not JsonArray { Count: > 0 } definitions)
+            return stable;
+        using var frame = JsonDocument.Parse(current);
+        if (!frame.RootElement.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.Object ||
+            !state.TryGetProperty("game", out _) || !state.TryGetProperty("updateType", out var mode) || mode.GetString() != "snapshot")
+            return stable;
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        void Visit(JsonElement node)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+                foreach (var item in node.EnumerateArray()) Visit(item);
+            else if (node.ValueKind == JsonValueKind.Object)
+                foreach (var pair in node.EnumerateObject())
+                    if (pair.NameEquals("cardRef") && pair.Value.ValueKind == JsonValueKind.String)
+                        used.Add(pair.Value.GetString()!);
+                    else Visit(pair.Value);
+        }
+        Visit(frame.RootElement);
+        // Only compact the flat native dictionary. External definitions may contain transitive references.
+        if (definitions.Any(entry => entry is not JsonObject obj || obj["cardRef"] == null || obj["definition"] == null ||
+            obj["definition"]!.ToJsonString(TextJson).Contains("\"cardRef\"", StringComparison.Ordinal))) return stable;
+        int before = definitions.Count;
+        for (int i = before - 1; i >= 0; i--)
+            if (!used.Contains(definitions[i]!["cardRef"]!.ToString())) definitions.RemoveAt(i);
+        return before == definitions.Count ? stable : root!.ToJsonString(TextJson);
+    }
+
+    private static string ExtendDictionary(string previous, string live)
+    {
+        if (previous == live) return live;
+        var root = JsonNode.Parse(live);
+        if (root?["stableContext"] is not JsonObject context || context["cardDictionary"] is not JsonArray current ||
+            JsonNode.Parse(previous)?["stableContext"] is not JsonObject old || old["cardDictionary"] is not JsonArray known)
+            return live;
+        var byKey = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+        foreach (var entry in known)
+            if (entry is not JsonObject obj || obj["cardRef"] is not { } id || !byKey.TryAdd(id.ToString(), entry)) return live;
+        foreach (var entry in current)
+        {
+            if (entry is not JsonObject obj || obj["cardRef"] is not { } id) return live;
+            if (byKey.TryGetValue(id.ToString(), out var existing))
+            {
+                if (!JsonNode.DeepEquals(existing, entry)) return live;
+            }
+            else known.Add(entry.DeepClone());
+        }
+        old.Remove("cardDictionary");
+        context["cardDictionary"] = known;
+        return root!.ToJsonString(TextJson);
+    }
+
     private static string StableAddition(string? oldJson, string newJson)
     {
         if (oldJson == null) return newJson;

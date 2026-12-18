@@ -76,7 +76,6 @@ internal static class FaultReport
             "模型事件流类型不一致，请重新获取完整决策。" => ("stream", "type_mismatch"),
             "模型事件流报告失败或生成中断，请重新获取完整决策。" => ("stream", "incomplete"),
             "模型事件流缺少完整的最终响应。" => ("stream", "missing_final"),
-            "地图首步对应多条路线，请补选 routeOptionId。" => ("route", "ambiguous_first_step"),
             "模型回复包含重复的决策字段，请仅提交一份决策。" => ("model_content", "duplicate_field"),
             "模型应返回包含 actionId 的 JSON 对象。" => ("model_content", "missing_action"),
             "模型动作 ID 超出当前场景的可用动作范围。" => ("model_content", "invalid_action"),
@@ -94,8 +93,7 @@ internal static class FaultReport
             "请按本次可选范围和数量提交整组目标。" => ("selection", "invalid_plan"),
             "请一次提交全部蜡制遗物的领取顺序。" or "每件蜡制遗物应且仅应出现一次。" => ("toy", "invalid_plan"),
             "首个战斗动作需要来自当前可用动作。" => ("combat", "invalid_action"),
-            "地图回复的 routeOptionId 应来自当前候选，actionId 应等于该候选的 firstActionId。" => ("route", "invalid_option"),
-            "地图回复需包含所选完整路线的 routeOptionId，或完整 routePlan；请同时返回对应首步 actionId。" => ("route", "missing_plan"),
+            "地图规划应包含通往幕末Boss的完整routePlan坐标。" => ("route", "missing_plan"),
             _ when protocol.Message.StartsWith("地图", StringComparison.Ordinal) || protocol.Message.StartsWith("路线", StringComparison.Ordinal)
                 || protocol.Message.StartsWith("route", StringComparison.Ordinal) => ("route", "invalid_plan"),
             _ when protocol.Message.StartsWith("战斗计划", StringComparison.Ordinal) || protocol.Message.StartsWith("条件出牌", StringComparison.Ordinal)

@@ -36,6 +36,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The SpireAutopilot build failed.' }
 
 New-Item -ItemType Directory -Path $content | Out-Null
 Copy-Item -LiteralPath $manifest,(Join-Path $autopilotOutput 'SpireAutopilot.dll'),(Join-Path $solverOutput $solverName) -Destination $content
+Copy-Item -LiteralPath (Join-Path $repo 'DefaultAutopilotConfig.json'),(Join-Path $repo 'DefaultCombatSolverConfig.json') -Destination $content
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE'),(Join-Path $repo 'NOTICE') -Destination $content
 Copy-Item -LiteralPath (Join-Path $solverRoot 'LICENSE') -Destination (Join-Path $content 'CombatSolver.LICENSE')
 Copy-Item -LiteralPath (Join-Path $solverRoot 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $content 'CombatSolver.NOTICE.md')

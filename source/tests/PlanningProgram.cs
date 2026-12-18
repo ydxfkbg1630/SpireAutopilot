@@ -20,6 +20,26 @@ DecisionFrame Frame(string run = "run-one", int act = 0, int hp = 70, int curren
 }
 ModelDecision Plan(string id = "travel-next", RouteStep[]? route = null) => new(id, "safe", route ?? Full(), "Reach boss");
 
+Test("only forced Architect dialogue and Waterfall entrance advance locally", () =>
+{
+    const string architect = "EVENT.THE_ARCHITECT", waterfall = "EVENT.WATERFALL_OF_OBVIOUS_SECRETS";
+    LegalAction Option(string eventId, string optionId, bool lethal = false, object? costCard = null) =>
+        new("event:" + optionId, "继续", "event", new { eventId, optionId, lethal, costCard });
+    LegalAction? Choose(params LegalAction[] actions) =>
+        LocalDecisionPolicy.Choose(new DecisionFrame("story", "NEventRoom", new { }, actions));
+
+    foreach (var step in new[] { Option(architect, "0"), Option(architect, "12"), Option(architect, "PROCEED"), Option(waterfall, "ENTER") })
+        Check(Choose(step) == step, "forced " + step.Id);
+    Check(Choose(Option(waterfall, "ENTER"), Option(waterfall, "EXIT")) == null, "preserve alternative actions");
+    Check(Choose(Option(waterfall, "NEGOTIATE")) == null, "preserve paid follow-up");
+    Check(Choose(Option(architect, "0", lethal: true)) == null, "lethal choice");
+    Check(Choose(Option(architect, "1", costCard: new { id = "CARD.DEFEND" })) == null, "modified card cost");
+    Check(Choose(Option("EVENT.OTHER", "PROCEED")) == null, "unrelated event with same label");
+    Check(Choose(Option(architect, "REWARD")) == null, "unknown Architect option");
+    Check(Choose(new LegalAction("unknown", "继续", "event", new { eventId = architect, optionId = "0" })) == null,
+        "incomplete event snapshot");
+});
+
 Test("forced Ancient is local, then plan from healed HP even on a legacy save", () =>
 {
     var initial = Frame(act: 1, hp: 5);
@@ -31,7 +51,7 @@ Test("forced Ancient is local, then plan from healed HP even on a legacy save", 
     var pending = initial with { Actions = new[] { entry } };
     var planner = new RoutePlanner();
     planner.Observe(pending, "safe");
-    Check(!planner.PlanningRequired && planner.PlannedTravel(pending) == entry && planner.RouteOptions.Length == 0, "only Ancient is a free transition");
+    Check(!planner.PlanningRequired && planner.PlannedTravel(pending) == entry && planner.RouteBranches.Length == 0, "only Ancient is a free transition");
     var branched = initial with { Actions = new[] { entry, initial.Actions[1] } };
     var old = new RoutePlanner();
     old.Observe(branched, "safe");
@@ -49,15 +69,139 @@ Test("forced Ancient is local, then plan from healed HP even on a legacy save", 
 });
 Test("complete DAG route accepted and adjacent layer reused", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Check(p.PlanningRequired, "first map requests plan"); p.Accept(f, Plan()); Check(!p.PlanningRequired && p.Remaining.Count == 3, "complete route accepted"); var next = Frame(currentRow: 1); p.Observe(next, "safe"); Check(!p.PlanningRequired && p.Remaining.Count == 2 && p.PlannedTravel(next)?.Id == "travel-next", "next layer bypasses model"); });
 Test("first step must match chosen legal action ID", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan("travel-other"))); });
-Test("supplied route option resolves complete path without routePlan", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); var option = JsonSerializer.SerializeToNode(p.RouteOptions[0])!; var id = option["id"]!.ToString(); var actionId = option["firstActionId"]!.ToString(); p.Accept(f, new ModelDecision(actionId, "safe", PlanReason: "candidate route", RouteOptionId: id)); Check(!p.PlanningRequired && p.Remaining.Count == 3 && p.Remaining[^1] == new RouteStep(3, 0), "candidate resolves to native full path"); });
-Test("unknown route option and mismatched first action are rejected", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, new ModelDecision("travel-next", "safe", RouteOptionId: "route_unknown"))); var option = JsonSerializer.SerializeToNode(p.RouteOptions[0])!; var mismatched = option["firstActionId"]!.ToString() == "travel-next" ? "travel-other" : "travel-next"; Reject(() => p.Accept(f, new ModelDecision(mismatched, "safe", RouteOptionId: option["id"]!.ToString()))); Check(p.PlanningRequired, "rejected candidate retains planning requirement"); });
-Test("premature nonBoss sink is rejected and excluded from options", () => { var p = new RoutePlanner(); var f = Frame(); var state = (JsonObject)f.State; var map = state["context"]!["map"]!.AsArray(); var sink = map.OfType<JsonObject>().Single(n => n["row"]!.GetValue<int>() == 1 && n["column"]!.GetValue<int>() == 0); sink["children"] = new JsonArray(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan(route: new[] { new RouteStep(1, 0) }))); Check(p.RouteOptions.All(o => JsonSerializer.SerializeToNode(o)!["firstActionId"]!.ToString() != "travel-next"), "early sink excluded"); });
+Test("a branching map retains every route and validates the exact chosen path before commit", () =>
+{
+    var f = Frame();
+    var map = ((JsonObject)f.State)["context"]!["map"]!.AsArray();
+    map.Clear();
+    for (int row = 1; row <= 9; row++)
+        for (int col = 0; col <= 1; col++)
+            map.Add(JsonSerializer.SerializeToNode(new { row, column = col, type = col == 0 ? "Elite" : "RestSite", quests = Array.Empty<string>(),
+                children = Enumerable.Range(0, row == 9 ? 1 : 2).Select(c => new { row = row + 1, column = c }) }));
+    map.Add(JsonSerializer.SerializeToNode(new { row = 10, column = 0, type = "Boss", quests = Array.Empty<string>(), children = Array.Empty<object>() }));
+    var p = new RoutePlanner();
+    p.Observe(f,"test");
+    var prepared = new DecisionContext().Prepare(f,p);
+    var state = JsonSerializer.SerializeToNode(prepared.FullState)!;
+    var entries = state["routeBranches"]!.AsArray();
+    Check(entries.Count == 2 && entries.All(e => e!["paths"]!.ToString() == "256") && state["routeOptions"] == null, "512 paths with shared suffixes");
+    var segments = prepared.Segments!;
+    var byStart = segments.Paths.Select((path,i) => (path, i)).ToDictionary(x => x.path[0], x => x.i + 1);
+    for (int bits = 0; bits < 512; bits++)
+    {
+        var path = Enumerable.Range(1,9).Select(r => new RouteStep(r, (bits >> (r - 1)) & 1)).Append(new RouteStep(10,0)).ToArray();
+        var expanded = segments.Expand(path.Take(9).Select(node => byStart[node]));
+        Check(expanded!.SequenceEqual(path), "all branches resolve including the forced boss");
+        prepared.ValidateRoute!(Plan((bits & 1) == 0 ? "travel-next" : "travel-other", expanded));
+    }
+    Check(segments.Expand([0]) == null && segments.Expand([2, 2]) == null, "unknown and duplicate segments");
+    Reject(() => prepared.ValidateRoute!(Plan("travel-next", segments.Expand([1, 5])!)));
+    var chosen = Enumerable.Range(1,10).Select(i => new RouteStep(i, i % 2)).ToArray();
+    var plan = Plan("travel-other",chosen);
+    prepared.ValidateRoute!(plan);
+    Reject(() => prepared.ValidateRoute!(plan with { RoutePlan = chosen.Where(p => p.Row != 6).ToArray() }));
+    p.Accept(f,plan);
+    Check(p.Remaining.SequenceEqual(chosen), "exact route retained");
+});
+Test("upgrade retains only the endpoint, model and protected API key", () =>
+{
+    var directory = Path.Combine(Path.GetTempPath(), "release-defaults-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(directory);
+    try
+    {
+        var defaults = AutopilotConfig.Load(Path.Combine(directory, "first-run.json"));
+        var expected = JsonSerializer.SerializeToNode(defaults)!.AsObject();
+        expected["BaseUrl"] = "https://gateway.example/v1";
+        expected["Model"] = "custom-model";
+        foreach (int previousVersion in new[] { 0, 1, 2 })
+        {
+            var path = Path.Combine(directory, $"profile-{previousVersion}.json");
+            var old = new JsonObject
+            {
+                ["BaseUrl"] = "https://gateway.example/v1", ["Model"] = "custom-model",
+                ["ApiKeyProtected"] = "preserved-credential-envelope", ["ApiMode"] = "ChatCompletions",
+                ["UseClaudeCode"] = true, ["PersistentSession"] = false, ["DeepSeekEconomy"] = false,
+                ["SessionMaxTurns"] = 7, ["SessionMaxInputBytes"] = 81920, ["SessionMaxHistoryRatio"] = 1.5,
+                ["RequestTimeoutSeconds"] = 67, ["UseJsonMode"] = true, ["Temperature"] = 0.5,
+                ["ThinkingEnabled"] = !defaults.ThinkingEnabled, ["Strategy"] = "旧策略",
+                ["AutoCombat"] = false, ["BattleMethod"] = 1, ["PetSizePercent"] = 125
+            };
+            if (previousVersion > 0) old["ReleaseDefaultsVersion"] = previousVersion;
+            File.WriteAllText(path, old.ToJsonString());
+
+            var upgraded = AutopilotConfig.Load(path);
+            Check(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(upgraded), expected), "all other fields match fresh install");
+            var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            Check(saved["ApiKeyProtected"]?.GetValue<string>() == "preserved-credential-envelope", "protected credential retained verbatim");
+            Check(saved["ReleaseDefaultsVersion"]?.GetValue<int>() == 3, "migration marker persists");
+
+            // F8 rebuilds the settings object when the player saves.
+            var edited = new AutopilotConfig { BaseUrl = upgraded.BaseUrl, Model = upgraded.Model,
+                ThinkingEnabled = !defaults.ThinkingEnabled, AutoCombat = false, CardChoicePreviewSeconds = 7,
+                ApiMode = "ChatCompletions", Strategy = "新策略" };
+            edited.PreserveCredentialFrom(upgraded);
+            edited.Save(path);
+            var reopened = AutopilotConfig.Load(path);
+            Check(reopened.ThinkingEnabled == !defaults.ThinkingEnabled && !reopened.AutoCombat &&
+                reopened.CardChoicePreviewSeconds == 7 && reopened.Strategy == "新策略" && reopened.ApiMode == "ChatCompletions",
+                "manual changes survive restart after the one-time upgrade");
+        }
+    }
+    finally { Directory.Delete(directory, true); }
+});
+Test("premature nonBoss sink is rejected and excluded from options", () => { var p = new RoutePlanner(); var f = Frame(); var state = (JsonObject)f.State; var map = state["context"]!["map"]!.AsArray(); var sink = map.OfType<JsonObject>().Single(n => n["row"]!.GetValue<int>() == 1 && n["column"]!.GetValue<int>() == 0); sink["children"] = new JsonArray(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan(route: new[] { new RouteStep(1, 0) }))); Check(p.RouteBranches.All(o => JsonSerializer.SerializeToNode(o)!["firstActionId"]!.ToString() != "travel-next"), "early sink excluded"); });
 Test("disconnected route rejected", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan(route: new[] { new RouteStep(1, 0), new RouteStep(3, 0) }))); });
 Test("premature nonterminal route rejected", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan(route: new[] { new RouteStep(1, 0) }))); });
 Test("actual map edge mutation triggers replan", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); p.Accept(f, Plan()); p.Observe(Frame(changed: true), "safe"); Check(p.PlanningRequired, "changed native connection"); });
 Test("map room type and quests mutations invalidate prior route semantics", () => { foreach (var field in new[] { "type", "quests" }) { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); p.Accept(f, Plan()); var changed = Frame(); var point = ((JsonObject)changed.State)["context"]!["map"]!.AsArray().OfType<JsonObject>().Single(n => n["row"]!.GetValue<int>() == 2); if (field == "type") point["type"] = "RestSite"; else point["quests"] = new JsonArray("QUEST.CHANGED"); p.Observe(changed, "safe"); Check(p.PlanningRequired, field + " semantic change requests replan"); var actual = JsonSerializer.SerializeToNode(p.MapContext)!.AsArray().OfType<JsonObject>().Single(n => n["row"]!.GetValue<int>() == 2); Check(actual[field]!.ToJsonString() == point[field]!.ToJsonString(), field + " refreshed stable map"); } });
 Test("act and strategy changes require new route", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); p.Accept(f, Plan()); p.Observe(Frame(act: 1), "safe"); Check(p.PlanningRequired, "act changed"); p.Accept(Frame(act: 1), Plan()); p.Observe(Frame(act: 1), "aggressive"); Check(p.PlanningRequired, "strategy changed"); });
 Test("substantial low HP drop requests exactly one accepted replan", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); p.Accept(f, Plan()); var low = Frame(hp: 30); p.Observe(low, "safe"); Check(p.PlanningRequired, "drop triggers"); p.Accept(low, Plan()); p.Observe(low with { Token = "new" }, "safe"); Check(!p.PlanningRequired, "new baseline suppresses repeat"); });
+Test("healing resets the risk baseline across a save, then replan once at a fork", () =>
+{
+    var path = Path.Combine(Path.GetTempPath(), "route-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        var p = new RoutePlanner(path);
+        var start = Frame(hp: 20);
+        p.Observe(start, "safe");
+        var elite = Plan("travel-other", [new(1, 1), new(2, 0), new(3, 0)]);
+        p.Accept(start, elite);
+        var legacy = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        legacy.Remove("PeakHp");
+        File.WriteAllText(path, legacy.ToJsonString());
+        p = new RoutePlanner(path);
+        Check(p.DisplayPlan?.PeakHp == 20, "legacy saves start from the planned HP");
+        var healed = Frame(hp: 72);
+        p.Observe(healed, "safe");
+        Check(p.PlannedTravel(healed)?.Id == "travel-other", "healing keeps an existing route");
+        p = new RoutePlanner(path);
+        var low = Frame(hp: 12);
+        ((JsonObject)low.State)["player"]!["maxHp"] = 102;
+        p.Observe(low, "safe");
+        Check(p.PlanningRequired && p.PlannedTravel(low) == null && p.RouteBranches.Length == 2, "reconsider the elite after losing 60 HP");
+        p.Accept(low, Plan());
+        p = new RoutePlanner(path);
+        p.Observe(low, "safe");
+        Check(p.PlannedTravel(low)?.Id == "travel-next", "accepted low-HP route resets the high-water mark");
+    }
+    finally { if (File.Exists(path)) File.Delete(path); }
+});
+Test("low HP waits for a choice of reachable destinations", () =>
+{
+    var p = new RoutePlanner();
+    var f = Frame();
+    p.Observe(f, "safe");
+    p.Accept(f, Plan());
+    var low = Frame(hp: 12);
+    var forced = low with { Actions = [low.Actions[0]] };
+    p.Observe(forced, "safe");
+    Check(p.PlannedTravel(forced)?.Id == "travel-next", "a forced step stays local");
+    var duplicate = low with { Actions = [low.Actions[0], low.Actions[0] with { Id = "duplicate" }] };
+    p.Observe(duplicate, "safe");
+    Check(p.PlannedTravel(duplicate)?.Id == "travel-next", "two actions pointing to one room are still forced");
+    p.Observe(low, "safe");
+    Check(p.PlanningRequired, "retain the risk signal until the fork is actionable");
+});
 Test("saved route restores on process restart", () => { var path = Path.Combine(Path.GetTempPath(), "route-" + Guid.NewGuid().ToString("N") + ".json"); try { var p = new RoutePlanner(path); var f = Frame(); p.Observe(f, "safe"); p.Accept(f, Plan()); var loaded = new RoutePlanner(path); var next = Frame(currentRow: 1); loaded.Observe(next, "safe"); Check(!loaded.PlanningRequired && loaded.Remaining.Count == 2, "restore valid route"); } finally { if (File.Exists(path)) File.Delete(path); } });
 Test("card dictionary deduplicates and preserves native semantics", () => { var f = Frame(); var p = new RoutePlanner(); p.Observe(f, "safe"); var prepared = new DecisionContext().Prepare(f with { Actions = f.Actions.Concat(new[] { new LegalAction("card", "card", "card", Card()) }).ToArray() }, p); var stable = JsonSerializer.SerializeToNode(prepared.StableContext)!; var dictionary = stable["cardDictionary"]!.AsArray(); Check(dictionary.Count == 1, "3 appearances share one definition"); Check(dictionary[0]!["definition"]!["upgradeDescription"]!.ToString() == "Deal 9 damage" && dictionary[0]!["definition"]!["dynamicVars"]!["damage"]!.GetValue<int>() == 6, "semantic fields preserved"); Check(JsonSerializer.Serialize(prepared.State).Contains("card_001"), "compact state references dictionary"); });
 Test("volatile token and history stay outside stable context and map only stable", () => { var f = Frame(); var p = new RoutePlanner(); p.Observe(f, "safe"); var context = new DecisionContext(); var a = context.Prepare(f, p); var b = context.Prepare(f with { Token = "token-two" }, p); var stable = JsonSerializer.Serialize(a.StableContext); Check(stable == JsonSerializer.Serialize(b.StableContext), "stable prefix identical"); Check(!stable.Contains("token-one") && !stable.Contains("history-one"), "volatile excluded"); var state = JsonSerializer.SerializeToNode(a.State)!; Check(state["game"]!["context"]!["map"] == null && JsonSerializer.SerializeToNode(a.StableContext)!["actMap"] is JsonArray, "map moved once"); });
@@ -110,7 +254,15 @@ Test("HTTP payload reconstructs latest full state and effects across patch, reba
             Check(!receipt.ToJsonString().Contains(config.ApiKey), "context receipt excludes authorization");
             var rebuilt = ContextHandler.Rebuild(handler.Body!, protocol);
             Check(JsonNode.DeepEquals(rebuilt.Game, JsonSerializer.SerializeToNode(prepared.FullState)!["game"]), "wire history reconstructs the exact latest native DTO");
-            Check(JsonNode.DeepEquals(rebuilt.Stable, JsonSerializer.SerializeToNode(prepared.FullStableContext)), "wire history reconstructs the entire map and card dictionary");
+            var expected = JsonSerializer.SerializeToNode(prepared.FullStableContext)!.AsObject();
+            var expectedCards = expected["cardDictionary"]!.AsArray();
+            var actualCards = rebuilt.Stable!["cardDictionary"]!.AsArray();
+            var currentRef = rebuilt.Game!["player"]!["deck"]![0]!["cardRef"];
+            Check(JsonNode.DeepEquals(actualCards.Single(c => JsonNode.DeepEquals(c!["cardRef"], currentRef)),
+                expectedCards.Single(c => JsonNode.DeepEquals(c!["cardRef"], currentRef))), "current reference resolves to the exact native definition");
+            Check(actualCards.Count == (maxTurns == 1 ? 1 : step + 1), "rebase retains live cards, patches preserve history");
+            expected["cardDictionary"] = actualCards.DeepClone();
+            Check(JsonNode.DeepEquals(rebuilt.Stable, expected), "map, experience and remaining stable fields survive compaction");
             Check(rebuilt.Actions!.Single()!["id"]!.ToString() == "choose-" + step, "wire legal actions match the latest screen");
             Check(rebuilt.Stable!.ToJsonString().Contains("Aim multiplies arrow damage") == false, "live relic data stays in current game state");
             Check(rebuilt.Game!.ToJsonString().Contains("Aim multiplies arrow damage"), "relic terminology reaches the model");
@@ -185,8 +337,11 @@ sealed class ContextHandler : HttpMessageHandler
                 string operation = patch["op"]!.ToString();
                 if (parent is JsonArray target)
                 {
-                    if (operation != "replace") throw new InvalidDataException("Array patches replace existing indices; length changes replace the array.");
-                    target[int.Parse(parts[^1], System.Globalization.CultureInfo.InvariantCulture)] = patch["value"]?.DeepClone();
+                    int index = int.Parse(parts[^1], System.Globalization.CultureInfo.InvariantCulture);
+                    if (operation == "add") target.Insert(index, patch["value"]?.DeepClone());
+                    else if (operation == "remove") target.RemoveAt(index);
+                    else if (operation == "replace") target[index] = patch["value"]?.DeepClone();
+                    else throw new InvalidDataException(operation);
                 }
                 else if (operation == "remove") parent.AsObject().Remove(parts[^1]);
                 else if (operation == "replace") parent[parts[^1]] = patch["value"]?.DeepClone();

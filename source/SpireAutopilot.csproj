@@ -7,12 +7,14 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.34</Version>
+    <Version>0.5.36</Version>
     <EnableDiagnostics Condition="'$(EnableDiagnostics)' == ''">false</EnableDiagnostics>
     <DefineConstants Condition="'$(EnableDiagnostics)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
   <Target Name="CheckGameData" BeforeTargets="ResolveAssemblyReferences"><Error Condition="!Exists('$(GameData)/sts2.dll')" Text="Set GameData or STS2_GAME_DATA to the installed game data_sts2_windows_x86_64 directory." /></Target>
   <ItemGroup>
+    <EmbeddedResource Include="../DefaultAutopilotConfig.json" LogicalName="SpireAutopilot.Defaults.json" />
+    <EmbeddedResource Include="../DefaultCombatSolverConfig.json" LogicalName="SpireAutopilot.CombatSolverDefaults.json" />
     <EmbeddedResource Include="OfferStats.json" LogicalName="SpireAutopilot.OfferStats.json" />
     <EmbeddedResource Include="StrategyStats.json" LogicalName="SpireAutopilot.StrategyStats.json" />
     <EmbeddedResource Include="RouteStats.json" LogicalName="SpireAutopilot.RouteStats.json" />

@@ -9,7 +9,7 @@ public static class LocalDecisionPolicy
     {
         // The room's forward arrow leaves the merchant. Inspect the stock first.
         if (frame.Actions.FirstOrDefault(action => action.Kind == "open_shop") is { } shop)
-            return shop;
+            return frame.Actions.Any(action => action.Kind == "throw_foul_potion") ? null : shop;
         // A single native chest relic is free. Other relic selectors and competing offers stay strategic.
         if (frame.Scene == "NTreasureRoom" &&
             frame.Actions.Where(action => action.Kind is not ("continue" or "skip")).ToArray()
@@ -38,6 +38,8 @@ public static class LocalDecisionPolicy
             return confirm;
         if (frame.Actions.Count != 1) return null;
         LegalAction only = frame.Actions[0];
+        if (frame.Scene == "NEventRoom" && only.Kind == "event")
+            return IsForcedStoryStep(only.Details) ? only : null;
         if (frame.Scene is "NRewardsScreen" or "NTreasureRoom" && only.Kind == "continue" &&
             only.Details is { } details && JsonSerializer.SerializeToElement(details).TryGetProperty("skipsRewards", out var skips)
             && skips.ValueKind == JsonValueKind.True && !RewardsSettled(only))
@@ -51,6 +53,28 @@ public static class LocalDecisionPolicy
             return only;
         return only.Kind is "tutorial" or "dialogue" or "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "claim_replacement" ? only : null;
     }
+
+    // Native story buttons can be tagged as events even when they only advance dialogue.
+    private static bool IsForcedStoryStep(object? details)
+    {
+        var offer = JsonSerializer.SerializeToElement(details);
+        if (offer.ValueKind != JsonValueKind.Object ||
+            !offer.TryGetProperty("lethal", out var lethal) || lethal.ValueKind != JsonValueKind.False ||
+            !offer.TryGetProperty("eventId", out var id) || id.ValueKind != JsonValueKind.String ||
+            !offer.TryGetProperty("optionId", out var option) || option.ValueKind != JsonValueKind.String ||
+            offer.EnumerateObject().Any(p => p.Name is "costCard" or "costRelic" or "card" or "relic" &&
+                p.Value.ValueKind != JsonValueKind.Null))
+            return false;
+
+        string? key = option.GetString();
+        return id.GetString() switch
+        {
+            "EVENT.THE_ARCHITECT" => key == "PROCEED" || key is { Length: > 0 } && key.All(char.IsAsciiDigit),
+            "EVENT.WATERFALL_OF_OBVIOUS_SECRETS" => key == "ENTER",
+            _ => false
+        };
+    }
+
     internal static bool RewardsSettled(LegalAction action) => action.Kind == "continue" && action.Details != null &&
         JsonSerializer.SerializeToElement(action.Details) is { ValueKind: JsonValueKind.Object } details &&
         details.TryGetProperty("rewardsSettled", out var settled) && settled.ValueKind == JsonValueKind.True;

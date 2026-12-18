@@ -7,6 +7,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../DefaultAutopilotConfig.json" LogicalName="SpireAutopilot.Defaults.json" />
     <Compile Include="LiveProgram.cs" />
     <Compile Include="../AutopilotConfig.cs" Link="AutopilotConfig.cs" />
     <Compile Include="../ProviderClient.Compatibility.cs" /><Compile Include="../ProviderClient.cs" Link="ProviderClient.cs" />

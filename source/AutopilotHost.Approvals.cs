@@ -17,6 +17,8 @@ public partial class AutopilotHost
     private string AdviceKey(DecisionFrame frame)
     {
         if (game.CurrentShop is { } shop) return "shop:" + shop.visit;
+        if (frame.Actions.FirstOrDefault()?.Details is GameAdapter.MerchantThrow offer)
+            return $"merchant:{game.ShopVisit}:{offer.slot}:{offer.heldCount}";
         if (game.CurrentUpgrade is { } upgrade) return "upgrade:" + upgrade.Scope;
         if (frame.Scene == "NMapScreen") return "map:" + CurrentFloor;
         var choices = frame.Actions.Select(action => new

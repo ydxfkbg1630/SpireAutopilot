@@ -26,7 +26,7 @@ internal static class StrategySearch
         var results = await Task.WhenAll(keys.Select(id => ReadAsync(id, cacheDir, deadline.Token))).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         var lines = results.Where(x => x.Length > 0).ToArray();
-        return lines.Length == 0 ? "" : "Spire Codex 单人跨版本关联统计，WR 为玩家胜率分组，A10 为难度分组。各组依次列持有胜率、样本量、站点 lift（百分点）。优先参考大样本，同组比较，结合构筑判断。\n" + string.Join("\n", lines);
+        return lines.Length == 0 ? "" : "Spire Codex 单人跨版，按玩家胜率WR或难度A10分组。持有胜率/样本量/lift(百分点)，同组优先大样本。\n" + string.Join("\n", lines);
     }
 
     private static bool Permit()

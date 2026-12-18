@@ -33,6 +33,7 @@ public partial class AutopilotHost
             if (state != null)
             {
                 state["sceneType"] = "Combat";
+                if (request?["dread"] is { } dread) state["dread"] = dread.DeepClone();
                 if (request?["choice"] is { } choice) state["choice"] = choice.DeepClone();
             }
             return (null, state, combat?.Options.Select(option => option.Legal).ToArray() ?? []);

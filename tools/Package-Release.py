@@ -16,6 +16,7 @@ def stage_version(content: Path, *, full: bool) -> str:
     required = {
         "SpireAutopilot.json", "SpireAutopilot.dll", "SpireAutopilot.CombatSolver.dll",
         "CombatSolver.LICENSE", "CombatSolver.NOTICE.md", "LICENSE", "NOTICE",
+        "DefaultAutopilotConfig.json", "DefaultCombatSolverConfig.json",
     }
     if full:
         required.add("advisor")

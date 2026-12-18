@@ -56,6 +56,61 @@ public static class SceneProbe
             Assert("starting_event_and_native_map", observed.Contains("NEventRoom") && observed.Contains("NMapScreen"), new { scenes = observed.ToArray() });
             var run = RunManager.Instance.DebugOnlyGetState()!;
             Player player = LocalContext.GetMe(run)!;
+            if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PANDORA_FIXTURE") == "1")
+            {
+                // Obtain the native relic so the original transformations and result screen run.
+                var originalCards = player.Deck.Cards.ToArray();
+                Task obtain = RelicCmd.Obtain(ModelDb.Relic<MegaCrit.Sts2.Core.Models.Relics.PandorasBox>().ToMutable(), player);
+                var result = await Frame(f => f.Scene == "NSimpleCardsViewScreen");
+                var auto = LocalDecisionPolicy.Choose(result);
+                Assert("pandora_result_is_a_single_mechanical_confirmation",
+                    result.Actions.Count == 1 && auto != null && auto.Kind is "confirm" or "continue" &&
+                    result.Actions.All(a => !a.Label.Contains("升级", StringComparison.Ordinal)), result.Actions);
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var panel = host.GetChildren().OfType<AutopilotPanel>().Single();
+                var navigationMode = (OptionButton)typeof(AutopilotPanel).GetField("navigationMode", flags)!.GetValue(panel)!;
+                var localActions = (CheckBox)typeof(AutopilotPanel).GetField("localActions", flags)!.GetValue(panel)!;
+                var requestsField = typeof(AutopilotHost).GetField("totalRequests", flags)!;
+                int requestsBefore = (int)requestsField.GetValue(host)!;
+                localActions.ButtonPressed = false;
+                navigationMode.Select(1);
+                ToggleHost();
+                await host.ToSignal(host.GetTree().CreateTimer(2), SceneTreeTimer.SignalName.Timeout);
+                Assert("advisor_keeps_pandora_result_for_manual_confirmation",
+                    game.Capture()?.Scene == "NSimpleCardsViewScreen" && (int)requestsField.GetValue(host)! == requestsBefore,
+                    new { scene = game.Capture()?.Scene });
+                ToggleHost();
+                navigationMode.Select(0);
+                ToggleHost();
+                await Wait(() => game.Capture() is { Scene: not "NSimpleCardsViewScreen" }, "pandora_host_auto_continues");
+                ToggleHost();
+                await Complete(obtain, "pandora_obtain_completes");
+                Assert("pandora_transforms_original_cards_and_closes_with_local_actions_disabled",
+                    player.Deck.Cards.Any(card => !originalCards.Contains(card)) &&
+                    (int)requestsField.GetValue(host)! == requestsBefore,
+                    new { deckSize = player.Deck.Cards.Count, modelRequests = (int)requestsField.GetValue(host)! - requestsBefore });
+
+                await Enter(RoomType.Event, "normal_selection_event_room");
+                // An actual selectable grid must still require a choice.
+                var choiceTask = CardSelectCmd.FromDeckForTransformation(player,
+                    new CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 2) { RequireManualConfirmation = true });
+                var choice = await Frame(f => f.Scene == "NDeckTransformSelectScreen" && f.Actions.Count(a => a.Kind == "select_card") > 1);
+                Assert("normal_transform_selection_stays_strategic", LocalDecisionPolicy.Choose(choice) == null,
+                    new { count = choice.Actions.Count(a => a.Kind == "select_card"), choice.Actions });
+                for (int i = 0; i < 2; i++)
+                {
+                    var grid = await Frame(f => f.Scene == "NDeckTransformSelectScreen" && f.Actions.Any(a =>
+                        a.Kind == "select_card" && !Details(a).GetProperty("selected").GetBoolean()));
+                    await Execute(grid, grid.Actions.First(a => a.Kind == "select_card" && !Details(a).GetProperty("selected").GetBoolean()));
+                }
+                var preview = await Frame(f => f.Scene == "NDeckTransformSelectScreen" && DetailsContext(f).TryGetProperty("Preview", out var isPreview) && isPreview.GetBoolean());
+                await Execute(preview, preview.Actions.Single(a => a.Kind == "confirm"));
+                await Complete(choiceTask, "normal_transform_completed");
+                Assert("normal_transform_selection_completed", (await choiceTask).Count() == 2, new { selected = 2 });
+                success = true;
+                stage = "pandora_result_completed";
+                return;
+            }
             if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_ROOMS_FIXTURE") == "1")
             {
                 await Enter(RoomType.Treasure, "local_treasure");
@@ -401,6 +456,11 @@ public static class SceneProbe
             await Execute(smallFrame, safe);
             var progressed = await Frame(f => f.Scene == "NCrystalSphereScreen" && f.Token != smallFrame.Token);
             Assert("crystal_switch_then_cell_native", crystal.DivinationCount == beforeSwitch - 1 && progressed.Actions.Any(a => a.Kind == "scry_tool"), new { beforeSwitch, after = crystal.DivinationCount });
+        }
+        void ToggleHost()
+        {
+            using var key = new InputEventKey { Keycode = Key.F9, Pressed = true };
+            host._Input(key);
         }
         async Task Next()
         {

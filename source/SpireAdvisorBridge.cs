@@ -136,7 +136,13 @@ internal sealed partial class SpireAdvisorBridge
             if (Field(entry, "Server").GetValue(null) != null)
             {
                 Method(entry, "Shutdown").Invoke(null, null);
-                if (!started) Patcher.UnpatchAll("yuuluo.spireadvisor");
+                if (!started)
+                {
+                    // The tracker has its own Harmony owner. Leaving its patches in place
+                    // mixes __state types from the standalone and embedded load contexts.
+                    Patcher.UnpatchAll("yuuluo.spireadvisor.drawknowledge");
+                    Patcher.UnpatchAll("yuuluo.spireadvisor");
+                }
             }
         }
         catch (Exception e)

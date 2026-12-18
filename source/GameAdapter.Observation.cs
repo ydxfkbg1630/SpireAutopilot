@@ -39,6 +39,21 @@ public sealed partial class GameAdapter
             if (action.Kind.StartsWith("replace_potion_", StringComparison.Ordinal)
                 || action.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
                 continue;
+            if (action.Details is MerchantThrow)
+            {
+                if (RunManager.Instance.DebugOnlyGetState() is { } current &&
+                    LocalContext.GetMe(current) is { } owner)
+                {
+                    // The player can throw any copy, including one outside the highlighted slot.
+                    void Used() => Report(action);
+                    foreach (var potion in owner.PotionSlots.OfType<MegaCrit.Sts2.Core.Models.Potions.FoulPotion>())
+                    {
+                        potion.BeforeUse += Used;
+                        endChoiceObservers.Add(() => potion.BeforeUse -= Used);
+                    }
+                }
+                continue;
+            }
             if (node is NMapPoint mapPoint)
             {
                 var coord = mapPoint.Point.coord;

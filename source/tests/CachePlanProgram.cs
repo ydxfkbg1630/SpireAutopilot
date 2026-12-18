@@ -43,7 +43,7 @@ try
     {
         cancellation.Token.ThrowIfCancellationRequested();
         var changed = frame with { Token = frame.Token + "-probe-" + i };
-        var prepared = context.Prepare(changed, planner, new[] { "cache-measurement-" + i });
+        var prepared = context.Prepare(changed, planner);
         report["providerApiCalls"] = i + 1;
         var decision = await provider.DecideAsync(config, prepared, cancellation.Token);
         if (i == 0)

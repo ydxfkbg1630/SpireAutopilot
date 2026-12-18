@@ -140,7 +140,7 @@ public sealed partial class GameAdapter
         var hand = player.PlayerCombatState!.Hand.Cards.ToDictionary(ApiCombatId, StringComparer.Ordinal);
         var state = new
         {
-            runKey = snapshot.RunKey, frame.Battle.RunState.CurrentActIndex, snapshot,
+            runKey = snapshot.RunKey, frame.Battle.RunState.CurrentActIndex, snapshot, dread = DreadSnapshot(frame.Battle.RunState),
             choice = frame.Choice, options = frame.Options.Select(option =>
             {
                 if (option.Legal.Kind != "play_card" || option.CardId == null || !hand.TryGetValue(option.CardId, out var card))
