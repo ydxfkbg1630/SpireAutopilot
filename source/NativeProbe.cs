@@ -260,7 +260,7 @@ public static class NativeProbe
                         providerUsage.Add(decision.Usage);
                         Write("provider-usage.json", providerUsage);
                         host.PresentProbeDecision(frame.Scene, route.Summary, decision);
-                        if (frame.Scene == "NMapScreen") Write("map-plan.json", new { route.Remaining, decision.RouteOptionId, decision.PlanReason, route.Summary });
+                        if (frame.Scene == "NMapScreen") Write("map-plan.json", new { route.Remaining, decision.PlanReason, route.Summary });
                     }
                     catch (Exception ex) when (ex is ModelProtocolException or ProviderTransientException or TimeoutException)
                     {

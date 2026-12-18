@@ -68,9 +68,9 @@ internal static class OfferGuide
             entries.Add((action.Label, score, text));
         }
         if (entries.Count == 0) return "";
-        var lines = new List<string> { $"Spire Codex 单人A10 {role}，115=v0.115.0，高手=跨版WR50组，全角=全角色，模式混合。各组为持有或选择后胜率/样本数/按楼层与玩家基准校正的胜率差(百分点)。按校正表现和样本量综合排序，交易比较换入与交出差值，属于相关性。" };
+        var lines = new List<string> { $"Spire Codex 单人A10 {role}混合模式。115=v0.115.0，高手=跨版WR50，全角=全角色。持有或选择胜率/样本数/按层与玩家校正胜率差(百分点)，按差值与样本量排序，交易扣除交出项。" };
         foreach (var item in entries.OrderByDescending(x => x.Score)) lines.Add(item.Label + " " + item.Text);
-        lines.Add("以本局通关率最高为目标。同等适配优先统计靠前项，结合原生效果、升级状态、已有数量、遗物协同、近期生存和事件代价修正。把跳过作为独立选项。选其他项时简述关键理由。删牌、变化、附魔按操作目的判断。");
+        lines.Add("按协同、生存与代价对比跳过。同等适配优先靠前项，删牌、变化、附魔按目标判断。");
         return string.Join("\n", lines);
     }
 }

@@ -41,7 +41,7 @@ internal static class ApiCombatProbe
         var proposals = new List<string>();
         session.Planned += (_, title, _, _) => proposals.Add(title);
         session.Executed += executed.Add;
-        var config = new AutopilotConfig { BaseUrl = "http://127.0.0.1:7111/v1", Model = "fixture", PersistentSession = false, AdvisorMode = true };
+        var config = new AutopilotConfig { BaseUrl = "http://127.0.0.1:7111/v1", Model = "fixture", PersistentSession = false, AdvisorMode = true, ThinkingEnabled = true };
         int turn = state.TurnNumber;
         int manualRequests = 0;
         int manualBlock = 0;

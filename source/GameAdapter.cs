@@ -145,6 +145,20 @@ public sealed partial class GameAdapter
         {
             extra = CaptureCrystalSphere(scene);
         }
+        else if (scene is NSimpleCardsViewScreen)
+        {
+            // Pandora's Box and similar effects show the transformed cards on a
+            // read-only capstone. Its View Upgrades toggle does not close it.
+            // Use the native confirm button that is wired to OnReturnButtonPressed.
+            if (Member(scene, "_confirmButton") is NClickableControl confirm && Enabled(confirm))
+                Add(confirm, "关闭卡牌展示并继续", "continue", null, () => Click(confirm));
+            else
+            {
+                selectionWaiting = true;
+                Status = "等待卡牌展示确认按钮就绪。";
+            }
+            extra = new { text = VisibleTexts(scene) };
+        }
         else if (scene is ICardSelectionScreen or NCardRewardSelectionScreen or NCardGridSelectionScreen or NChooseABundleSelectionScreen)
         {
             extra = CaptureCards(scene, player);
@@ -178,6 +192,12 @@ public sealed partial class GameAdapter
         else if (Walk(scene).OfType<NMerchantInventory>().FirstOrDefault(i => i.IsOpen) is { } inventory)
         {
             extra = CaptureShop(inventory, player);
+        }
+        else if ((scene is NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant)
+            && CaptureMerchantChoice(scene, player))
+        {
+            if (actions.Count == 0) return null;
+            extra = new { choice = "开店前在投掷污浊药水和保留药水之间选择。", text = VisibleTexts(scene) };
         }
         else if (scene is NMerchantRoom merchantRoom)
         {

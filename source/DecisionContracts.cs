@@ -1,11 +1,35 @@
 namespace SpireAutopilot;
 
 public sealed record LegalAction(string Id, string Label, string Kind, object? Details = null);
-public sealed record DecisionFrame(string Token, string Scene, object State, IReadOnlyList<LegalAction> Actions, object? StableContext = null, object? FullStableContext = null, object? FullState = null, bool IsCombatDecision = false, string? ResponseInstructions = null, string? PlanProperty = null);
+public sealed record DecisionFrame(string Token, string Scene, object State, IReadOnlyList<LegalAction> Actions, object? StableContext = null, object? FullStableContext = null, object? FullState = null, bool IsCombatDecision = false, string? ResponseInstructions = null, string? PlanProperty = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Action<ModelDecision>? ValidateRoute { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal RouteSegments? Segments { get; init; }
+}
+internal sealed record RouteSegments(string Legend, IReadOnlyList<RouteStep[]> Paths)
+{
+    internal RouteStep[]? Expand(IEnumerable<int> ids)
+    {
+        var result = new List<RouteStep>();
+        var seen = new HashSet<int>();
+        foreach (int id in ids)
+        {
+            if (id < 1 || id > Paths.Count || !seen.Add(id)) return null;
+            result.AddRange(Paths[id - 1]);
+        }
+        return result.ToArray();
+    }
+}
 public sealed record RouteStep(int Row, int Column);
 public sealed record AgentSessionInfo(string Mode, int TurnCount, int InputBytes, string? RebaseReason = null);
-public sealed record ProviderUsage(long? PromptTokens, long? CachedTokens, long? CompletionTokens, long ElapsedMilliseconds, AgentSessionInfo? Session = null);
-public sealed record ModelDecision(string ActionId, string Reason, IReadOnlyList<RouteStep>? RoutePlan = null, string? PlanReason = null, string? ReasoningSummary = null, ProviderUsage? Usage = null, string? RouteOptionId = null, string? RunExperienceNote = null, string? Reply = null, System.Text.Json.JsonElement? Plan = null, string? StrategyLookup = null, bool KeepPotions = false);
+public sealed record ProviderUsage(long? PromptTokens, long? CachedTokens, long? CompletionTokens, long ElapsedMilliseconds, AgentSessionInfo? Session = null)
+{
+    public long? ReasoningTokens { get; init; }
+    public string? Scene { get; init; }
+}
+public sealed record ModelDecision(string ActionId, string Reason, IReadOnlyList<RouteStep>? RoutePlan = null, string? PlanReason = null, string? ReasoningSummary = null, ProviderUsage? Usage = null, string? RunExperienceNote = null, string? Reply = null, System.Text.Json.JsonElement? Plan = null, string? StrategyLookup = null, bool KeepPotions = false);
 
 public static class ExperienceSummaryRules
 {

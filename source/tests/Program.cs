@@ -73,6 +73,39 @@ await Test("pilot chat exact questions use the current native snapshot", () =>
     return Task.CompletedTask;
 });
 
+await Test("default playbook routes by current character, mode and task while keeping custom prompts intact", async () =>
+{
+    var config = Config();
+    config.ApiMode = "Responses";
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(JsonResponse(new
+        { output_text = """{"actionId":"map:1","reason":"ok"}""" }))));
+    using var client = new ProviderClient(http);
+    string? sent = null;
+    int messages = 0;
+    client.RequestPrepared += request =>
+    {
+        var input = request["httpBody"]!["input"]!.AsArray();
+        messages = input.Count;
+        using var first = JsonDocument.Parse(input[0]!["content"]!.GetValue<string>());
+        sent = first.RootElement.GetProperty("strategy").GetString();
+    };
+    var player = new { character = new { id = "CHARACTER.REGENT" } };
+    var frame = Frame() with { State = new { updateType = "patch" }, FullState = new { game = new { player, dread = new { mode = "Dread" } } } };
+    await client.DecideAsync(config, frame, default);
+    Check(sent!.Contains("【储君】") && sent.Contains("【恐惧】") && !sent.Contains("【出牌】") && !sent.Contains("【愚者】"), "patch uses full observation");
+    await client.DecideAsync(config, frame with { Token = "second" }, default);
+    Check(messages > 2, "same-role turn shares the prefix");
+    var battle = new { snapshot = new { Player = new { character = new { id = "CHARACTER.FOOL" } } } };
+    await client.DecideAsync(config, Frame() with { State = battle, IsCombatDecision = true }, default);
+    Check(messages == 2 && sent!.Contains("【愚者】") && sent.Contains("【出牌】") && !sent.Contains("【路线】") && !sent.Contains("【恐惧】"), "combat prompt isolation");
+    var chat = System.Text.Json.Nodes.JsonNode.Parse("""{"current":{"player":{"character":"CHARACTER.SILENT"}}}""");
+    string advice = config.StrategyFor(chat, false, true);
+    Check(advice.Contains("【静默猎手】") && advice.Contains("【出牌】") && !advice.Contains("【储君】"), "chat uses the current player");
+    config.Strategy = "自定义：重视长期收益。";
+    await client.DecideAsync(config, frame, default);
+    Check(sent == config.Strategy, "custom prompt delivered verbatim");
+});
+
 await Test("pilot chat uses live facts and returns short plain text", async () =>
 {
     string? instructions = null;
@@ -326,7 +359,7 @@ await Test("route plan and visible reasoning summaries parse with strict coordin
     var result = ProviderClient.ParseDecision("{\"actionId\":\"map:1\",\"reason\":\"Recover\",\"routePlan\":[{\"row\":1,\"column\":2},{\"row\":2,\"column\":3}],\"planReason\":\"Campfire before boss\",\"reasoningSummary\":\"Low health favors rest\"}", Frame().Actions);
     Check(result.RoutePlan?.Count == 2 && result.RoutePlan[1] == new RouteStep(2, 3), "route parsed");
     Check(result.PlanReason == "Campfire before boss" && result.ReasoningSummary == "Low health favors rest", "summaries parsed");
-    foreach (var route in new[] { "{}", "[{\"row\":1.5,\"column\":0}]", "[{\"row\":1}]", JsonSerializer.Serialize(Enumerable.Range(0, 101).Select(i => new { row = i, column = 0 })) })
+    foreach (var route in new[] { "{}", "[{\"row\":1.5,\"column\":0}]", "[{\"row\":1}]" })
         await Throws<ModelProtocolException>(() => Task.FromResult(ProviderClient.ParseDecision("{\"actionId\":\"map:1\",\"routePlan\":" + route + "}", Frame().Actions)));
 });
 
@@ -347,14 +380,6 @@ await Test("usage covers DeepSeek and OpenAI with missing counts nullable", () =
     using var absent = JsonDocument.Parse("{}");
     Check(ProviderClient.ReadUsage(absent.RootElement, 42) == new ProviderUsage(null, null, null, 42), "missing usage stays nullable");
     return Task.CompletedTask;
-});
-
-await Test("route candidate ID parses without routePlan and respects length and type", async () =>
-{
-    var decision = ProviderClient.ParseDecision("{\"actionId\":\"map:1\",\"routeOptionId\":\"route-003\",\"planReason\":\"Rest before boss\"}", Frame().Actions);
-    Check(decision.RouteOptionId == "route-003" && decision.RoutePlan == null && decision.PlanReason == "Rest before boss", "candidate selection");
-    foreach (var option in new[] { "42", "\"\"", JsonSerializer.Serialize(new string('x', 81)) })
-        await Throws<ModelProtocolException>(() => Task.FromResult(ProviderClient.ParseDecision("{\"actionId\":\"map:1\",\"routeOptionId\":" + option + "}", Frame().Actions)));
 });
 
 await Test("explicit thinking extension respects protocol and default", async () =>
@@ -380,23 +405,26 @@ await Test("explicit thinking extension respects protocol and default", async ()
     }
 });
 
-await Test("combat requests enable thinking across both protocols and choice scenes", async () =>
+await Test("combat and card prompts respect quick mode and manual thinking opt-in", async () =>
 {
     foreach (var responses in new[] { false, true })
     foreach (string scene in new[] { "Combat", "HandCardSelect", "NCombatPileCardSelectScreen" })
+    foreach (var thinking in new[] { false, true })
     {
-        var config = Config(); config.ThinkingEnabled = false; config.ApiMode = responses ? "Responses" : "ChatCompletions";
+        var config = AutopilotConfig.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json"));
+        config.ThinkingEnabled = thinking;
+        config.ApiMode = responses ? "Responses" : "ChatCompletions";
         using var http = new HttpClient(new FakeHandler(async (request, ct) =>
         {
             using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-            Check(responses ? doc.RootElement.GetProperty("reasoning").GetProperty("effort").GetString() == "high"
-                : doc.RootElement.GetProperty("thinking").GetProperty("type").GetString() == "enabled", "combat thinking must be enabled: " + scene);
+            Check(responses ? doc.RootElement.GetProperty("reasoning").GetProperty("effort").GetString() == (thinking ? "high" : "none")
+                : doc.RootElement.GetProperty("thinking").GetProperty("type").GetString() == (thinking ? "enabled" : "disabled"), "combat thinking setting: " + scene);
             return responses ? JsonResponse(new { output_text = "{\"actionId\":\"map:1\",\"reason\":\"ready\"}" }) : Chat("{\"actionId\":\"map:1\",\"reason\":\"ready\"}");
         }));
         using var client = new ProviderClient(http);
         var frame = Frame() with { Scene = scene, IsCombatDecision = true };
         await client.DecideAsync(config, frame, CancellationToken.None);
-        Check(config.ThinkingEnabled == false, "noncombat configuration retained");
+        Check(config.ThinkingEnabled == thinking, "thinking configuration retained");
     }
 });
 await Test("chat JSON mode may be disabled explicitly", async () =>
@@ -565,13 +593,79 @@ await Test("configuration roundtrip with Windows user credential", () =>
         Check(!saved.Contains(config.ApiKey), "secret encrypted at rest");
         Check(saved.Contains("ApiKeyProtected"), "encrypted field");
         var loaded = AutopilotConfig.Load(path);
-        Check(loaded.ApiKey == config.ApiKey && loaded.Strategy == config.Strategy && loaded.DecisionDelaySeconds == 1.5, "roundtrip");
-        File.WriteAllText(Path.Combine(dir, "legacy.json"), "{}");
-        config.ApiKey = ""; config.Save(path);
+        var fresh = Path.Combine(dir, "absent.json");
+        var preset = AutopilotConfig.Load(fresh);
+        Check(loaded.ApiKey == config.ApiKey && loaded.Model == config.Model && loaded.BaseUrl == config.BaseUrl,
+            "existing provider identity survives migration");
+        Check(loaded.ApiMode == preset.ApiMode && loaded.Strategy == preset.Strategy && loaded.DecisionDelaySeconds == 0.3 &&
+            loaded.BattleMethod == CombatMethod.CombatSolver && loaded.ReleaseDefaultsVersion == 3, "first upgrade");
+        Check(AutopilotConfig.Load(path).ApiKey == config.ApiKey, "encrypted key survives restart");
+        loaded.ApiKey = ""; loaded.Save(path);
         Check(AutopilotConfig.Load(path).ApiKey == "", "clear key");
-        Check(AutopilotConfig.Load(Path.Combine(dir, "absent.json")).RequestTimeoutSeconds == 45, "default config");
+        Check(preset.ApiKey == "" && preset.Model == "deepseek-flash" && preset.BaseUrl == "https://api.deepseek.com" &&
+            preset.ApiMode == "Responses" && preset.BattleMethod == CombatMethod.CombatSolver && preset.CombatAnimationSpeed == 4 &&
+            preset.ThinkingEnabled == true && preset.DeepSeekEconomy && preset.SolverMaxSpeed, "release preset");
+        preset.SaveDisplayPreferences(5, false, 150);
+        var display = AutopilotConfig.Load(fresh);
+        Check(display is { RecentDecisionCount: 5, ShowDecisionReasons: false, PetSizePercent: 150,
+            CardChoicePreviewSeconds: 1, RequestTimeoutSeconds: 90, Model: "deepseek-flash", ApiKey: "",
+            ReleaseDefaultsVersion: 3 }, "display-only save");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    return Task.CompletedTask;
+});
+
+await Test("DeepSeek preserves the navigation prefix, counts reasoning and replays only the visible answer", async () =>
+{
+    var bodies = new List<JsonElement>();
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        bodies.Add(json.RootElement.Clone());
+        return JsonResponse(new
+        {
+            output = new object[] {
+                new { type = "reasoning", id = "opaque-id", encrypted_content = new string('r', 15000) },
+                new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text = """{"actionId":"map:1","reason":"ok"}""" } } }
+            },
+            usage = new { input_tokens = 1380, output_tokens = 392, output_tokens_details = new { reasoning_tokens = 360 } }
+        });
+    }));
+    using var client = new ProviderClient(http);
+    var cfg = Config(); cfg.BaseUrl = "https://api.deepseek.com"; cfg.ApiMode = "Responses"; cfg.ThinkingEnabled = true;
+    var frame = Frame() with { Scene = "NCardRewardSelectionScreen", StableContext = new { map = new string('m', 3000) } };
+    var first = await client.DecideAsync(cfg, frame, CancellationToken.None);
+    await client.DecideAsync(cfg, frame with { Scene = "NEventRoom" }, CancellationToken.None);
+    Check(first.Usage is { ReasoningTokens: 360, CompletionTokens: 392, Scene: "NCardRewardSelectionScreen" }, "reasoning is a subset of billed output");
+    Check(bodies[0].GetProperty("instructions").GetString() == bodies[1].GetProperty("instructions").GetString(), "reward to event prefix");
+    var prefix = bodies[0].GetProperty("input"); var next = bodies[1].GetProperty("input");
+    Check(prefix.EnumerateArray().Select((item,i) => item.GetRawText() == next[i].GetRawText()).All(x => x), "exact replayed input prefix");
+    Check(next[2].GetProperty("content").GetString()!.Contains("map:1") && !next.GetRawText().Contains("opaque-id"), "compact answer");
+    Check(bodies[1].GetProperty("reasoning").GetProperty("effort").GetString() == "low", "light reasoning");
+    await client.DecideAsync(cfg, frame with { IsCombatDecision = true }, CancellationToken.None);
+    cfg.DeepSeekEconomy = false;
+    await client.DecideAsync(cfg, frame, CancellationToken.None);
+    Check(bodies.Skip(2).All(b => b.GetProperty("reasoning").GetProperty("effort").GetString() == "high"), "API combat and opt-out");
+});
+
+await Test("a skipped card reappears after rebase, rollback and replay with a valid definition", () =>
+{
+    var session = new AgentSession();
+    var identity = new AgentSession.SessionIdentity("fixture", "test", "", "Responses", null, "", "run", null, false);
+    var stable = JsonSerializer.Serialize(new { stableContext = new { cardDictionary = new[] { "X", "Y", "Z" }.Select(k => new { cardRef=k, definition=new { id="CARD."+k, effect=new string('x', 900) } }) } });
+    AgentSession.SessionRequest Offer(string key, int turns)
+    {
+        var s = JsonSerializer.Serialize(new { state = new { updateType = "snapshot", game = new { deck = new[] { new { cardRef = "X" } } } }, actions = new[] { new { cardRef = key } } });
+        return session.Prepare(identity, true, false, stable, stable, s, s, turns, 20000, 4, true);
+    }
+    var xy = Offer("Y", 12); session.Commit(xy, [], null);
+    var xz = Offer("Z", 1); session.Commit(xz, [], null);
+    Check(!xz.Stable.Contains("CARD.Y") && xz.Stable.Contains("CARD.X") && xz.Stable.Contains("CARD.Z"), "current deck and choices");
+    var again = Offer("Y", 12);
+    string delta = again.Input[^2]["content"]!.ToString();
+    Check(delta.Contains("newCardDefinitions") && delta.Contains("CARD.Y") && !delta.Contains("CARD.X"), "reintroduced stale option");
+    session.Commit(again, [], null); session.DiscardLastDecision();
+    Check(Offer("Y", 12).Input[^2]["content"]!.ToString() == delta, "rollback restores dictionary scope");
     return Task.CompletedTask;
 });
 
@@ -757,66 +851,55 @@ await Test("response body interruption is retryable and leaves session intact", 
     await Throws<ProviderTransientException>(() => client.DecideAsync(Config(), Frame(), CancellationToken.None));
 });
 
-await Test("unique first step binds the complete native route", async () =>
+DecisionFrame MapRequest() => Frame() with
 {
-    var frame = Frame() with { State = new { mapPlanningRequired = true, routeOptions = new[] { new { id="r1", firstActionId="map:1" }, new { id="r2", firstActionId="map:2" } } } };
-    using var http = new HttpClient(new FakeHandler((_,_) => Task.FromResult(Chat("""{"action_id":"map:1"}"""))));
-    using var client = new ProviderClient(http);
-    Check((await client.DecideAsync(Config(),frame,default)).RouteOptionId == "r1", "deduced route");
-});
-await Test("Responses schema negotiation preserves gateway protocol and caches format", async () =>
+    State = new { mapPlanningRequired = true },
+    Actions = new[] { new LegalAction("map:1", "Campfire", "travel", new { row=1,column=2 }),
+        new LegalAction("map:2","Elite","travel",new { row=1,column=3 }) }
+};
+
+await Test("Responses route schema uses native coordinates and negotiates compatible JSON", async () =>
 {
     var cfg = Config(); cfg.ApiMode="Responses"; cfg.Model="format-test";
-    var frame = Frame() with { State = new { mapPlanningRequired=true, routeOptions=new[] { new { id="r1", firstActionId="map:1" } } } };
     int calls=0;
     using var http = new HttpClient(new FakeHandler(async (request,ct) => {
         Check(request.RequestUri!.AbsolutePath.EndsWith("/responses"),"protocol preserved");
         using var body=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
         var format=body.RootElement.GetProperty("text").GetProperty("format");
         if(++calls==1){
-            Check(format.GetProperty("strict").GetBoolean() && format.GetProperty("schema").GetProperty("properties").GetProperty("routeOptionId").GetProperty("enum")[0].GetString()=="r1","strict allowed IDs");
+            var fields=format.GetProperty("schema").GetProperty("properties");
+            Check(format.GetProperty("strict").GetBoolean() && fields.GetProperty("routePlan").GetProperty("items").GetProperty("properties").TryGetProperty("column", out _) && !fields.TryGetProperty("routeOptionId", out _),"strict coordinates");
             return new HttpResponseMessage(HttpStatusCode.BadRequest){Content=new StringContent("""{"error":{"message":"json_schema is not supported"}}""", Encoding.UTF8,"application/json")};
         }
         Check(format.GetProperty("type").GetString()=="json_object","compatible JSON");
-        return JsonResponse(new {output_text="""{"decision":{"route_id":"r1"}}"""});
+        return JsonResponse(new {output_text="""{"decision":{"route_plan":[{"row":1,"column":2},[2,0]]}}"""});
     }));
     using var client = new ProviderClient(http);
-    for(int i=0;i<2;i++)Check((await client.DecideAsync(cfg,frame,default)).ActionId=="map:1","mapped");
+    for(int i=0;i<2;i++)Check((await client.DecideAsync(cfg,MapRequest(),default)).ActionId=="map:1","derived from first coordinate");
     Check(calls==3,"cache format");
 });
-await Test("map path and ID must agree even with nested trailing commas", async () =>
-{
-    var frame = Frame() with { State = new { mapPlanningRequired=true, routeOptions=new[] { new { id="r1", firstActionId="map:1", path=new[]{new[]{1,2}} } } } };
-    int call = 0;
-    using var http = new HttpClient(new FakeHandler((_,_) => Task.FromResult(Chat(++call == 1
-        ? """{"routeOptionId":"r1","routePlan":[[1,3]]}""" : """{"routeOptionId":"r1","routePlan":[[1,2],]}"""))));
-    using var client = new ProviderClient(http);
-    await Throws<ModelProtocolException>(() => client.DecideAsync(Config(),frame,default));
-    Check((await client.DecideAsync(Config(),frame,default)).RouteOptionId == "r1", "consistent path");
-});
-await Test("route ID conflicts and duplicate aliases fail with HTTP evidence",async()=>{
-    var frame=Frame() with {State=new {mapPlanningRequired=true,routeOptions=new[] {new {id="r1",firstActionId="map:1"}}}};
-    foreach(var reply in new[]{"""{"routeOptionId":"r1","actionId":"map:2"}""","""{"routeOptionId":"r1","route_id":"r1"}""","""{"actionId":"map:1","routeOptionId":"invented"}"""}){
+await Test("map rejects stale IDs, invalid starts, missing paths and duplicate aliases",async()=>{
+    foreach(var reply in new[]{"""{"routeOptionId":"r1","actionId":"map:2"}""","""{"actionId":"map:1","routePlan":[[1,3]]}""","""{"routePlan":[[1,7]]}""","""{"routePlan":[[1,2]],"route_plan":[[1,3]]}""","""{"routePlan":[]}"""}){
         using var http = new HttpClient(new FakeHandler((_,_)=>Task.FromResult(Chat(reply))));using var client=new ProviderClient(http);
-        try{await client.DecideAsync(Config(),frame,default);throw new Exception("conflict accepted");}catch(ModelProtocolException ex){Check(ex.HttpStatusCode==200,"response status");}
+        try{await client.DecideAsync(Config(),MapRequest(),default);throw new Exception("conflict accepted");}catch(ModelProtocolException ex){Check(ex.HttpStatusCode==200,"response status");}
     }
 });
-await Test("map planning requires the model selected full route before session commit", async () =>
+await Test("invalid edges stay outside session and retry can use a different branch", async () =>
 {
     int call = 0; var counts = new List<int>();
     using var http = new HttpClient(new FakeHandler(async (request, ct) =>
     {
         using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
         counts.Add(body.RootElement.GetProperty("messages").GetArrayLength());
-        Check(body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!.Contains("routeOptionId"), "map reply contract in instructions");
-        if (call == 1) Check(body.RootElement.GetRawText().Contains("ambiguous"), "targeted repair");
-        return Chat(++call == 1 ? "{\"actionId\":\"map:1\"}" : "{\"actionId\":\"map:1\",\"routeOptionId\":\"route-001\"}");
+        Check(!body.RootElement.GetRawText().Contains("routeOptionId"), "open map contract");
+        if (call == 1) Check(body.RootElement.GetRawText().Contains("edge correction"), "targeted repair");
+        return Chat(++call == 1 ? """{"routePlan":[[1,2],[3,0]]}""" : """{"routePlan":[[1,3],[2,0],[3,0]]}""");
     }));
     using var client = new ProviderClient(http);
-    var frame = Frame() with { State = new { mapPlanningRequired = true, routeOptions = new[] { new { id = "route-001", firstActionId = "map:1" }, new { id = "route-002", firstActionId = "map:1" } } } };
+    var frame = MapRequest() with { ValidateRoute = d => { if (d.RoutePlan!.Count != 3) throw new ModelProtocolException("edge") { RetryHint = "edge correction" }; } };
     await Throws<ModelProtocolException>(() => client.DecideAsync(Config(), frame, CancellationToken.None));
-    Check((await client.DecideAsync(Config(), frame, CancellationToken.None)).RouteOptionId == "route-001", "model owns complete route choice");
-    Check(counts.SequenceEqual(new[] { 3, 3 }), "incomplete map proposal stays outside session");
+    Check((await client.DecideAsync(Config(), frame, CancellationToken.None)).ActionId == "map:2", "new legal branch");
+    Check(counts.SequenceEqual(new[] { 3, 3 }), "invalid proposal stays outside session");
 });
 
 await Test("reflection uses one short stateless request and leaves prose filtering to storage", async () =>

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
@@ -28,6 +29,7 @@ internal static class OfficialSolver
             if (start == null || FindController(assembly) is not { } candidate) continue;
             try
             {
+                SeedSettings(ProjectSettings.GlobalizePath("user://combat_solver_settings.json"));
                 if (start.Invoke(null, null) is false || !IsEnabled(assembly)) continue;
                 controller = embeddedController = candidate;
                 GD.Print("[SpireAutopilot] Embedded combat solver ready " + assembly.GetName().Version);
@@ -38,6 +40,64 @@ internal static class OfficialSolver
                 GD.PushWarning("[SpireAutopilot] Embedded solver initialization failed: "
                     + (ex.GetBaseException().Message));
             }
+        }
+    }
+
+    // CombatSolver rewrites only its own fields on every F8 save. Keep the migration
+    // receipt beside its profile and accept the inline version from earlier builds.
+    internal static void SeedSettings(string path)
+    {
+        const int version = 1;
+        string receipt = path + ".spire-autopilot-version";
+        try
+        {
+            using var stream = typeof(OfficialSolver).Assembly.GetManifestResourceStream("SpireAutopilot.CombatSolverDefaults.json")
+                ?? throw new InvalidDataException("找不到内置战斗求解器配置。");
+            using var template = JsonDocument.Parse(stream);
+            var defaults = template.RootElement;
+            bool needsDefaults = true;
+            if (File.Exists(path))
+            {
+                try
+                {
+                    using var current = JsonDocument.Parse(File.ReadAllText(path));
+                    var profile = current.RootElement;
+                    if (profile.ValueKind != JsonValueKind.Object) throw new JsonException();
+                    if (File.Exists(receipt) && int.TryParse(File.ReadAllText(receipt), out int applied)
+                        && applied >= version) return;
+                    bool seeded = profile.TryGetProperty("spireAutopilotDefaultsVersion", out var tag)
+                        && tag.ValueKind == JsonValueKind.Number && tag.TryGetInt32(out int prior) && prior >= version;
+                    needsDefaults = !seeded && !defaults.EnumerateObject().All(item =>
+                        profile.TryGetProperty(item.Name, out var value) && JsonElement.DeepEquals(item.Value, value));
+                }
+                catch (JsonException)
+                {
+                    File.Copy(path, path + "." + Guid.NewGuid().ToString("N") + ".bak");
+                }
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            if (needsDefaults) WriteAtomically(path, defaults.GetRawText());
+            WriteAtomically(receipt, version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            GD.PushWarning("[SpireAutopilot] Solver settings: " + ex.GetType().Name);
+        }
+    }
+
+    private static void WriteAtomically(string path, string text)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, text);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

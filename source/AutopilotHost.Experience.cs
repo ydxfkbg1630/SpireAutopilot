@@ -194,7 +194,7 @@ public partial class AutopilotHost
         bool providerChanged = previous.BaseUrl != current.BaseUrl || previous.Model != current.Model ||
             previous.ApiMode != current.ApiMode || previous.ApiKey != current.ApiKey ||
             previous.UseClaudeCode != current.UseClaudeCode || previous.UseJsonMode != current.UseJsonMode ||
-            previous.ThinkingEnabled != current.ThinkingEnabled ||
+            previous.ThinkingEnabled != current.ThinkingEnabled || previous.DeepSeekEconomy != current.DeepSeekEconomy ||
             previous.RequestTimeoutSeconds != current.RequestTimeoutSeconds;
         if (providerChanged || (!previous.ReflectAfterRun && current.ReflectAfterRun))
         {

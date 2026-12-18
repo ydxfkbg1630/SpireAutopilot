@@ -14,7 +14,7 @@ namespace SpireAutopilot;
 
 public sealed partial class GameAdapter
 {
-    private AdviceMarker? choiceMarker, combatMarker;
+    private AdviceMarker? choiceMarker, combatMarker, merchantTarget;
     private AdviceMarker? enemyMarker;
     private CombatHint? combatHint;
     private string? combatMarkLabel;
@@ -29,6 +29,8 @@ public sealed partial class GameAdapter
 
     private void ClearChoiceHighlight()
     {
+        RetireMarker(merchantTarget);
+        merchantTarget = null;
         RetireMarker(choiceMarker);
         choiceMarker = null;
     }
@@ -75,6 +77,11 @@ public sealed partial class GameAdapter
             NCardBundle bundle => bundle.Hitbox,
             _ => node as Control
         };
+        if (recommendation.Details is MerchantThrow choice && control is { } merchant)
+        {
+            merchantTarget = AdviceMarker.Attach(screen, () => merchant, true);
+            control = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(choice.slot);
+        }
         if (recommendation.Kind.StartsWith("discard_potion_", StringComparison.Ordinal)
             && int.TryParse(recommendation.Kind.AsSpan("discard_potion_".Length), out var index))
             control = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(index);

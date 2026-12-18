@@ -26,6 +26,13 @@ Check(LocalDecisionPolicy.Choose(Rewards(proceed with { Details = new { skipsRew
 Check(LocalDecisionPolicy.Choose(Rewards(proceed with { Details = new { skipsRewards = false } }))?.Id == "go");
 var openShop = new LegalAction("open", "open merchant stock", "open_shop");
 Check(LocalDecisionPolicy.Choose(new("t", "NStandardMerchantRoom", new { }, [openShop, proceed])) == openShop);
+foreach (string merchant in new[] { "NStandardMerchantRoom", "NFakeMerchant" })
+{
+    var toss = new LegalAction("throw", "throw foul potion", "throw_foul_potion");
+    Check(LocalDecisionPolicy.Choose(new("t", merchant, new {}, [openShop, proceed])) == openShop);
+    Check(LocalDecisionPolicy.Choose(new("t", merchant, new {}, [toss, openShop])) == null);
+    Check(LocalDecisionPolicy.Choose(new("t", merchant, new {}, [openShop, toss])) == null);
+}
 var dialogue = new LegalAction("dialogue", "continue dialogue", "dialogue");
 Check(LocalDecisionPolicy.Choose(new("t", "NEventRoom", new { }, [dialogue])) == dialogue);
 var back = new LegalAction("back", "back", "cancel_selection");

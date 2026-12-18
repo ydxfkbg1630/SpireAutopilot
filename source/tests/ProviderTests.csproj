@@ -5,8 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../DefaultAutopilotConfig.json" LogicalName="SpireAutopilot.Defaults.json" />
+    <Compile Include="../WorkshopCredential.cs" />
     <Compile Include="../FaultReport.cs" Link="FaultReport.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="../AutopilotConfig.cs" Link="AutopilotConfig.cs" />

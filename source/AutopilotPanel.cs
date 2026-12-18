@@ -2,6 +2,7 @@ using Godot;
 namespace SpireAutopilot;
 public partial class AutopilotPanel : CanvasLayer
 {
+    private CheckBox deepSeekEconomy = null!;
     internal void SetForecast(string text) => monitor.SetForecast(text);
     private CheckBox forecastBox=null!;
     private CheckBox autoNextRun = null!;
@@ -140,6 +141,8 @@ public partial class AutopilotPanel : CanvasLayer
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
         var models=Page("模型");model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
+        deepSeekEconomy = Check(models, "DeepSeek 官方接口省费模式", config.DeepSeekEconomy);
+        deepSeekEconomy.TooltipText = "启用思考时，局外使用轻量思考，计划纠错与 API 战斗使用深度思考。选择快速决策后，全部场景关闭思考。";
         connectionToggle = new Button { Text = "展开连接设置" };
         models.AddChild(connectionToggle);
         connection = new VBoxContainer();
@@ -384,6 +387,7 @@ public partial class AutopilotPanel : CanvasLayer
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,
         AllowNativeUiFallback = fallback.ButtonPressed,
         Temperature = initial.Temperature,
+        DeepSeekEconomy = deepSeekEconomy.ButtonPressed,
         ThinkingEnabled = thinking.Selected == 0 ? null : thinking.Selected == 1,
         UseJsonMode = jsonMode.ButtonPressed,
     };
@@ -397,9 +401,9 @@ public partial class AutopilotPanel : CanvasLayer
     {
         var hint = battleMethod.Selected switch
         {
-            1 => "按回合规划出牌，默认参考农神实战。此模式可能大幅增加 API 用量和费用。",
+            1 => "按回合规划出牌，默认优先整局通关。此模式可能大幅增加 API 用量和费用。",
 #if !SPIRE_AUTOPILOT_WORKSHOP
-            2 => string.IsNullOrEmpty(status) ? "默认使用内置 SpireAdvisor，在本机运行。" : status,
+            2 => string.IsNullOrEmpty(status) ? "使用内置 SpireAdvisor，在本机运行。" : status,
 #endif
             _ => "使用领航内置的战斗求解器。"
         };
