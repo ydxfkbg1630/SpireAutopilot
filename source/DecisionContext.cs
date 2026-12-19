@@ -239,10 +239,17 @@ public sealed class DecisionContext
         return result;
     }
 
-    private JsonNode? Compact(JsonNode? node)
+    // The combat provider uses a self-contained prompt, without the navigation card dictionary.
+    internal JsonNode? InlineOpening(object? value) => Compact(JsonSerializer.SerializeToNode(value), inlineCards: true);
+
+    private JsonNode? Compact(JsonNode? node) => Compact(node, inlineCards: false);
+
+    private JsonNode? Compact(JsonNode? node, bool inlineCards)
     {
         if (node is JsonObject obj)
         {
+            if (inlineCards && obj.ContainsKey("description") && (obj.ContainsKey("modelId") || obj.ContainsKey("id")))
+                return NativeModel(obj);
             if (Str(obj["id"]) is { } id && obj.ContainsKey("description"))
             {
                 if (id.StartsWith("CARD.", StringComparison.Ordinal)) return CardReference(obj);
@@ -252,10 +259,10 @@ public sealed class DecisionContext
             var result = new JsonObject();
             foreach (var pair in obj)
                 result[pair.Key] = pair.Key is "description" or "prompt" && Str(pair.Value) is { } text
-                    ? JsonValue.Create(Plain(text)) : Compact(pair.Value);
+                    ? JsonValue.Create(Plain(text)) : Compact(pair.Value, inlineCards);
             return result;
         }
-        if (node is JsonArray array) return new JsonArray(array.Select(Compact).ToArray());
+        if (node is JsonArray array) return new JsonArray(array.Select(item => Compact(item, inlineCards)).ToArray());
         return node?.DeepClone();
     }
 

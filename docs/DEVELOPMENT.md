@@ -52,7 +52,7 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
 
-完整版源码位于 `main` 分支，0.5.26 工坊源码位于 `workshop/0.5.26` 分支。切换到工坊分支后，以游戏目录、求解器项目和输出目录为参数执行 `tools/Build-Workshop.ps1`。下列命令适用于完整版分支。
+完整版源码位于 `main` 分支，各版工坊源码位于对应的 `workshop/<版本>` 分支。切换到工坊分支后，以游戏目录、求解器项目和输出目录为参数执行 `tools/Build-Workshop.ps1`。下列命令适用于完整版分支。
 
 完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、SpireNet 2.2 的六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 和 SpireNet 从各自官方 Release 获取，Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
 

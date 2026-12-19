@@ -38,6 +38,10 @@ internal sealed class CombatAdvisor : IDisposable
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待出牌阶段");
     internal static bool AutomaticDeploymentAllowed { get; set; }
     internal static bool AdvisoryDeploymentAllowed { get; set; }
+    internal static bool ModelOpeningEnabled { get; set; }
+    internal static bool IsOpening(CombatState? state) =>
+        state is { Players.Count: 1, CurrentSide: CombatSide.Player }
+        && state.Players[0].PlayerCombatState is { TurnNumber: <= 1, Phase: PlayerTurnPhase.Start or PlayerTurnPhase.AutoPrePlay };
     internal bool UsesPotion { get; private set; }
 
     internal static void InstallGuards(Harmony patcher, Type controller)
@@ -48,13 +52,19 @@ internal sealed class CombatAdvisor : IDisposable
         var setup = controller.Assembly.GetType("CombatSolver.PlayerTurnSetupCoordinator", true)!;
         foreach (string method in new[] { "StartDeployment", "StartFullAutoDeployment", "RequestDeploy" })
             patcher.Patch(controller.GetMethod(method, Static)!, prefix: guard);
-        foreach (string method in new[] { "TryInterceptSetup", "TryContinuePlannedChoice", "StartReplayDriver" })
+        patcher.Patch(setup.GetMethod("TryInterceptSetup", Static)!,
+            prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowSetup)));
+        foreach (string method in new[] { "TryContinuePlannedChoice", "StartReplayDriver" })
             patcher.Patch(setup.GetMethod(method, Static)!, prefix: guard);
         patcher.Patch(controller.GetMethod("SetFullAuto", Static)!,
             prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowFullAutoChange)));
     }
 
     private static bool AllowAutomatic() => AutomaticDeploymentAllowed || AdvisoryDeploymentAllowed;
+    // Returning false leaves the original game in charge of displaying the opening prompt.
+    // Later turns still replay the solver's planned choices, including on-draw triggers.
+    private static bool AllowSetup(CombatManager __0) =>
+        AllowAutomatic() && !(ModelOpeningEnabled && IsOpening(__0.DebugOnlyGetState()));
     private static bool AllowFullAutoChange(bool __2) => !__2 || AutomaticDeploymentAllowed;
 
     internal CombatAdvisor(Type controller, Action<string> reportPlayerAction)
