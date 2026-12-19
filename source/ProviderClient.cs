@@ -65,6 +65,7 @@ public sealed partial class ProviderClient : IDisposable
             "shopPlan" => "Use actionId shop-plan and shopPlan per task. Array rows follow removalCandidatesColumns.",
             "upgradePlan" => "Use actionId upgrade-plan and upgradePlan including prior picks. Array rows follow CandidatesColumns.",
             "toyPlan" => "Use actionId toy-order and toyPlan.order with every offered ID exactly once.",
+            "openingPlan" => "Use actionId pick-opening and openingPlan, an ordered JSON array of distinct candidate action IDs for this prompt.",
             "combatPlan" => "Use actionId plan_turn and a complete ordered combatPlan array including required choices and end_turn.",
             _ => f.Scene switch
             {
@@ -164,7 +165,8 @@ public sealed partial class ProviderClient : IDisposable
         bool officialOpenAi = responses && !claudeCode && endpoint.Host.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
         bool openAiServer = officialOpenAi && persistent;
         bool deepSeek = !claudeCode && endpoint.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase);
-        bool economy = deepSeek && config.DeepSeekEconomy && !frame.IsCombatDecision && frame.Scene != "PilotChat";
+        bool economy = deepSeek && config.DeepSeekEconomy && (!frame.IsCombatDecision || frame.Scene == "CombatOpening")
+            && frame.Scene != "PilotChat";
         var scopeNode = JsonSerializer.SerializeToNode(frame.FullState ?? frame.State);
         var game = scopeNode?["game"] ?? scopeNode;
         string strategy = reflection || frame.Scene == "ConnectionTest" ? "" :
@@ -192,7 +194,9 @@ public sealed partial class ProviderClient : IDisposable
         var volatileInput = EncodeTurn(frame.State);
         var fullVolatileInput = EncodeTurn(frame.FullState ?? frame.State);
         string scope = (game?["runKey"]?.ToString() ?? "unscoped") + ":" + (game?["CurrentActIndex"]?.ToString() ?? game?["currentActIndex"]?.ToString() ?? "0");
-        bool? effectiveThinking = config.ThinkingEnabled;
+        // An opening prompt selects from an existing offer. DeepSeek economy mode reserves
+        // extended reasoning for the other decisions and leaves the player's setting intact.
+        bool? effectiveThinking = economy && frame.Scene == "CombatOpening" ? false : config.ThinkingEnabled;
         var identity = new AgentSession.SessionIdentity(endpoint.ToString(), config.Model, strategy, claudeCode ? "ClaudeCode" : config.ApiMode, effectiveThinking, config.ApiKey, scope, config.Temperature, config.UseJsonMode);
         var requestSession = reflection ? new AgentSession() : session;
         var proposal = requestSession.Prepare(identity, responses, openAiServer, stableInput, fullStableInput, volatileInput, fullVolatileInput,

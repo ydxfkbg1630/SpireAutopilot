@@ -23,6 +23,11 @@ internal static class SolverProgressCapture
     private static SolverProgressView? lastDelivered;
     private static FieldInfo? searchSessionField;
     private static PropertyInfo? interactionProperty;
+    private static PropertyInfo? searchCancellationProperty;
+    private static FieldInfo? setupPlanField;
+    private static Func<bool>? setupSearching;
+    private static PropertyInfo? setupInteractionProperty;
+    private static FieldInfo? setupCancellationField;
     private static FieldInfo? immutableProgressField;
     private static PropertyInfo? progressDisplayProperty;
     private static PropertyInfo? searchStartedAtProperty;
@@ -36,6 +41,13 @@ internal static class SolverProgressCapture
             ?? throw new MissingFieldException(controller.FullName, "_search");
         interactionProperty = searchSessionField.FieldType.GetProperty("Interaction", Members)
             ?? throw new MissingMemberException(searchSessionField.FieldType.FullName, "Interaction");
+        searchCancellationProperty = searchSessionField.FieldType.GetProperty("Cancellation", Members);
+        // Turn setup owns a separate worker. Its plan also survives completion for choice replay.
+        var setup = solver.GetType("CombatSolver.PlayerTurnSetupCoordinator");
+        setupPlanField = setup?.GetField("_active", Members);
+        setupSearching = setup?.GetProperty("IsSearching", Members)?.GetMethod?.CreateDelegate<Func<bool>>();
+        setupInteractionProperty = setupPlanField?.FieldType.GetProperty("Interaction", Members);
+        setupCancellationField = setupPlanField?.FieldType.GetField("SearchCancellation", Members);
         var interaction = interactionProperty.PropertyType;
         immutableProgressField = interaction.GetField("Progress", Members)
             ?? throw new MissingFieldException(interaction.FullName, "Progress");
@@ -64,44 +76,61 @@ internal static class SolverProgressCapture
         ReadProgress(__0, "native_ShowProgress");
     }
 
-    private static void ReadProgress(object progress, string source)
+    private static void ReadProgress(object progress, string source, long clockMs = 0, bool setup = false)
     {
         long milliseconds = Convert.ToInt64(progressProperties["ElapsedMilliseconds"].GetValue(progress));
         long expanded = Convert.ToInt64(progressProperties["ExpandedNodes"].GetValue(progress));
         long budget = Convert.ToInt64(progressProperties["RequestBudgetMilliseconds"].GetValue(progress));
-        current = new("search", (string?)progressProperties["Phase"].GetValue(progress) ?? "计算路线",
-            milliseconds / 1000d, expanded, budget > 0 ? budget / 1000d : null,
-            Detail: "求解阶段；时间预算为搜索上限");
+        string? phase = (string?)progressProperties["Phase"].GetValue(progress);
+        current = new("search", string.IsNullOrWhiteSpace(phase) ? "计算路线" : phase,
+            Math.Max(clockMs, milliseconds) / 1000d, expanded > 0 ? expanded : null, budget > 0 ? budget / 1000d : null,
+            Detail: setup ? "正在比较回合开始时的选牌与出牌路线。" : "正在比较出牌路线。");
         Record(source);
     }
+
+    internal static bool HasSetupOwner => setupPlanField?.GetValue(null) != null;
 
     /// <summary>Called by the 5Hz bridge sampler. Reads immutable worker telemetry without invoking UI rendering.</summary>
     internal static SolverProgressView ReadNativeSearch()
     {
-        var session = searchSessionField?.GetValue(null);
-        if (session == null) return current.Mode == "search" ? current : new("search", "等待搜索初始化");
-        var interaction = interactionProperty!.GetValue(session);
+        // Read the live owner on the game thread. A deferred search has no worker yet.
+        var plan = setupSearching?.Invoke() == true ? setupPlanField?.GetValue(null) : null;
+        bool setup = plan != null && setupCancellationField?.GetValue(plan) is CancellationTokenSource { IsCancellationRequested: false };
+        object? interaction = setup ? setupInteractionProperty?.GetValue(plan) : null;
+        if (interaction == null && searchSessionField?.GetValue(null) is { } session
+            && searchCancellationProperty?.GetValue(session) is not CancellationTokenSource { IsCancellationRequested: true })
+        {
+            setup = false;
+            interaction = interactionProperty!.GetValue(session);
+        }
+        if (interaction == null)
+        {
+            var pending = new SolverProgressView("waiting", "等待战斗状态同步");
+            if (current.Mode == "search") current = pending;
+            return pending;
+        }
+
+        var display = progressDisplayProperty!.GetValue(interaction);
+        long started = (long)searchStartedAtProperty!.GetValue(display)!;
+        long clockMs = Math.Max(0, System.Environment.TickCount64 - started);
         // Worker publishes a fully constructed immutable SolverProgress with Volatile.Write.
         // Read the reference atomically and apply an acquire barrier before reading its fields.
         var raw = immutableProgressField!.GetValue(interaction);
         System.Threading.Thread.MemoryBarrier();
         if (raw != null)
         {
-            ReadProgress(raw, "native_search_progress_read");
+            ReadProgress(raw, setup ? "native_setup_progress_read" : "native_search_progress_read", clockMs, setup);
             return current;
         }
-        var display = progressDisplayProperty!.GetValue(interaction);
-        long started = (long)searchStartedAtProperty!.GetValue(display)!;
-        current = new("search", "等待首批搜索结果",
-            Math.Max(0, System.Environment.TickCount64 - started) / 1000d,
-            Detail: "已用时间来自原生搜索会话起点");
-        Record("native_search_start_clock_read");
+        current = new("search", setup ? "计算回合开始选牌" : "计算出牌路线", clockMs / 1000d,
+            Detail: "正在评估首批候选方案。");
+        Record(setup ? "native_setup_start_clock_read" : "native_search_start_clock_read");
         return current;
     }
 
     private static void SearchingPrefix()
     {
-        if (SolverPresentation.Active) { current = new("search", "开始计算路线", 0, 0); Record("native_ShowSearching"); }
+        if (SolverPresentation.Active) { current = new("search", "开始计算路线"); Record("native_ShowSearching"); }
     }
 
     private static void DeploymentPrefix(int completedActions, int actionCount, string? currentCardTitle)

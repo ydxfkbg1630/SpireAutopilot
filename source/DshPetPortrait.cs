@@ -6,15 +6,18 @@ namespace SpireAutopilot;
 
 public partial class DshPetPortrait : Control
 {
-    // Retain the current strip and the last two strips for the usual thinking/result/idle cycle.
+    // The three search strips also fit this cache for an entire long solve.
     private const int CacheLimit = 3;
+    private const int SettleFrames = 6;
+    private static readonly string[] SearchClips = ["thinking", "result", "waiting"];
     private static readonly Lazy<MotionCatalog> Catalog = new(ReadCatalog);
     private static readonly Assembly Resources = typeof(DshPetPortrait).Assembly;
     private readonly List<(string Id, ImageTexture Texture)> textures = [];
     private readonly HashSet<string> failed = [];
     private Godot.Timer? clock;
     private ImageTexture? atlas;
-    private string requested = "idle", loaded = "";
+    private string requested = "idle", target = "idle", loaded = "";
+    private int searchClip = -1, settleTicks;
     private int columns, tileSize, frameCount, frame;
     private Task<Image>? decoding;
     private string decodingId = "";
@@ -38,8 +41,39 @@ public partial class DshPetPortrait : Control
     {
         if (requested == motion) return;
         requested = motion;
+        // Short gaps between solver updates should continue the same gesture.
+        if (motion == "idle" && searchClip >= 0 && IsVisibleInTree() && frameCount > 1)
+        {
+            settleTicks = SettleFrames;
+            return;
+        }
+        settleTicks = 0;
+        if (motion == "solving")
+        {
+            if (searchClip >= 0) return;
+            NextSearchClip();
+        }
+        else
+        {
+            searchClip = -1;
+            target = motion;
+        }
         SyncVisibility();
     }
+
+    private void NextSearchClip()
+    {
+        for (int i = 0; i < SearchClips.Length; i++)
+        {
+            searchClip = (searchClip + 1) % SearchClips.Length;
+            target = SearchClips[searchClip];
+            if (!failed.Contains(target)) return;
+        }
+        searchClip = -1;
+        target = "idle";
+    }
+
+    private double FrameSeconds => 1d / (Catalog.Value.Fps * (searchClip >= 0 ? 1.5 : 1));
 
     private void SyncVisibility()
     {
@@ -49,13 +83,33 @@ public partial class DshPetPortrait : Control
             clock.Stop();
             return;
         }
-        if (loaded != requested && !failed.Contains(requested)) RequestAtlas();
-        if (frameCount > 1 && clock.IsStopped()) clock.Start();
+        if (loaded != target && !failed.Contains(target)) RequestAtlas();
+        if (frameCount > 1)
+        {
+            clock.WaitTime = FrameSeconds;
+            if (clock.IsStopped()) clock.Start();
+        }
     }
 
     private void AdvanceFrame()
     {
         if (frameCount < 2) return;
+        if (settleTicks > 0 && --settleTicks == 0)
+        {
+            searchClip = -1;
+            target = "idle";
+            SyncVisibility();
+            return;
+        }
+        else if (searchClip >= 0 && settleTicks == 0 && loaded == target && frame == frameCount - 1)
+        {
+            NextSearchClip();
+            if (loaded != target)
+            {
+                SyncVisibility();
+                return;
+            }
+        }
         frame = (frame + 1) % frameCount;
         QueueRedraw();
     }
@@ -65,14 +119,31 @@ public partial class DshPetPortrait : Control
         if (atlas == null || columns < 1) return;
         var region = new Rect2(frame % columns * tileSize, frame / columns * tileSize, tileSize, tileSize);
         float side = Math.Min(Size.X, Size.Y);
-        var dest = new Rect2((Size.X - side) / 2, (Size.Y - side) / 2, side, side);
+        // Transform only the draw commands. Menu hit testing and bubble layout stay fixed.
+        Vector2 center = Size * .5f;
+        if (searchClip >= 0 && loaded == target)
+        {
+            float t = frame / (float)(frameCount - 1);
+            float wave = MathF.Sin(t * MathF.Tau * 2);
+            float lift = MathF.Sin(t * MathF.Tau * 3);
+            float gain = settleTicks == 0 ? 1 : (float)settleTicks / SettleFrames;
+            (float x, float y, float tilt) = loaded switch
+            {
+                "thinking" => (.017f * wave, -.016f * lift * lift, -.048f * wave),
+                "result" => (.008f * wave, -.019f * lift * lift, .032f * lift),
+                _ => (.043f * wave, -.012f * lift * lift, .034f * wave)
+            };
+            DrawSetTransform(center + new Vector2(x, y) * (side * gain), tilt * gain);
+            center = Vector2.Zero;
+        }
+        var dest = new Rect2(center - Vector2.One * (side * .5f), Vector2.One * side);
         DrawTextureRectRegion(atlas, dest, region);
     }
 
     private void RequestAtlas()
     {
         if (decoding != null) return;
-        int cached = textures.FindIndex(t => t.Id == requested);
+        int cached = textures.FindIndex(t => t.Id == target);
         if (cached >= 0)
         {
             var entry = textures[cached];
@@ -81,8 +152,8 @@ public partial class DshPetPortrait : Control
             ShowAtlas(entry.Id, entry.Texture);
             return;
         }
-        decodingId = requested;
-        string id = requested;
+        decodingId = target;
+        string id = target;
         decoding = Task.Run(() => Decode(id));
         SetProcess(true);
     }
@@ -95,11 +166,11 @@ public partial class DshPetPortrait : Control
         try
         {
             using var image = job.GetAwaiter().GetResult();
-            if (decodingId == requested && IsVisibleInTree())
+            if (decodingId == target && IsVisibleInTree())
             {
                 var texture = ImageTexture.CreateFromImage(image);
-                textures.Add((requested, texture));
-                ShowAtlas(requested, texture);
+                textures.Add((target, texture));
+                ShowAtlas(target, texture);
                 if (textures.Count > CacheLimit)
                 {
                     textures[0].Texture.Dispose();
@@ -110,6 +181,7 @@ public partial class DshPetPortrait : Control
         catch (Exception e)
         {
             failed.Add(decodingId);
+            if (searchClip >= 0 && decodingId == target) NextSearchClip();
             GD.PushWarning($"SpireAutopilot pet '{decodingId}': {e.Message}");
         }
         SyncVisibility();
@@ -124,7 +196,7 @@ public partial class DshPetPortrait : Control
         tileSize = catalog.TileSize;
         columns = catalog.Columns;
         frame = 0;
-        clock!.Start(1d / catalog.Fps);
+        clock!.Start(FrameSeconds);
         QueueRedraw();
     }
 

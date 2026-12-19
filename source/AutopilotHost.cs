@@ -279,12 +279,14 @@ public partial class AutopilotHost : Node
         CancelApprovedUpgrade();
         toyOrder = null;
         combat.SetAutomaticDeploymentAllowed(false);
+        CombatAdvisor.ModelOpeningEnabled = false;
         game.ClearPendingReward();
         game.StopObservingPlayerChoice();
         solverBattle = null;
         combat.PauseOwnedAutomation();
         spireAdvisor.Reset();
         apiCombat.Reset();
+        ClearOpening();
         combatAdviceKey = null;
         combatEntry = 0;
         lastAutoCombatStep = null;
@@ -368,11 +370,15 @@ public partial class AutopilotHost : Node
     private void UpdateCombatControl()
     {
         if (!enabled || exiting) return;
+        CombatAdvisor.ModelOpeningEnabled = config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
+            && ProviderConfigured && (config.ApiKey.Length > 0 ||
+                Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback);
         if (TryMischiefCombat()) return;
         SolverPresentation.ActivateForExternalSolver();
         combat.SetAutomaticDeploymentAllowed(!config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
         if (!config.AutoCombat || !game.InCombat)
         {
+            ClearOpening();
             if (solverBattle != null) { game.ClearCombatHighlight(); combat.PauseOwnedAutomation(); spireAdvisor.Reset(); apiCombat.Reset(); }
             solverBattle = null;
             combatAdviceKey = null;
@@ -384,9 +390,15 @@ public partial class AutopilotHost : Node
         string identity = battle == null ? "" : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(battle).ToString();
         if (solverBattle != identity)
         {
+            ClearOpening();
             solverBattle = identity;
             GD.Print("[SpireAutopilot] COMBAT_OWNER solver=" + config.BattleMethod + " mode=" + (config.AdvisorMode ? "advisor" : "automatic"));
         }
+        if (CombatAdvisor.ModelOpeningEnabled && CombatAdvisor.IsOpening(battle) && !SolverProgressCapture.HasSetupOwner)
+        {
+            if (TickOpening(battle!)) return;
+        }
+        else ClearOpening();
         if (config.BattleMethod == CombatMethod.ApiModel)
         {
             apiCombat.Tick(config);
@@ -434,6 +446,7 @@ public partial class AutopilotHost : Node
         {
             modelThinking = false;
             presentationOwner = "战斗";
+            if (ShowOpening()) return;
             if (!config.AutoCombat)
             {
                 BeginCurrent("战斗", "手动战斗", "manual-combat");
@@ -572,7 +585,7 @@ public partial class AutopilotHost : Node
                     {
                         CombatMethod.ApiModel => apiCombat.Progress.Phase,
                         CombatMethod.SpireAdvisor => spireAdvisor.Progress.Phase,
-                        _ => combat.Status
+                        _ => opening?.Phase ?? combat.Status
                     });
                 return;
             }
@@ -927,6 +940,8 @@ public partial class AutopilotHost : Node
     public override void _ExitTree()
     {
         exiting = true;
+        CombatAdvisor.ModelOpeningEnabled = false;
+        ClearOpening();
         ReleaseCombatSpeed();
         CancelConnectionTest();
         combat.PlayerCombatAction -= RecordPlayerCombatAction;

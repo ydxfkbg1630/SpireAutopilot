@@ -213,8 +213,7 @@ public partial class AutopilotMonitor : Control
     {
         bool executing = view.Mode is "deploy" or "deployment";
         currentKey = null;
-        // Solver states can alternate every card. Keep the breathing loop continuous.
-        motion = "idle";
+        motion = view.Mode == "search" ? "solving" : "idle";
         phase = view.Phase;
         string action = string.Join("\n", new[] { view.CurrentAction, view.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
         details = action.Length > 0 ? action : view.Mode == "search" ? "正在比较出牌路线。" : executing ? "正在执行当前路线。" : "等待下一步开始。";
@@ -222,8 +221,8 @@ public partial class AutopilotMonitor : Control
         var values = new List<string>();
         if (view.Mode == "search")
         {
-            if (view.ElapsedSeconds is double elapsed) values.Add($"{elapsed:F1} 秒");
-            if (view.ExpandedNodes is long nodes) values.Add($"{nodes:N0} 节点");
+            if (view.ElapsedSeconds is double elapsed && elapsed >= .05) values.Add($"{elapsed:F1} 秒");
+            if (view.ExpandedNodes is long nodes && nodes > 0) values.Add($"{nodes:N0} 节点");
         }
         else if (executing && view.CompletedActions is int done && view.TotalActions is int total) values.Add($"{done}/{total} 步");
         SetCurrentMetrics(string.Join("  ·  ", values));

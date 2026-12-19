@@ -48,7 +48,7 @@ public sealed partial class GameAdapter
     internal IEnumerable<string> ApiCombatHandIds(ApiCombatFrame frame) =>
         LocalContext.GetMe(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
 
-    internal ApiCombatFrame? CaptureApiCombatFrame()
+    internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null)
     {
         apiCombatDispatch.Clear();
         var manager = CombatManager.Instance;
@@ -63,11 +63,11 @@ public sealed partial class GameAdapter
         var nativeAction = run.ActionExecutor.CurrentlyRunningAction;
         // A choice can hold the current native action open. Read it before testing executor readiness.
         if (screen is ICardSelectionScreen or NCardGridSelectionScreen or NCardRewardSelectionScreen or NChooseABundleSelectionScreen)
-            return LiveVisible(screen) ? CaptureApiCombatGrid(combat, state.TurnNumber, screen) : null;
+            return LiveVisible(screen) ? CaptureApiCombatGrid(combat, state.TurnNumber, screen, waitingKey) : null;
         if (screenType is null or "NCombatRoom" || screen is NPlayerHand)
         {
             if (NPlayerHand.Instance is { IsInCardSelection: true } hand && LiveVisible(hand))
-                return CaptureApiCombatHand(combat, state.TurnNumber, hand, nativeAction);
+                return CaptureApiCombatHand(combat, state.TurnNumber, hand, nativeAction, waitingKey);
         }
         else return null;
 
@@ -159,8 +159,11 @@ public sealed partial class GameAdapter
             ResponseInstructions: ApiCombatPlan.Instructions, PlanProperty: "combatPlan");
     }
 
-    private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen)
+    private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey)
     {
+        object? completion = Member(screen, "_completionSource");
+        string key = "grid:" + screen.GetInstanceId() + ":" + (completion == null ? 0 : RuntimeHelpers.GetHashCode(completion));
+        if (key == waitingKey) return null;
         dispatch.Clear();
         actions.Clear();
         selectionWaiting = false;
@@ -182,18 +185,18 @@ public sealed partial class GameAdapter
             else options.Add(new(action));
             apiCombatDispatch.Add(action.Id, dispatch[action.Id]);
         }
-        object? completion = Member(screen, "_completionSource");
-        string key = "grid:" + screen.GetInstanceId() + ":" + (completion == null ? 0 : RuntimeHelpers.GetHashCode(completion));
         object? prefs = Member(screen, "_prefs");
         return new(combat, turn, key, details, selected.Length, Member(prefs, "MinSelect") as int? ?? 1,
             Member(prefs, "MaxSelect") as int? ?? 1, options);
     }
 
-    private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source)
+    private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source, string? waitingKey)
     {
         object? completion = Member(hand, "_selectionCompletionSource");
         if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true)
             return null;
+        string key = "hand:" + RuntimeHelpers.GetHashCode(completion);
+        if (key == waitingKey) return null;
         object? prefs = Member(hand, "_prefs");
         var selectionFilter = Member(hand, "_currentSelectionFilter") as Func<CardModel, bool>;
         var selected = Items(Member(hand, "_selectedCards")).OfType<CardModel>().ToArray();
@@ -215,7 +218,7 @@ public sealed partial class GameAdapter
         if (options.Count == 0) return null;
         int min = Member(prefs, "MinSelect") as int? ?? 1;
         int max = Member(prefs, "MaxSelect") as int? ?? 1;
-        return new(combat, turn, "hand:" + RuntimeHelpers.GetHashCode(completion), new
+        return new(combat, turn, key, new
         {
             screen = "HandCardSelect", source = source?.GetType().Name,
             sourceCard = source is PlayCardAction play && play.NetCombatCard.ToCardModelOrNull() is { } played
@@ -251,7 +254,7 @@ public sealed partial class GameAdapter
     private sealed record ApiCombatObservation(string RunKey, int CurrentActIndex, int TotalFloor, int Turn, object Player,
         object[] Hand, object DrawPile, object[] DiscardPile, object[] ExhaustPile, object[] PlayPile, object[] Enemies, object[] Allies);
 
-    private ApiCombatObservation ApiCombatSnapshot(CombatState combat, Player player)
+    private ApiCombatObservation ApiCombatSnapshot(CombatState combat, Player player, bool opening = false)
     {
         var state = player.PlayerCombatState!;
         var nativeTargets = combat.PlayerCreatures;
@@ -277,7 +280,7 @@ public sealed partial class GameAdapter
                     targetType = potion.TargetType.ToString(), potion.PassesCustomUsabilityCheck, potion.IsQueued
                 }).ToArray(),
                 player.MaxPotionCount, pets = state.Pets.Select(SnapshotCreature).ToArray(),
-                permanentDeck = player.Deck.Cards.Select(card => ApiCombatCard(card, PileType.Deck)).ToArray()
+                permanentDeck = opening ? null : player.Deck.Cards.Select(card => ApiCombatCard(card, PileType.Deck)).ToArray()
             },
             Cards(state.Hand),
             new

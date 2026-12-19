@@ -121,9 +121,11 @@ public sealed partial class CombatBridge
             return _progress = SolverProgressCapture.Current;
         bool search = ReadBoolean("IsSearching"), deploy = ReadBoolean("IsDeploying");
         var captured = SolverProgressCapture.Current;
-        if (deploy && search)
-            return _progress = new("transition", "切换求解与执行阶段", Detail: "等待求解器原生阶段同步");
-        if (search) return _progress = SolverProgressCapture.ReadNativeSearch();
+        if (search)
+        {
+            var progress = SolverProgressCapture.ReadNativeSearch();
+            if (progress.Mode == "search" || !deploy) return _progress = progress;
+        }
         if (deploy) return _progress = captured.Mode == "deployment" ? captured : new("deployment", "自动出牌");
         return _progress = captured.Mode == "waiting" ? captured : new("waiting", Status);
     }
