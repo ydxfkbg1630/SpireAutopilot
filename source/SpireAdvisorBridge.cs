@@ -214,6 +214,7 @@ internal sealed partial class SpireAdvisorBridge
             var scanner = RequireType(assembly, "SpireAdvisor.Decisions.Scanner");
             var scan = Method(scanner, "Scan");
             Patcher.Patch(scan, postfix: Hook(nameof(OnlyCombat)));
+            if (ReferenceEquals(assembly, embedded)) InstallPartyScanner(assembly);
             var assist = RequireType(assembly, "SpireAdvisor.Game.Assist");
             Patcher.Patch(Method(assist, "Frames"), postfix: Hook(nameof(GuardFrames)));
             binding = new Binding(assembly, server, scan.ReturnType, assist);
@@ -245,9 +246,11 @@ internal sealed partial class SpireAdvisorBridge
             if (child is Control control) control.Hide();
     }
 
-    private static void OnlyCombat(object __result)
+    private static void OnlyCombat(object __instance, object __result)
     {
         if (ReadingStrategy) return;
+        if (binding is { } current && current.ScanState.GetValue(__result)?.ToString() == "Multiplayer")
+            ScanPartyCombat(current, __instance, __result);
         if (binding is { } api && api.ScanDecision.GetValue(__result) is { } decision
             && api.Kind.GetValue(decision)?.ToString() is not ("Combat" or "CardSelect"))
             api.ScanState.SetValue(__result, api.Busy);
@@ -270,7 +273,8 @@ internal sealed partial class SpireAdvisorBridge
     {
         Hint = null;
         var state = CombatManager.Instance.DebugOnlyGetState();
-        if (!CombatManager.Instance.IsInProgress || state?.Players.Count != 1)
+        if (!CombatManager.Instance.IsInProgress || state == null || !CoopRun.CanAct(state.RunState)
+            || GameAdapter.LocalCombatPlayer(state) is not { Creature.IsAlive: true })
         {
             Reset();
             return null;
@@ -335,6 +339,7 @@ internal sealed partial class SpireAdvisorBridge
 
     public bool Execute(SpireAdvisorAction proposal)
     {
+        if (CoopRun.IsMultiplayer(battle?.RunState)) return false;
         if (binding is not { } api || activeLoop is not { } loop || proposal.Key == attemptedKey
             || execution != null || RunManager.Instance.IsPaused || !api.IsConnected(loop)
             || !CombatManager.Instance.IsInProgress || !ReferenceEquals(battle, CombatManager.Instance.DebugOnlyGetState()))
@@ -427,8 +432,9 @@ internal sealed partial class SpireAdvisorBridge
             "CardSelect" when verb is "SelectCard" or "ConfirmSelection" or "Skip" or "Cancel" => "combat-choice",
             _ => null
         };
-        if (category == null) return null;
+        if (category == null || verb == "DiscardPotion" && CoopRun.IsMultiplayer(battle?.RunState)) return null;
         var hint = ReadHint(api, action, verb!, out var label);
+        if (verb == "EndTurn") label = "结束回合";
         label ??= (string)api.Label.Invoke(null, [decision, row])!;
         string key = $"spireadvisor:{api.Serial.GetValue(loop)}:{row}";
         return new(new(key, category, label, detail), kind, action, api.Context.GetValue(decision), hint);
@@ -443,7 +449,7 @@ internal sealed partial class SpireAdvisorBridge
         object? model = api.RefObject.GetValue(source);
         Creature? target = api.RefObject.GetValue(api.Target.GetValue(action)) as Creature;
         if (verb == "UsePotion") target ??= api.Payload.GetValue(action) as Creature;
-        string suffix = target == null ? "" : target.IsPlayer ? " → 自己" : $" → {target.Name}（{target.CurrentHp} 血）";
+        string suffix = target == null ? "" : MegaCrit.Sts2.Core.Context.LocalContext.IsMe(target) ? " → 自己" : $" → {target.Name}（{target.CurrentHp} 血）";
         if (model is CardModel card)
         {
             if (verb == "PlayCard") label = $"打出「{card.Title}」" + suffix;

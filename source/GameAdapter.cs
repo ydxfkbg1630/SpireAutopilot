@@ -5,7 +5,6 @@ using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
-using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Map;
@@ -46,7 +45,7 @@ public sealed partial class GameAdapter
     public bool InCombat => CombatManager.Instance.IsInProgress;
     public bool RunActive => RunManager.Instance.IsInProgress;
     public bool RunFinished => RunManager.Instance.IsGameOver || RunManager.Instance.HasRunEnded;
-    public string? RunIdentity => RunManager.Instance.DebugOnlyGetState() is { } run
+    public string? RunIdentity => RunManager.Instance.DebugOnlyGetState() is { } run && CoopRun.Local(run) != null
         ? NativeRunIdentity(run) : null;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, RunInstanceIdentity> UnsavedRunIds = new();
     private sealed class RunInstanceIdentity { public string Value { get; } = Guid.NewGuid().ToString("N"); }
@@ -57,16 +56,19 @@ public sealed partial class GameAdapter
         string start = Member(RunManager.Instance, "_startTime") is long timestamp && timestamp > 0
             ? timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : "session-" + UnsavedRunIds.GetValue(run, static _ => new RunInstanceIdentity()).Value;
-        return "run-v2:" + start + ":" + run.Rng.StringSeed + ":" + run.Players.FirstOrDefault()?.Character.Id + ":" + run.AscensionLevel;
+        var player = CoopRun.Local(run);
+        string seat = player != null && CoopRun.IsMultiplayer(run) ? ":coop-" + (CoopRun.Seat(run, player) + 1) : "";
+        return "run-v2:" + start + ":" + run.Rng.StringSeed + ":" + player?.Character.Id + ":" + run.AscensionLevel + seat;
     }
     public object? CaptureRunObservation()
     {
         var run = RunManager.Instance.DebugOnlyGetState();
-        var player = run == null ? null : LocalContext.GetMe(run);
+        var player = CoopRun.Local(run);
         return run == null || player == null ? null : new
         {
             runKey = RunIdentity, run.CurrentActIndex, run.ActFloor, run.TotalFloor,
-            player = SnapshotPlayer(player), currentMapPoint = run.CurrentMapCoord is { } point ? new { row = point.row, column = point.col } : null,
+            player = SnapshotPlayer(player), team = CoopRun.Team(run),
+            currentMapPoint = run.CurrentMapCoord is { } point ? new { row = point.row, column = point.col } : null,
             room = run.CurrentRoom?.GetType().Name
         };
     }
@@ -84,6 +86,7 @@ public sealed partial class GameAdapter
 
     public DecisionFrame? Capture()
     {
+        WaitingForTeammates = false;
         CurrentShop = null;
         SelectedShopCard = null;
         CurrentUpgrade = null;
@@ -109,15 +112,15 @@ public sealed partial class GameAdapter
         { Status = "等待场景转换或继续游戏。"; return null; }
         var run = RunManager.Instance.DebugOnlyGetState();
         if (run == null) return null;
-        if (run.Players.Count != 1)
-        { Status = "当前领航支持单人游戏。"; return null; }
-        var player = LocalContext.GetMe(run);
-        if (player == null) { Status = "等待本地角色初始化。"; return null; }
+        var player = CoopRun.Local(run);
+        if (player == null || !CoopRun.CanAct(run)) { Status = "等待本机角色与对局同步。"; return null; }
+        bool coop = CoopRun.IsMultiplayer(run);
         Node? scene = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
         if (scene == null || !LiveVisible(scene)) { Status = "等待可操作场景。"; return null; }
         // Menu/settings/deck inspection screens intentionally have no gameplay actions.
         string sceneType = scene.GetType().Name;
         if (IsBlocked(sceneType)) { Status = "等待返回游戏决策界面。"; return null; }
+        if (coop && AwaitParty(scene, player)) return null;
         if (scene is not (NRewardsScreen or NCardRewardSelectionScreen)) openedRewardCards = false;
         object extra;
         if (NModalContainer.Instance?.OpenModal is Node modal && ReferenceEquals(modal, scene))
@@ -168,6 +171,11 @@ public sealed partial class GameAdapter
             extra = CaptureRewards(rewardsScreen, player);
             // A reward transition can briefly leave only the scrolling and navigation controls.
             if (actions.Count == 0 && !selectionWaiting) { Status = "等待奖励选项就绪。"; return null; }
+        }
+        else if (coop && scene is NTreasureRoom sharedChest && run.Players.Count > 1)
+        {
+            extra = CaptureSharedChest(sharedChest);
+            if (actions.Count == 0) { Status = "等待共享宝箱结算。"; return null; }
         }
         else if (scene is NChooseARelicSelection || sceneType == "NTreasureRoom")
         {
@@ -220,13 +228,13 @@ public sealed partial class GameAdapter
             foreach (var merchant in Walk(scene).OfType<NClickableControl>().Where(b => Enabled(b) && b.GetType().Name == "NMerchantButton"))
                 Add(merchant, "查看商店商品", "open_shop", null, () => Click(merchant));
             AddProgressButtons(scene);
-            if (AllowNativeUiFallback) AddNativeFallback(scene);
+            if (AllowNativeUiFallback && !coop) AddNativeFallback(scene);
             extra = new { text = VisibleTexts(scene) };
         }
         if (selectionWaiting) return null;
         if (actions.Count == 0)
         {
-            if (AllowNativeUiFallback) AddNativeFallback(scene);
+            if (AllowNativeUiFallback && !coop) AddNativeFallback(scene);
             if (actions.Count == 0) { Status = "等待原生可用动作：" + sceneType; return null; }
         }
         var state = new
@@ -236,7 +244,7 @@ public sealed partial class GameAdapter
             sceneType, sceneInstance = scene.GetInstanceId(), run.CurrentActIndex, run.ActFloor,
             run.TotalFloor, run.AscensionLevel, room = run.CurrentRoom?.GetType().Name,
             actMap = SnapshotActMap(run),
-            player = SnapshotPlayer(player), context = extra,
+            player = SnapshotPlayer(player), context = extra, team = (object?)null, votes = (object?)null,
             // Visible controls include enabled/selection state, but exclude position, animation, frame clock and VFX.
             controls = Walk(CardSelectionScope(scene)).Where(n => n is NClickableControl || n is NCardHolder).Where(LiveVisible)
                 .Select(n => new { id = n.GetInstanceId(), type = n.GetType().Name, enabled = n is NClickableControl b ? b.IsEnabled : Member(n, "_isClickable") }).ToArray()
@@ -244,7 +252,11 @@ public sealed partial class GameAdapter
         var stable = JsonSerializer.Serialize(new { state, actions });
         string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stable)));
         Status = "可决策：" + sceneType;
-        return new DecisionFrame(token, sceneType, state, actions.ToArray());
+        // Votes and team resources inform a local decision. Peer activity alone must not
+        // invalidate a pending local action or repeatedly start a new model request.
+        return new DecisionFrame(token, sceneType,
+            coop ? state with { team = CoopRun.Team(run), votes = PartyVotes(scene, player) } : state,
+            actions.ToArray());
     }
 
     public Task ExecuteAsync(string token, string actionId)

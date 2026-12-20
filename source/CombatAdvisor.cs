@@ -40,8 +40,9 @@ internal sealed class CombatAdvisor : IDisposable
     internal static bool AdvisoryDeploymentAllowed { get; set; }
     internal static bool ModelOpeningEnabled { get; set; }
     internal static bool IsOpening(CombatState? state) =>
-        state is { Players.Count: 1, CurrentSide: CombatSide.Player }
-        && state.Players[0].PlayerCombatState is { TurnNumber: <= 1, Phase: PlayerTurnPhase.Start or PlayerTurnPhase.AutoPrePlay };
+        state is { CurrentSide: CombatSide.Player }
+        && GameAdapter.LocalCombatPlayer(state) is { Creature.IsAlive: true, PlayerCombatState:
+            { TurnNumber: <= 1, Phase: PlayerTurnPhase.Start or PlayerTurnPhase.AutoPrePlay } };
     internal bool UsesPotion { get; private set; }
 
     internal static void InstallGuards(Harmony patcher, Type controller)
@@ -60,12 +61,13 @@ internal sealed class CombatAdvisor : IDisposable
             prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowFullAutoChange)));
     }
 
-    private static bool AllowAutomatic() => AutomaticDeploymentAllowed || AdvisoryDeploymentAllowed;
+    private static bool AllowAutomatic() => (AutomaticDeploymentAllowed || AdvisoryDeploymentAllowed)
+        && !CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState());
     // Returning false leaves the original game in charge of displaying the opening prompt.
     // Later turns still replay the solver's planned choices, including on-draw triggers.
     private static bool AllowSetup(CombatManager __0) =>
         AllowAutomatic() && !(ModelOpeningEnabled && IsOpening(__0.DebugOnlyGetState()));
-    private static bool AllowFullAutoChange(bool __2) => !__2 || AutomaticDeploymentAllowed;
+    private static bool AllowFullAutoChange(bool __2) => !__2 || AutomaticDeploymentAllowed && AllowAutomatic();
 
     internal CombatAdvisor(Type controller, Action<string> reportPlayerAction)
     {
@@ -92,7 +94,8 @@ internal sealed class CombatAdvisor : IDisposable
     // The executor can re-enter this hook after a nested card choice.
     private void RememberActionLabel(GameAction action)
     {
-        if (actionLabels.TryGetValue(action, out _)) return;
+        if (actionLabels.TryGetValue(action, out _) ||
+            GameAdapter.LocalCombatPlayer(CombatManager.Instance.DebugOnlyGetState())?.NetId != action.OwnerId) return;
         static string Target(Creature? creature) => creature == null ? "" : " → " + creature.Name;
         if (action is PlayCardAction card && card.NetCombatCard.ToCardModelOrNull() is { } model)
             actionLabels.Add(action, "打出「" + model.Title + "」" + Target(card.Target));
@@ -115,14 +118,15 @@ internal sealed class CombatAdvisor : IDisposable
 
     private void OnTurnEndedByPlayer(Player player, bool _)
     {
-        if (executor.CurrentlyRunningAction is EndPlayerTurnAction end && end.OwnerId == player.NetId)
+        if (GameAdapter.LocalCombatPlayer(CombatManager.Instance.DebugOnlyGetState()) == player
+            && executor.CurrentlyRunningAction is EndPlayerTurnAction end && end.OwnerId == player.NetId)
             reportPlayerAction("结束回合");
     }
     private void OnCombatChanged(CombatState _) => stateDirty = true;
 
     internal void Update(NGame host, CombatState state)
     {
-        var player = state.Players[0].PlayerCombatState;
+        var player = GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState;
         if (player == null || state.CurrentSide != CombatSide.Player || player.Phase != PlayerTurnPhase.Play)
         {
             stateDirty = true;
@@ -211,7 +215,7 @@ internal sealed class CombatAdvisor : IDisposable
             Hint = new(target, PotionSlot: (int?)Property(first, "PotionSlot"));
         else if (Property(first, "CardId") is string cardId)
         {
-            var hand = state.Players[0].PlayerCombatState?.Hand.Cards;
+            var hand = GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Hand.Cards;
             var card = hand?.Where(c => c.Id.Entry == cardId).ElementAtOrDefault((int)Property(first,"CardOccurrence")!);
             Hint = new(target, card);
         }
@@ -237,7 +241,8 @@ internal sealed class CombatAdvisor : IDisposable
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)!.GetValue(value);
 
     internal bool CanDeployCurrent(CombatState state) => shownResult != null &&
-        !stateDirty && state.CurrentSide == CombatSide.Player && state.Players[0].PlayerCombatState?.Phase == PlayerTurnPhase.Play &&
+        !stateDirty && state.CurrentSide == CombatSide.Player && !CoopRun.IsMultiplayer(state.RunState) &&
+        GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Phase == PlayerTurnPhase.Play &&
         !CombatManager.Instance.PlayerActionsDisabled && !RunManager.Instance.IsPaused &&
         RunManager.Instance.ActionQueueSet.IsEmpty && executor.CurrentlyRunningAction == null && executor.FinishedExecutingActions().IsCompleted &&
         combatSession.GetValue(null) is { } session && ReferenceEquals(shownResult, latestResult.GetValue(session)) &&

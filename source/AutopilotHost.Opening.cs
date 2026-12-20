@@ -8,7 +8,7 @@ public partial class GameAdapter
 {
     internal DecisionFrame OpeningRequest(ApiCombatFrame frame, LegalAction[] candidates)
     {
-        var player = frame.Battle.Players[0];
+        var player = LocalCombatPlayer(frame.Battle) ?? throw new InvalidOperationException("等待本机角色同步。");
         var snapshot = ApiCombatSnapshot(frame.Battle, player, opening: true);
         var compact = new DecisionContext();
         var choice = compact.InlineOpening(frame.Choice)?.AsObject();

@@ -291,6 +291,10 @@ public sealed partial class ProviderClient : IDisposable
                 if (hint == "format_unsupported" && status is 400 or 422 && format != "plain")
                     throw new FormatUnsupported(strict ? "json" : "plain");
                 if (hint == "format_unsupported") hint = null;
+                if (hint == "upstream_error" && status == 502 && IsRapidFlash(config, endpoint))
+                    throw new ProviderTransientException($"中转上游服务异常（HTTP {status}），请稍后重试或在 F8 测试连接。", status,
+                        response.Headers.RetryAfter?.Delta?.TotalSeconds) { IsUpstreamError = true };
+                if (hint == "upstream_error") hint = null;
                 if (hint != null) throw new ProviderConfigurationException(hint, status);
                 var message = $"模型请求返回 HTTP {status}。请检查地址、模型和账户配置。";
                 var retryAfter = response.Headers.RetryAfter;
@@ -330,7 +334,7 @@ public sealed partial class ProviderClient : IDisposable
                     IReadOnlyList<JsonNode> output;
                     // Tool-free DeepSeek calls use the visible answer for the next turn. Keep
                     // opaque reasoning and tool items intact on other Responses-compatible APIs.
-                    if (deepSeek && !body.ContainsKey("tools"))
+                    if ((deepSeek || IsRapidFlash(config, endpoint)) && !body.ContainsKey("tools"))
                         output = new[] { (JsonNode)new JsonObject { ["role"] = "assistant", ["content"] = text } };
                     else if (responses && root.TryGetProperty("output", out var outputJson) && outputJson.ValueKind == JsonValueKind.Array)
                         output = outputJson.EnumerateArray().Select(item => JsonNode.Parse(item.GetRawText())!).ToArray();
@@ -498,7 +502,7 @@ public sealed partial class ProviderClient : IDisposable
             while (length < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(length), ct).ConfigureAwait(false)) > 0) length += read;
             if (length >= buffer.Length) return null;
             string message = Encoding.UTF8.GetString(buffer, 0, length).Trim();
-            string code = "", parameter = "";
+            string code = "", parameter = "", type = "";
             if (message.StartsWith('{'))
             {
                 using var doc = JsonDocument.Parse(buffer.AsMemory(0, length));
@@ -506,6 +510,7 @@ public sealed partial class ProviderClient : IDisposable
                 static string Read(JsonElement obj, string key) => obj.TryGetProperty(key, out var str) && str.ValueKind == JsonValueKind.String ? str.GetString()! : "";
                 var info = root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object ? error : root;
                 code = Read(info, "code");
+                type = Read(info, "type");
                 parameter = Read(info, "param");
                 message = Read(info, "message") + " " + Read(root, "error") + " " + Read(root, "detail");
             }
@@ -517,6 +522,7 @@ public sealed partial class ProviderClient : IDisposable
                 return "format_unsupported";
             if (responses && code == "convert_request_failed")
                 return "网关的 Responses 请求转换失败。请核对模型的 Responses 支持情况；Claude 可使用 Claude Code 连接。";
+            if (type == "upstream_error") return "upstream_error";
         }
         catch (Exception ex) when (ex is JsonException or IOException or HttpRequestException) { }
         return null;
@@ -722,6 +728,7 @@ public sealed class ProviderTransientException(string message, int? httpStatusCo
 {
     public int? HttpStatusCode { get; } = httpStatusCode;
     public double? RetryAfterSeconds { get; } = retryAfterSeconds;
+    internal bool IsUpstreamError { get; init; }
 }
 public sealed class ProviderFormatException(string stage, string diagnostic)
     : ModelProtocolException("模型 JSON 响应解析异常。" + diagnostic)

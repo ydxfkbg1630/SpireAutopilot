@@ -291,7 +291,7 @@ public sealed class RunExperienceStore
     {
         var compact = new JsonObject();
         if (snapshot is not JsonObject source) return compact;
-        foreach (string field in new[] { "CurrentActIndex", "ActFloor", "TotalFloor", "floor", "hp", "maxHp", "room" })
+        foreach (string field in new[] { "CurrentActIndex", "ActFloor", "TotalFloor", "floor", "hp", "maxHp", "room", "partySize", "localSeat" })
             if (source[field] is JsonValue value) compact[field] = Bound(value, 0, 360);
         if (source["player"] is not JsonObject player) return compact;
         var build = new JsonObject();

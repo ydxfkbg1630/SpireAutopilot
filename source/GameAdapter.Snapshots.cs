@@ -16,11 +16,11 @@ public sealed partial class GameAdapter
     {
         var run = MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState();
         var combat = MegaCrit.Sts2.Core.Combat.CombatManager.Instance.DebugOnlyGetState();
-        var player = combat == null ? null : MegaCrit.Sts2.Core.Context.LocalContext.GetMe(combat);
+        var player = CoopRun.Local(run);
         if (run == null || combat == null || player?.PlayerCombatState is not { } state) return null;
         return new
         {
-            runKey = RunIdentity, run.CurrentActIndex, run.ActFloor, run.TotalFloor,
+            runKey = RunIdentity, team = CoopRun.Team(run), run.CurrentActIndex, run.ActFloor, run.TotalFloor,
             currentMapPoint = run.CurrentMapCoord is { } point ? new { row = point.row, column = point.col } : null,
             room = run.CurrentRoom?.GetType().Name, side = combat.CurrentSide.ToString(), turn = state.TurnNumber,
             phase = state.Phase.ToString(), energy = state.Energy, stars = state.Stars,

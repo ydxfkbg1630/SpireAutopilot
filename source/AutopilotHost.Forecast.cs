@@ -16,8 +16,8 @@ public partial class AutopilotHost
         try
         {
             if (!config.ShowForecast || !game.RunActive || game.RunFinished ||
-                RunManager.Instance.DebugOnlyGetState() is not { Players.Count: 1, GameMode: GameMode.Standard or GameMode.Dread } state ||
-                LocalContext.GetMe(state) is not { Creature.IsAlive: true } me || me.Creature.MaxHp <= 0)
+                RunManager.Instance.DebugOnlyGetState() is not { GameMode: GameMode.Standard or GameMode.Dread } state ||
+                !CoopRun.CanAct(state) || CoopRun.Local(state) is not { Creature.IsAlive: true } me || me.Creature.MaxHp <= 0)
             {
                 panel.SetForecast("");
                 return;
@@ -27,7 +27,7 @@ public partial class AutopilotHost
                 panel.SetForecast("");
                 return;
             }
-            string prefix = game.RunIdentity is { } id && MischiefUsed(id) ? "辅助局 · " : "";
+            string prefix = CoopRun.IsMultiplayer(state) ? "联机参考 · " : game.RunIdentity is { } id && MischiefUsed(id) ? "辅助局 · " : "";
             panel.SetForecast(prefix + $"预测当前胜率  {pwin * 100:0.0}%");
         }
         catch (Exception e)

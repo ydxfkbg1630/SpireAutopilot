@@ -1,0 +1,121 @@
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace SpireAutopilot;
+
+public partial class AutopilotHost
+{
+    private static bool InParty => CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState());
+    private (IRunState? Run, Player? Me, INetGameService? Service, object? Queue, bool Ready) partySession;
+    private SolverProgressView partyProgress = new("waiting", "等待联机战斗");
+
+    // Rejoining can recreate the run and its action queues with the same seed and character.
+    // Release references and pending callbacks as soon as the connection or local seat changes.
+    private void RefreshPartySession()
+    {
+        var manager = RunManager.Instance;
+        var run = manager.DebugOnlyGetState();
+        bool multiplayer = CoopRun.IsMultiplayer(run);
+        if (!multiplayer && partySession.Run == null) return;
+        var next = multiplayer
+            ? (run, CoopRun.Local(run), manager.NetService, (object?)manager.ActionQueueSet, CoopRun.CanAct(run))
+            : default;
+        if (partySession == next) return;
+        bool sameSeat = ReferenceEquals(partySession.Run, run) && ReferenceEquals(partySession.Me, CoopRun.Local(run)) &&
+            ReferenceEquals(partySession.Service, manager.NetService) && ReferenceEquals(partySession.Queue, manager.ActionQueueSet);
+        partySession = next;
+        generation++;
+        pending?.Cancel();
+        ClearOpening();
+        if (!sameSeat)
+        {
+            ClearChat();
+            lastChatDecision = null;
+            chatGame.ResetPartySession();
+        }
+        ResetAdvice();
+        CancelApprovedShop();
+        CancelApprovedUpgrade();
+        game.ResetPartySession();
+        partyProgress = new("waiting", "等待本机角色同步");
+        apiCombat.Reset();
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        spireAdvisor.Reset();
+        advisorSince = null;
+        advisorRetry = 0;
+#endif
+        solverBattle = combatAdviceKey = lastActionToken = retryToken = null;
+        combatEntry = 0;
+        retryCount = 0;
+        lastAutoCombatStep = null;
+        retained = null;
+        retainedDecision = null;
+        toyOrder = null;
+        decisionContext.RequireSnapshot();
+        nextPoll = nextCombatControl = clock;
+        if (enabled && multiplayer && !manager.IsCleaningUp && !manager.HasRunEnded)
+        {
+            string role = manager.NetService?.Type == NetGameType.Host ? "房主" : "加入者";
+            string label = partySession.Ready && partySession.Me is { } me ? $"联机 · {role} · {CoopRun.Seat(run!, me) + 1} 号位" : "等待本机角色同步";
+            SetStatus(label);
+            Record(label);
+        }
+    }
+
+    private void TickPartyBattle(CombatState? battle)
+    {
+        if (battle == null || !CoopRun.CanAct(battle.RunState) || GameAdapter.LocalCombatPlayer(battle) is not { } me)
+        {
+            partyProgress = new("waiting", "等待本机角色同步");
+            return;
+        }
+        // The native solver searches one player's entire battle. In co-op, use a
+        // fresh local action after each acknowledgement, preserving the chosen API mode.
+        apiCombat.Tick(config, localPlan: config.BattleMethod != CombatMethod.ApiModel);
+        partyProgress = apiCombat.Progress;
+        if (config.AdvisorMode && partyProgress is { Mode: "advice", CurrentAction: { Length: > 0 } action })
+        {
+            var key = $"{solverBattle}:{me.PlayerCombatState?.TurnNumber}:{action}:{apiCombat.Hint?.Target?.CombatId}";
+            if (combatAdviceKey == key) return;
+            combatAdviceKey = key;
+            if (config.BattleMethod != CombatMethod.ApiModel)
+                combatEntry = AddEntry("联机顾问", "战斗", action, partyProgress.Detail ?? "", "建议");
+        }
+    }
+
+#if !SPIRE_AUTOPILOT_WORKSHOP
+    private double? advisorSince;
+    private double advisorRetry;
+    private ApiCombatOption? PreferAdvisorAction(ApiCombatFrame frame)
+    {
+        apiCombat.WaitForPreference = false;
+        if (config.BattleMethod != CombatMethod.SpireAdvisor || clock < advisorRetry) return null;
+        try
+        {
+            var pick = spireAdvisor.Update();
+            if (pick != null)
+            {
+                advisorSince = null;
+                if (spireAdvisor.Hint is { } hint)
+                    return frame.Options.FirstOrDefault(option => option.Hint == hint);
+                return pick.Label is "结束回合" or "End turn" ? frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn") : null;
+            }
+            advisorSince ??= clock;
+            if (clock - advisorSince < 2.5 && spireAdvisor.Progress.Phase != "SpireAdvisor 推理服务返回错误")
+            {
+                apiCombat.WaitForPreference = true;
+                return null;
+            }
+        }
+        catch (Exception e)
+        {
+            Record("SpireAdvisor 联机评估：" + e.GetBaseException().GetType().Name);
+        }
+        advisorSince = null;
+        advisorRetry = clock + 5;
+        return null;
+    }
+#endif
+}

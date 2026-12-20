@@ -1,8 +1,9 @@
 using Godot;
-using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
@@ -47,6 +48,13 @@ public sealed partial class GameAdapter
     {
         var options = new List<RestOption>();
         var buttons = Walk(scene).OfType<NRestSiteButton>().Where(LiveVisible).ToArray();
+        if (buttons.FirstOrDefault(b => b.Option is MendRestSiteOption && Member(b, "_executingOption") is true)
+            is { } mend && NTargetManager.Instance.IsInSelection)
+        {
+            AddMendTargets(scene, player, mend, null);
+            if (actions.Count == 0) { selectionWaiting = true; Status = "等待队友角色就绪。"; }
+            return new { targeting = "选择接受治疗的队友" };
+        }
         if (buttons.Any(b => Member(b, "_executingOption") is true))
         {
             selectionWaiting = true;
@@ -56,6 +64,12 @@ public sealed partial class GameAdapter
         foreach (var button in buttons.Where(b => Enabled(b) && b.Option.IsEnabled && Member(b, "_isUnclickable") is not true))
         {
             var option = button.Option;
+            if (!scene.Options.Contains(option)) continue;
+            if (option is MendRestSiteOption)
+            {
+                AddMendTargets(scene, player, button, options);
+                continue;
+            }
             var entry = new RestOption("rest:" + button.GetInstanceId(), option.OptionId, Text(option.Title),
                 Text(option.Description), option is SmithRestSiteOption);
             options.Add(entry);
@@ -75,6 +89,31 @@ public sealed partial class GameAdapter
         var candidates = options.Any(option => option.OpensUpgrade) ? UpgradeCandidates(player, player.Deck.Cards) : [];
         return CurrentUpgrade = new UpgradeSnapshot(visit, options, candidates,
             1, [], false, null);
+    }
+
+    // Present a single decision per intended teammate. Selecting MEND opens native
+    // targeting, which broadcasts its own player choice and completes the rest action.
+    private void AddMendTargets(NRestSiteRoom scene, Player me, NRestSiteButton button, List<RestOption>? options)
+    {
+        foreach (var ally in me.RunState.Players.Where(p => p != me && p.Creature.IsAlive))
+        {
+            if (scene.GetCharacterForPlayer(ally) is not { } character || !LiveVisible(character)) continue;
+            int seat = CoopRun.Seat(me.RunState, ally) + 1;
+            string id = $"rest:{button.GetInstanceId()}:{seat}";
+            string name = $"治疗 {seat} 号队友 {ModelTitle(ally.Character)}";
+            string description = $"当前生命 {ally.Creature.CurrentHp}/{ally.Creature.MaxHp}，治疗量 {MendRestSiteOption.GetHealAmount(ally)}。";
+            options?.Add(new RestOption(id, button.Option.OptionId, name, description, false));
+            actions.Add(new LegalAction(id, name, "rest", new { option = "MEND", targetSeat = seat, description }));
+            dispatch[id] = () =>
+            {
+                if (options != null) Click(button);
+                var targeting = NTargetManager.Instance;
+                if (!targeting.IsInSelection || !targeting.AllowedToTargetNode(character)) return;
+                targeting.OnNodeHovered(character);
+                using var select = new InputEventAction { Action = MegaInput.select, Pressed = true };
+                targeting._Input(select);
+            };
+        }
     }
 
     private UpgradeSnapshot CaptureUpgradeSelection(Node screen, Player player,
@@ -120,7 +159,7 @@ public sealed partial class GameAdapter
     internal bool UpgradeLevelsIncreased(IReadOnlyList<UpgradeCard> targets)
     {
         var run = RunManager.Instance.DebugOnlyGetState();
-        var player = run == null ? null : LocalContext.GetMe(run);
+        var player = CoopRun.Local(run);
         return player != null && targets.All(target => player.Deck.Cards.Any(card =>
             ShopObjectKey(card) == target.CardKey && card.CurrentUpgradeLevel > target.UpgradeLevel));
     }

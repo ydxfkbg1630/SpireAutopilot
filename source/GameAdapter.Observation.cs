@@ -17,6 +17,7 @@ public sealed partial class GameAdapter
 {
     private readonly List<Action> endChoiceObservers = new();
     private string? observedChoiceToken;
+    private int choiceObserverGeneration;
     internal bool IsObservingChoice(string token) => observedChoiceToken == token;
 
     /// <summary>Watches the offered controls until the first player choice or a scene change.</summary>
@@ -24,17 +25,19 @@ public sealed partial class GameAdapter
     {
         DetachChoiceObservers();
         observedChoiceToken = frame.Token;
+        int generation = choiceObserverGeneration;
         bool received = false;
         void Report(LegalAction action)
         {
-            if (received) return;
+            if (received || generation != choiceObserverGeneration) return;
             received = true;
             ClearChoiceHighlight();
             selected(action);
         }
         foreach (var action in frame.Actions)
         {
-            if (!ulong.TryParse(action.Id.AsSpan(action.Id.LastIndexOf(':') + 1), out var id)) continue;
+            string nodeId = action.Kind == "rest" ? action.Id.Split(':')[1] : action.Id[(action.Id.LastIndexOf(':') + 1)..];
+            if (!ulong.TryParse(nodeId, out var id)) continue;
             if (GodotObject.InstanceFromId(id) is not Node node || !LiveVisible(node)) continue;
             if (action.Kind.StartsWith("replace_potion_", StringComparison.Ordinal)
                 || action.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
@@ -42,7 +45,7 @@ public sealed partial class GameAdapter
             if (action.Details is MerchantThrow)
             {
                 if (RunManager.Instance.DebugOnlyGetState() is { } current &&
-                    LocalContext.GetMe(current) is { } owner)
+                    CoopRun.Local(current) is { } owner)
                 {
                     // The player can throw any copy, including one outside the highlighted slot.
                     void Used() => Report(action);
@@ -90,7 +93,7 @@ public sealed partial class GameAdapter
             });
         }
         if (frame.Actions.Any(a => a.Kind.StartsWith("replace_potion_", StringComparison.Ordinal) || a.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
-            && RunManager.Instance.DebugOnlyGetState() is { } run && LocalContext.GetMe(run) is { } player)
+            && RunManager.Instance.DebugOnlyGetState() is { } run && CoopRun.Local(run) is { } player)
         {
             var held = player.PotionSlots.ToArray();
             void Discarded(PotionModel potion)
@@ -113,6 +116,7 @@ public sealed partial class GameAdapter
 
     private void DetachChoiceObservers()
     {
+        choiceObserverGeneration++;
         foreach (var end in endChoiceObservers) end();
         endChoiceObservers.Clear();
         observedChoiceToken = null;
