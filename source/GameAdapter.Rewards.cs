@@ -1,5 +1,4 @@
 using Godot;
-using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
@@ -39,6 +38,12 @@ public sealed partial class GameAdapter
         openedRewardCards = false;
         int settled = 0;
         var buttons = Walk(screen).OfType<NRewardButton>().Where(LiveVisible).ToArray();
+        if (CoopRun.IsMultiplayer(player.RunState) && buttons.Any(b => b.Reward?.Player != player))
+        {
+            selectionWaiting = true;
+            Status = "等待本机奖励同步。";
+            return new { resolving = true };
+        }
         // A skipped card reward stays clickable on the native screen so players can reconsider.
         var skipped = Items(Member(screen, "_skippedRewardButtons")).OfType<Node>().ToHashSet();
         bool canLeave = Member(screen, "_skipDisallowed") is false;
@@ -102,7 +107,7 @@ public sealed partial class GameAdapter
                     Add(button, $"用{ModelTitle(incoming)}替换第 {slot + 1} 格的{ModelTitle(held)}", "replace_potion_" + slot,
                         new { slot, held = SnapshotModel(held), reward = details }, () =>
                         {
-                            var discard = PotionCmd.Discard(held);
+                            var discard = DiscardLocalPotion(player, held);
                             nativeTasks.Add(discard);
                             replacement = new(screen.GetInstanceId(), button.GetInstanceId(), discard);
                         });

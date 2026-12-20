@@ -5,7 +5,7 @@ public partial class AutopilotPanel : CanvasLayer
     private CheckBox deepSeekEconomy = null!;
     internal void SetForecast(string text) => monitor.SetForecast(text);
     private CheckBox forecastBox=null!;
-    private CheckBox autoNextRun = null!;
+    private CheckBox autoNextRun = null!, showDeck = null!;
     private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
     private CheckBox? advisorBox = null;
     private PanelContainer body=null!;
@@ -17,6 +17,8 @@ public partial class AutopilotPanel : CanvasLayer
     private Button connectionToggle=null!;
     private Button testButton=null!;
     private Label connectionFeedback=null!;
+    private Button adoptConnection = null!;
+    private (string Model, string Mode)? offeredConnection;
     internal event Action? ConnectionEdited;
     private LineEdit url=null!,key=null!,model=null!;
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
@@ -92,8 +94,25 @@ public partial class AutopilotPanel : CanvasLayer
         var modeNote = Wrap("");
         modeNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(modeNote);
+        var deck = new LiveDeckDock { Name = "LiveDeckDock", Layer = 111 };
+        AddChild(deck);
+        showDeck = Check(live, "实时牌组 · 侧栏显示卡面", config.ShowDeckPanel);
+        void DisplayDeck(bool open)
+        {
+            monitor.SetDeckOpen(open);
+            deck.SetOpen(open);
+        }
+        DisplayDeck(showDeck.ButtonPressed);
+        showDeck.Toggled += open =>
+        {
+            DisplayDeck(open);
+            try { initial.SaveDeckPreference(open); }
+            catch (Exception ex) { status.Text = "牌组设置保存失败：" + ex.Message; ReportFault("config", ex); }
+        };
+        monitor.DeckRequested += () => showDeck.ButtonPressed = !showDeck.ButtonPressed;
+        deck.CloseRequested += () => showDeck.ButtonPressed = false;
         autoNextRun = Check(live, "自动开始下一局", config.AutoNextRun);
-        var nextRunNote = Wrap("单人标准、恐惧或闪电模式胜败后，沿用模式、角色和难度开新局。按 F9 可中止。");
+        var nextRunNote = Wrap("通过游戏菜单续局，沿用单人模式、角色与难度。轮换恐惧跟随游戏选出下一位角色。按 F9 可中止。");
         nextRunNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(nextRunNote);
         void ModeChanged()
@@ -129,7 +148,7 @@ public partial class AutopilotPanel : CanvasLayer
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
         combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
-        var speedNote = Wrap("仅自动战斗时加速。暂停领航或切换到顾问模式时恢复原速。");
+        var speedNote = Wrap("单人自动战斗可加速。联机只操作本机角色，地图与共享事件各投一票。联机选择 CombatSolver 时改用本地出牌策略。");
         speedNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(speedNote);
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
@@ -165,12 +184,15 @@ public partial class AutopilotPanel : CanvasLayer
             connection.Visible = !connection.Visible;
             connectionToggle.Text = connection.Visible ? "收起连接设置" : "展开连接设置";
         };
-        testButton = new Button { Text = "测试连接与兼容性", TooltipText = "用一条模拟路线检测模型指令、JSON 和多步决策。按服务商规则计费。" };
+        testButton = new Button { Text = "测试连接与兼容性", TooltipText = "用模拟路线检测指令、JSON 和多步决策。RapidAPI 的 Flash 线路遇到上游 502 时会额外测试备选线路，点击采用后可保存。按服务商规则计费。" };
         testButton.Pressed += async () => await test();
         models.AddChild(testButton);
         connectionFeedback = Wrap(config.CredentialNotice ?? "");
         connectionFeedback.Visible = connectionFeedback.Text.Length > 0;
         models.AddChild(connectionFeedback);
+        adoptConnection = new Button { Name = "AdoptConnection", Text = "采用兼容方案", Visible = false };
+        adoptConnection.Pressed += AdoptConnection;
+        models.AddChild(adoptConnection);
         void ConnectionChanged()
         {
             ConnectionEdited?.Invoke();
@@ -280,8 +302,30 @@ public partial class AutopilotPanel : CanvasLayer
         }
     }
     private static Label Wrap(string text)=>new(){Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};
+    private static string ProtocolName(string apiMode) => apiMode == "Responses" ? "Responses" : "Chat Completions";
+
+    internal void ShowMatchedConnection(string matchedModel, string matchedMode, string message)
+    {
+        SetConnectionFeedback($"当前选择 {model.Text.Trim()} · {mode.GetItemText(mode.Selected)} 返回 HTTP 502。\n" +
+            $"备选 {matchedModel} · {ProtocolName(matchedMode)}\n{message}\n直接保存将使用当前选择。");
+        offeredConnection = (matchedModel, matchedMode);
+        adoptConnection.Show();
+    }
+
+    private void AdoptConnection()
+    {
+        if (offeredConnection is not { } offer) return;
+        model.Text = offer.Model;
+        mode.Select(offer.Mode == "Responses" ? 0 : 1);
+        connection.Show();
+        connectionToggle.Text = "收起连接设置";
+        SetConnectionFeedback($"已填入 {offer.Model} · {ProtocolName(offer.Mode)}，点击「保存设置」生效。");
+    }
+
     internal void SetConnectionFeedback(string message, bool testing = false)
     {
+        offeredConnection = null;
+        adoptConnection.Hide();
         connectionFeedback.Text = message;
         connectionFeedback.Visible = message.Length > 0;
         testButton.Disabled = testing;
@@ -292,7 +336,8 @@ public partial class AutopilotPanel : CanvasLayer
     {
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
-        SetConnectionFeedback(saved.CredentialNotice ?? "设置已保存，下次启动会自动载入。");
+        string protocol = saved.UseClaudeCode ? "Claude Code" : ProtocolName(saved.ApiMode);
+        SetConnectionFeedback(saved.CredentialNotice ?? $"设置已保存 · {saved.Model} · {protocol}");
     }
 
     internal event Action<bool>? ModeRequested;
@@ -361,6 +406,7 @@ public partial class AutopilotPanel : CanvasLayer
         ApiMode = mode.Selected == 0 ? "Responses" : "ChatCompletions",
         AdvisorMode = navigationMode.Selected == 1,
         AutoNextRun = autoNextRun.ButtonPressed,
+        ShowDeckPanel = showDeck.ButtonPressed,
         BattleMethod = (CombatMethod)battleMethod.Selected,
         RecentDecisionCount = (int)recentRounds.Value,
         PetSizePercent = (int)petSize.Value,

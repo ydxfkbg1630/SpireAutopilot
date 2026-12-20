@@ -4,9 +4,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
-using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.GameActions;
@@ -38,15 +39,18 @@ public sealed partial class GameAdapter
     private readonly Dictionary<string, Action> apiCombatDispatch = new(StringComparer.Ordinal);
     private int nextApiCombatId;
 
+    internal static Player? LocalCombatPlayer(CombatState? combat)
+        => combat != null && CoopRun.Local(combat.RunState) is { } me && combat.Players.Contains(me) ? me : null;
+
     internal object? CaptureApiCombatState()
     {
         var combat = CombatManager.Instance.DebugOnlyGetState();
-        var player = combat == null ? null : LocalContext.GetMe(combat);
+        var player = LocalCombatPlayer(combat);
         return combat != null && player?.PlayerCombatState != null ? ApiCombatSnapshot(combat, player) : null;
     }
 
     internal IEnumerable<string> ApiCombatHandIds(ApiCombatFrame frame) =>
-        LocalContext.GetMe(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
+        LocalCombatPlayer(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
 
     internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null)
     {
@@ -54,9 +58,11 @@ public sealed partial class GameAdapter
         var manager = CombatManager.Instance;
         var combat = manager.DebugOnlyGetState();
         var run = RunManager.Instance;
-        if (!manager.IsInProgress || combat == null || combat.Players.Count != 1 || run.IsPaused || manager.IsPaused
-            || run.IsChangingRooms || LocalContext.GetMe(combat) is not { PlayerCombatState: { } state } player
-            || player.Creature.IsDead || combat.CurrentSide != CombatSide.Player) return null;
+        if (!manager.IsInProgress || combat == null || run.IsPaused || manager.IsPaused
+            || run.IsChangingRooms || LocalCombatPlayer(combat) is not { PlayerCombatState: { } state } player
+            || player.Creature.IsDead || run.ActionQueueSet.WasReset) return null;
+        bool coop = CoopRun.IsMultiplayer(combat.RunState);
+        if (!coop && combat.CurrentSide != CombatSide.Player) return null;
 
         var screen = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
         string? screenType = screen?.GetType().Name;
@@ -71,19 +77,28 @@ public sealed partial class GameAdapter
         }
         else return null;
 
-        if (state.Phase != PlayerTurnPhase.Play || manager.PlayerActionsDisabled || nativeAction != null
-            || !run.ActionQueueSet.IsEmpty || !run.ActionExecutor.FinishedExecutingActions().IsCompleted
+        // In multiplayer the executor can be idle while a remote player's queue is
+        // suspended for a choice. Only a local prompt or pending local action blocks us.
+        if (combat.CurrentSide != CombatSide.Player || state.Phase != PlayerTurnPhase.Play || manager.PlayerActionsDisabled
+            || manager.IsPlayerReadyToEndTurn(player) || !run.ActionExecutor.FinishedExecutingActions().IsCompleted
+            || (coop ? run.ActionQueueSynchronizer.CombatState != ActionSynchronizerCombatState.PlayPhase
+                || run.ActionQueueSet.ActionQueueIsPaused(player.NetId)
+                || nativeAction != null && (nativeAction.OwnerId == player.NetId || nativeAction.State != GameActionState.GatheringPlayerChoice)
+                : nativeAction != null || !run.ActionQueueSet.IsEmpty)
             || NPlayerHand.Instance?.PeekButton?.IsPeeking == true) return null;
 
         var options = new List<ApiCombatOption>();
-        var targets = new Creature?[] { null }.Concat(combat.Creatures.Where(c => c.IsAlive)).ToArray();
+        var targets = new Creature?[] { null }.Concat(combat.Creatures.Where(c => c.IsAlive && c.CombatId != null
+            && (!coop || c.IsPlayer || c.IsEnemy && c.IsHittable))).ToArray();
         foreach (var card in state.Hand.Cards)
         {
+            if (card.Owner != player) continue;
             string cardId = ApiCombatId(card);
             var cost = card.EnergyCost.GetAmountToSpend();
             foreach (var target in targets)
             {
-                if (!card.CanPlayTargeting(target)) continue;
+                if (coop && target == player.Creature && card.TargetType == TargetType.AnyAlly
+                    || !card.CanPlayTargeting(target)) continue;
                 string id = $"play:{cardId}:{ApiTargetId(target)}";
                 options.Add(new(new(id, "打出「" + card.Title + "」" + ApiTargetLabel(target), "play_card",
                     new { cardId, targetId = ApiTargetId(target), cost, starCost = card.GetStarCostWithModifiers() }),
@@ -100,7 +115,7 @@ public sealed partial class GameAdapter
         {
             foreach (var potion in player.PotionSlots)
             {
-                if (potion == null || potion.IsQueued || potion.HasBeenRemovedFromState || !potion.PassesCustomUsabilityCheck
+                if (potion == null || potion.Owner != player || potion.IsQueued || potion.HasBeenRemovedFromState || !potion.PassesCustomUsabilityCheck
                     || potion.Usage is not (PotionUsage.CombatOnly or PotionUsage.AnyTime)) continue;
                 string potionId = ApiCombatId(potion);
                 foreach (var target in targets)
@@ -135,7 +150,7 @@ public sealed partial class GameAdapter
 
     internal DecisionFrame BuildApiCombatRequest(ApiCombatFrame frame, string? divergence)
     {
-        var player = LocalContext.GetMe(frame.Battle)!;
+        var player = LocalCombatPlayer(frame.Battle)!;
         var snapshot = ApiCombatSnapshot(frame.Battle, player);
         var hand = player.PlayerCombatState!.Hand.Cards.ToDictionary(ApiCombatId, StringComparer.Ordinal);
         var state = new
@@ -156,7 +171,8 @@ public sealed partial class GameAdapter
         };
         string token = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(state)));
         return new(token, "ApiCombat", state, [new("plan_turn", "制定本回合剩余行动计划", "combat_plan")], IsCombatDecision: true,
-            ResponseInstructions: ApiCombatPlan.Instructions, PlanProperty: "combatPlan");
+            ResponseInstructions: ApiCombatPlan.Instructions + (CoopRun.IsMultiplayer(frame.Battle.RunState)
+                ? ApiCombatPlan.CoopInstructions : ""), PlanProperty: "combatPlan");
     }
 
     private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey)
@@ -180,7 +196,7 @@ public sealed partial class GameAdapter
                 string cardId = ApiCombatId(card);
                 bool isSelected = selected.Contains(card);
                 options.Add(new(action with { Details = new { card = ApiCombatCard(card, card.Pile?.Type ?? PileType.Hand), selected = isSelected } },
-                    cardId, card.Type.ToString(), Selected: isSelected));
+                    cardId, card.Type.ToString(), Selected: isSelected) { Hint = new(null, card) });
             }
             else options.Add(new(action));
             apiCombatDispatch.Add(action.Id, dispatch[action.Id]);
@@ -207,7 +223,7 @@ public sealed partial class GameAdapter
                 || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
             string id = "select_card:" + holder.GetInstanceId();
             options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", new { card = ApiCombatCard(card, PileType.Hand) }),
-                ApiCombatId(card), card.Type.ToString()));
+                ApiCombatId(card), card.Type.ToString()) { Hint = new(null, card) });
             apiCombatDispatch.Add(id, () => holder.EmitSignal(NCardHolder.SignalName.Pressed, holder));
         }
         if (Member(hand, "_selectModeConfirmButton") is NClickableControl confirm && Enabled(confirm))
@@ -252,7 +268,11 @@ public sealed partial class GameAdapter
     };
 
     private sealed record ApiCombatObservation(string RunKey, int CurrentActIndex, int TotalFloor, int Turn, object Player,
-        object[] Hand, object DrawPile, object[] DiscardPile, object[] ExhaustPile, object[] PlayPile, object[] Enemies, object[] Allies);
+        object[] Hand, object DrawPile, object[] DiscardPile, object[] ExhaustPile, object[] PlayPile, object[] Enemies, object[] Allies)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public object? Team { get; init; }
+    }
 
     private ApiCombatObservation ApiCombatSnapshot(CombatState combat, Player player, bool opening = false)
     {
@@ -302,6 +322,7 @@ public sealed partial class GameAdapter
                     totalDamage = intent is AttackIntent total ? (int?)total.GetTotalDamage(nativeTargets, enemy) : null,
                     repeats = intent is AttackIntent multiple ? (int?)multiple.Repeats : null
                 }).ToArray()
-            }).ToArray(), combat.Allies.Where(a => a != player.Creature).Select(SnapshotCreature).ToArray());
+            }).ToArray(), combat.Allies.Where(a => a != player.Creature).Select(SnapshotCreature).ToArray())
+            { Team = CoopRun.IsMultiplayer(combat.RunState) ? CoopRun.Team(combat.RunState) : null };
     }
 }

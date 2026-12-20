@@ -35,7 +35,7 @@ public partial class AutopilotPanel
         supportTitle.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
         supportTitle.AddThemeFontSizeOverride("font_size",22);
         stack.AddChild(supportTitle);
-        stack.AddChild(Wrap("两种模式都能在战斗中查看地图路线。顾问用金框标出手牌，红框标出目标。点击大肥鱼切换模式，在「设置 → 直播」调整大小。"));
+        stack.AddChild(Wrap("点击大肥鱼展开单页牌组，悬停放大卡面。可在「设置 → 直播」开启自动续局，轮换恐惧会跟随游戏切换角色。"));
         var contacts = new HFlowContainer();
         stack.AddChild(contacts);
         void Contact(string caption, string id)

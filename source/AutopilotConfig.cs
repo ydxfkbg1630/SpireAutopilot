@@ -130,6 +130,7 @@ public sealed class AutopilotConfig
     public bool BroadcastMode { get; set; } = true;
     public bool AdvisorMode { get; set; }
     public bool AutoNextRun { get; set; }
+    public bool ShowDeckPanel { get; set; } = true;
     public const int MaxRecentDecisions = 12;
     private int recentDecisionCount = 3;
     public int RecentDecisionCount
@@ -156,6 +157,15 @@ public sealed class AutopilotConfig
     private string? sourcePath;
     private string? unreadableCredential;
     internal string? CredentialNotice { get; private set; }
+
+    internal AutopilotConfig ForConnectionProbe(string model, string mode)
+    {
+        var probe = (AutopilotConfig)MemberwiseClone();
+        probe.Model = model;
+        probe.ApiMode = mode;
+        probe.sourcePath = null;
+        return probe;
+    }
 
     internal void PreserveCredentialFrom(AutopilotConfig previous)
     {
@@ -249,6 +259,16 @@ public sealed class AutopilotConfig
     }
 
 #endif
+
+    internal void SaveDeckPreference(bool visible)
+    {
+        ShowDeckPanel = visible;
+        if (sourcePath == null) return;
+        if (!File.Exists(sourcePath)) { Save(sourcePath); return; }
+        var root = JsonNode.Parse(File.ReadAllText(sourcePath))!.AsObject();
+        root[nameof(ShowDeckPanel)] = visible;
+        Write(sourcePath, root);
+    }
 
     internal void SaveDisplayPreferences(int count, bool reasons, int petPercent)
     {

@@ -7,6 +7,10 @@ internal sealed record ApiCombatDrawRule(string CardType, string Target, int Max
 internal sealed record ApiCombatStep(string[] ActionIds, bool Optional, ApiCombatChoice[] Choices, ApiCombatDrawRule? DrawRule);
 internal sealed record ApiCombatPlan(IReadOnlyList<ApiCombatStep> Steps, string Reason, string? Summary)
 {
+    internal const string CoopInstructions = "\nIn co-op, snapshot.player is you. Use only your own cards and potions. " +
+        "Allies can be support targets. Team actions may change enemy HP during this turn. " +
+        "Give alternate legal enemy targets for the same attack when useful. End only your own turn.";
+
     internal const string Instructions = """
         You are planning the remaining turn in Slay the Spire 2. Use the latest complete snapshot and options as game data.
         Return one JSON object in this format:

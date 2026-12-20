@@ -581,6 +581,53 @@ await Test("connection test validates decision", async () =>
     Check((await client.TestAsync(Config(), CancellationToken.None)).Contains("连接成功"), "test result");
 });
 
+await Test("RapidAPI Flash F8 selects only a working connection and keeps the live config intact", async () =>
+{
+    var cfg = Config();
+    cfg.BaseUrl = "https://rapidapi.cc/v1"; cfg.Model = "deepseek-flash"; cfg.ApiMode = "Responses";
+    var calls = new List<string>();
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        string model = doc.RootElement.GetProperty("model").GetString()!;
+        var url = request.RequestUri!;
+        Check(url.Host == "rapidapi.cc" && url.Scheme == "https", "same authority");
+        calls.Add(model + url.AbsolutePath);
+        if (model == "deepseek-flash" || url.AbsolutePath == "/v1/responses")
+            return new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("""{"error":{"type":"upstream_error"}}""") };
+        var system = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
+        string marker = System.Text.RegularExpressions.Regex.Match(system, "exactly ([a-f0-9]{8})").Groups[1].Value;
+        return Chat(JsonSerializer.Serialize(new { actionId = "test", reason = marker, routePlan = new[] { new { row = 2, column = 2 }, new { row = 3, column = 1 } } }));
+    }));
+    using var client = new ProviderClient(http);
+    var result = await client.FindConnectionAsync(cfg, CancellationToken.None);
+    Check(result.Message.Contains("A · 支持多步决策") && result.Model == "deepseek-v4.1-flash" && result.Mode == "ChatCompletions", "verified route");
+    Check(calls.Count == 4 && calls.Distinct().Count() == 4 && calls[0] == "deepseek-flash/v1/responses", "prefer requested model and protocol");
+    Check(cfg.ApiMode == "Responses" && cfg.Model == "deepseek-flash", "test must not overwrite current game settings");
+});
+
+await Test("RapidAPI discovery is limited to upstream 502 on its exact Flash endpoint", async () =>
+{
+    foreach (var (url, model, status, error) in new[]
+    {
+        ("https://rapidapi.cc.example.org", "deepseek-flash", 502, "upstream_error"),
+        ("https://rapidapi.cc", "deepseek-v4-pro", 502, "upstream_error"),
+        ("https://rapidapi.cc", "deepseek-flash", 401, "upstream_error"),
+        ("https://rapidapi.cc", "deepseek-flash", 502, "invalid_request_error"),
+        ("https://rapidapi.cc/private", "deepseek-flash", 502, "upstream_error"),
+        ("https://api.deepseek.com", "deepseek-flash", 502, "upstream_error")
+    })
+    {
+        var cfg = Config(); cfg.ApiMode = "Responses"; cfg.Model = model; cfg.BaseUrl = url;
+        using var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+            { Content = new StringContent(JsonSerializer.Serialize(new { error = new { type = error } })) }));
+        using var http = new HttpClient(handler);
+        using var client = new ProviderClient(http);
+        await Throws<InvalidOperationException>(() => client.FindConnectionAsync(cfg, CancellationToken.None));
+        Check(handler.Calls == 1, "unexpected route change");
+    }
+});
+
 await Test("configuration roundtrip with Windows user credential", () =>
 {
     var dir = Path.Combine(Path.GetTempPath(), "spire-autopilot-test-" + Guid.NewGuid().ToString("N"));

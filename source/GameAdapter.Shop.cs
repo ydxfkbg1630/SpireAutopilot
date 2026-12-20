@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Godot;
-using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
@@ -107,7 +106,7 @@ public sealed partial class GameAdapter
 
     private ShopSnapshot CaptureShop(NMerchantInventory inventory, Player player)
     {
-        var slots = Walk(inventory).OfType<NMerchantSlot>().Where(LiveVisible).Where(slot => slot.Entry != null);
+        var slots = Walk(inventory).OfType<NMerchantSlot>().Where(LiveVisible).Where(slot => slot.Entry?.Player == player);
         bool blocked = Member(inventory, "_isInputBlocked") is true || ShopActionPending;
         var potions = new List<ShopPotion>();
         var offers = new List<ShopOffer>();
@@ -156,7 +155,7 @@ public sealed partial class GameAdapter
             if (!player.HasOpenPotionSlots && offers.Any(offer => offer.kind == "potion" && offer.isStocked && offer.cost <= player.Gold))
                 foreach (var (descriptor, potion) in discardTargets)
                     Add(inventory, "腾出药水栏：丢弃 " + descriptor.name, "discard_potion_" + descriptor.slot, descriptor,
-                        () => nativeTasks.Add(PotionCmd.Discard(potion)));
+                        () => nativeTasks.Add(DiscardLocalPotion(player, potion)));
             foreach (var back in Walk(inventory).OfType<NClickableControl>().Where(node => Enabled(node) && node.GetType().Name == "NBackButton"))
                 Add(back, "关闭商店商品", "close_shop", null, () => Click(back));
         }

@@ -31,6 +31,7 @@ internal static class OfficialSolver
             {
                 SeedSettings(ProjectSettings.GlobalizePath("user://combat_solver_settings.json"));
                 if (start.Invoke(null, null) is false || !IsEnabled(assembly)) continue;
+                GuardSoloRecorder(candidate);
                 controller = embeddedController = candidate;
                 GD.Print("[SpireAutopilot] Embedded combat solver ready " + assembly.GetName().Version);
                 return;
@@ -101,6 +102,20 @@ internal static class OfficialSolver
         }
     }
 
+    // The built-in recorder assumes Players.Single() even with F9 paused. Guard the
+    // solver's callbacks, never the game's BeforeCombatStart hook or its turn loop.
+    private static void GuardSoloRecorder(Type solver)
+    {
+        var prefix = new HarmonyMethod(typeof(OfficialSolver), nameof(SinglePlayerCapture));
+        foreach (Type? type in new[] { solver, solver.Assembly.GetType("CombatSolver.CombatBugReportExporter", false) })
+            if (type?.GetMethod("BeginCombat", Static, [typeof(MegaCrit.Sts2.Core.Combat.ICombatState)]) is { } method)
+                MigrationPatcher.Patch(method, prefix: prefix);
+    }
+
+    private static bool SinglePlayerCapture(MegaCrit.Sts2.Core.Combat.ICombatState? __0) =>
+        __0 == null || __0.Players.Count == 1 &&
+        MegaCrit.Sts2.Core.Runs.RunManager.Instance.NetService?.Type == MegaCrit.Sts2.Core.Multiplayer.Game.NetGameType.Singleplayer;
+
     internal static Type? FindController()
     {
         if (controller != null) return controller;
@@ -137,6 +152,7 @@ internal static class OfficialSolver
                             MigrationPatcher.Patch(method, postfix: hide);
                     HideExternalOverlay(overlay);
                 }
+                GuardSoloRecorder(controller!);
                 disable.Invoke(null, [true, false]);
                 GD.Print("[SpireAutopilot] Embedded solver owns combat; standalone solver paused for this session.");
             }

@@ -4,6 +4,46 @@ namespace SpireAutopilot;
 
 public sealed partial class ProviderClient
 {
+    private const string RapidFlash = "deepseek-flash";
+    private const string RapidFlash41 = "deepseek-v4.1-flash";
+
+    private static bool IsRapidFlash(AutopilotConfig config, Uri endpoint) =>
+        !config.UseClaudeCode && endpoint.Scheme == Uri.UriSchemeHttps && endpoint.IsDefaultPort &&
+        endpoint.IdnHost == "rapidapi.cc" && endpoint.AbsolutePath is "/v1/responses" or "/v1/chat/completions" &&
+        config.Model is RapidFlash or RapidFlash41;
+
+    // F8 can suggest a tested alternative. Only an explicit choice edits the form.
+    internal async Task<(string Message, string Model, string Mode)> FindConnectionAsync(AutopilotConfig config, CancellationToken ct)
+    {
+        bool responses = config.ApiMode.Equals("Responses", StringComparison.OrdinalIgnoreCase);
+        var endpoint = BuildEndpoint(config.BaseUrl, responses);
+        var routes = new List<(string Model, string Mode)> { (config.Model, config.ApiMode) };
+        if (IsRapidFlash(config, endpoint))
+        {
+            if (responses) routes.Add((config.Model, "ChatCompletions"));
+            if (config.Model == RapidFlash)
+            {
+                if (responses) routes.Add((RapidFlash41, "Responses"));
+                routes.Add((RapidFlash41, "ChatCompletions"));
+            }
+        }
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 1, 300)));
+        for (int i = 0; ; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (model, mode) = routes[i];
+            var probe = i == 0 ? config : config.ForConnectionProbe(model, mode);
+            try
+            {
+                string message = await TestAsync(probe, budget.Token).ConfigureAwait(false);
+                return (message, model, mode);
+            }
+            catch (ProviderTransientException ex) when (ex is { HttpStatusCode: 502, IsUpstreamError: true } && i + 1 < routes.Count) { }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("连接检测达到超时时限。"); }
+        }
+    }
+
     public async Task<string> TestAsync(AutopilotConfig config, CancellationToken ct)
     {
         using var isolated = new ProviderClient(_http);

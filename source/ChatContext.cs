@@ -22,7 +22,7 @@ internal static class ChatContext
     public static string? AnswerNative(string question, JsonObject? current)
     {
         string query = Regex.Replace(question, @"[\s?？。!！]", "");
-        if (query.Length == 0) return null;
+        if (query.Length == 0 || current?["team"] != null && query.Contains("我们", StringComparison.Ordinal)) return null;
         var player = current?["player"];
         var creature = player?["creature"] ?? player;
         string Fact(string? value, string format, string missing = "请在游戏显示该项数值后再问我。") =>

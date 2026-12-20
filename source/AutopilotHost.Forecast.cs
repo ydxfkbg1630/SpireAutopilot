@@ -16,8 +16,8 @@ public partial class AutopilotHost
         try
         {
             if (!config.ShowForecast || !game.RunActive || game.RunFinished ||
-                RunManager.Instance.DebugOnlyGetState() is not { Players.Count: 1, GameMode: GameMode.Standard or GameMode.Dread } state ||
-                LocalContext.GetMe(state) is not { Creature.IsAlive: true } me || me.Creature.MaxHp <= 0)
+                RunManager.Instance.DebugOnlyGetState() is not { GameMode: GameMode.Standard or GameMode.Dread } state ||
+                !CoopRun.CanAct(state) || CoopRun.Local(state) is not { Creature.IsAlive: true } me || me.Creature.MaxHp <= 0)
             {
                 panel.SetForecast("");
                 return;
@@ -38,7 +38,8 @@ public partial class AutopilotHost
             int chance = WinForecast.Percent(me.Character.Id.Entry, dread, state.AscensionLevel, floor,
                 me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, relics, cards, potions);
             bool assisted = game.RunIdentity is { } runId && MischiefUsed(runId);
-            panel.SetForecast((assisted ? "辅助局 · " : "") + $"预测当前胜率  {chance}%");
+            panel.SetForecast(CoopRun.IsMultiplayer(state) ? $"个人单人胜率参考  {chance}%"
+                : (assisted ? "辅助局 · " : "") + $"预测当前胜率  {chance}%");
         }
         catch (Exception e)
         {

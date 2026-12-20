@@ -99,7 +99,10 @@ public partial class AutopilotHost : Node
             AddEntry("模型", "战斗", title, rationale, config.AdvisorMode ? "建议" : "本回合计划");
             RememberChatDecision(snapshot with { Scene = "Combat" }, title, rationale);
         };
-        apiCombat.Executed += action => Record("模型战斗 → " + action);
+        apiCombat.Executed += action => Record((InParty ? "联机战斗 → " : "模型战斗 → ") + action);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        apiCombat.LocalPreference = PreferAdvisorAction;
+#endif
         panel = new AutopilotPanel();
         AddChild(panel);
         panel.Initialize(config, SaveConfig, Toggle, TestConnection);
@@ -164,6 +167,7 @@ public partial class AutopilotHost : Node
         // Keep planning, request deadlines and UI timers on their original clock.
         clock += delta / Math.Max(1, ownedCombatSpeed);
         UpdateCombatSpeed();
+        RefreshPartySession();
         if (!exiting) game.UpdateMapRoute(route, config.Strategy);
         UpdateRunExperience();
         UpdateForecast();
@@ -249,17 +253,7 @@ public partial class AutopilotHost : Node
     private void Toggle()
     {
         if (enabled) { Pause("已暂停，可手动操作；F9 继续。"); return; }
-        try
-        {
-            var next = panel.ReadConfig();
-            next.PreserveCredentialFrom(config);
-            next.Save(ConfigPath);
-            CancelConnectionTest();
-            panel.AcceptSavedConfig(next);
-            OnReflectionSettingsChanged(config, next);
-            config = next;
-        }
-        catch (Exception ex) { SetStatus("配置保存失败：" + ex.Message); panel.ReportFault("config", ex); return; }
+        // F9 resumes the last applied configuration. Edits stay in the F8 form until Save.
         if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel)
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
         enabled = true;
@@ -299,7 +293,7 @@ public partial class AutopilotHost : Node
 #if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
 #endif
-        apiCombat.Reset();
+        apiCombat.Pause();
         ClearOpening();
         combatAdviceKey = null;
         combatEntry = 0;
@@ -384,12 +378,15 @@ public partial class AutopilotHost : Node
     private void UpdateCombatControl()
     {
         if (!enabled || exiting) return;
-        CombatAdvisor.ModelOpeningEnabled = config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
+        bool party = InParty;
+        bool localRun = !party && (!game.RunActive || CoopRun.CanAct(MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState()));
+        CombatAdvisor.ModelOpeningEnabled = localRun && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
             && ProviderConfigured && (config.ApiKey.Length > 0 ||
                 Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback);
         if (TryMischiefCombat()) return;
         SolverPresentation.ActivateForExternalSolver();
-        combat.SetAutomaticDeploymentAllowed(!config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
+        combat.SetAutomaticDeploymentAllowed(localRun && !config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
+        if (game.InCombat && !party && !localRun) return;
         if (!config.AutoCombat || !game.InCombat)
         {
             ClearOpening();
@@ -415,6 +412,11 @@ public partial class AutopilotHost : Node
             ClearOpening();
             solverBattle = identity;
             GD.Print("[SpireAutopilot] COMBAT_OWNER solver=" + config.BattleMethod + " mode=" + (config.AdvisorMode ? "advisor" : "automatic"));
+        }
+        if (party)
+        {
+            TickPartyBattle(battle);
+            return;
         }
         if (CombatAdvisor.ModelOpeningEnabled && CombatAdvisor.IsOpening(battle) && !SolverProgressCapture.HasSetupOwner)
         {
@@ -477,7 +479,7 @@ public partial class AutopilotHost : Node
                 panel.SetDecision("由你操作");
                 return;
             }
-            var progress = config.BattleMethod switch
+            var progress = InParty ? partyProgress : config.BattleMethod switch
             {
                 CombatMethod.ApiModel => apiCombat.Progress,
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -490,7 +492,7 @@ public partial class AutopilotHost : Node
                 panel.ReportFault("combat", scene: config.BattleMethod.ToString());
             if (config.AdvisorMode && progress is { Mode: "advice", CurrentAction: { Length: > 0 } advised })
             {
-                var hint = config.BattleMethod switch
+                var hint = InParty ? apiCombat.Hint : config.BattleMethod switch
                 {
                     CombatMethod.ApiModel => apiCombat.Hint,
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -507,7 +509,7 @@ public partial class AutopilotHost : Node
             }
             else game.ClearCombatHighlight();
             panel.SetSolverProgress(progress);
-            if (!config.AdvisorMode && config.BattleMethod == CombatMethod.CombatSolver && progress.Mode == "deployment" && !string.IsNullOrWhiteSpace(progress.CurrentAction))
+            if (!InParty && !config.AdvisorMode && config.BattleMethod == CombatMethod.CombatSolver && progress.Mode == "deployment" && !string.IsNullOrWhiteSpace(progress.CurrentAction))
             {
                 string step = solverBattle + ":" + progress.CompletedActions + ":" + progress.CurrentAction;
                 if (lastAutoCombatStep != step && observedRun != null)
@@ -561,9 +563,14 @@ public partial class AutopilotHost : Node
         panel.SetConnectionFeedback("正在检测协议、系统指令与两步路线…", testing: true);
         try
         {
-            string result = await provider.TestAsync(candidate, cts.Token);
+            var result = await provider.FindConnectionAsync(candidate, cts.Token);
             if (ReferenceEquals(connectionTest, cts) && !exiting)
-                panel.SetConnectionFeedback(result + "\n点击「保存设置」应用当前配置。");
+            {
+                if (result.Model != candidate.Model || result.Mode != candidate.ApiMode)
+                    panel.ShowMatchedConnection(result.Model, result.Mode, result.Message);
+                else
+                    panel.SetConnectionFeedback(result.Message + "\n点击「保存设置」应用当前配置。");
+            }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -599,6 +606,11 @@ public partial class AutopilotHost : Node
                 Pause(summary.Length > 0 ? "辅助结算 · " + summary : "本局结束，领航已停止。");
                 return;
             }
+            if (game.RunActive && !CoopRun.CanAct(MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState()))
+            {
+                SetStatus("等待本机角色与对局同步");
+                return;
+            }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
             if (game.InCombat)
             {
@@ -607,7 +619,7 @@ public partial class AutopilotHost : Node
                 SolverPresentation.MaxSpeed = config.SolverMaxSpeed;
                 SolverPresentation.LightweightDiagnostics = config.LightweightSolverDiagnostics;
                 SetStatus(!config.AutoCombat ? "战斗阶段：等待手动操作。"
-                    : config.BattleMethod switch
+                    : InParty ? partyProgress.Phase : config.BattleMethod switch
                     {
                         CombatMethod.ApiModel => apiCombat.Progress.Phase,
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -621,7 +633,12 @@ public partial class AutopilotHost : Node
             DecisionFrame? frame = game.Capture();
             if (frame is null)
             {
-                if (!config.AdvisorMode || advisedToken == null) BeginCurrent("领航", "等待场景就绪", "waiting:" + game.Status);
+                if (InParty && game.WaitingForTeammates)
+                {
+                    game.ClearAdviceHighlight();
+                    BeginCurrent("联机", game.Status, "party-wait:" + game.Status);
+                }
+                else if (!config.AdvisorMode || advisedToken == null) BeginCurrent("领航", "等待场景就绪", "waiting:" + game.Status);
                 SetStatus(game.Status);
                 return;
             }

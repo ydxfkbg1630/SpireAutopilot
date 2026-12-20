@@ -15,6 +15,9 @@ public partial class AutopilotMonitor : Control
     private Label pageNumber = null!, listTitle = null!;
     internal event Action? ChatRequested, SettingsRequested, SupportRequested, RunRequested;
     internal event Action<bool>? ModeRequested;
+    internal event Action? DeckRequested;
+    private Button deckButton = null!;
+    internal void SetDeckOpen(bool open) => deckButton.Text = open ? "收起牌组" : "展开牌组";
     private IReadOnlyList<DecisionEntry> entries = Array.Empty<DecisionEntry>();
     private readonly List<DecisionEntry> displayed = new();
     private bool dragging, moved, initialized, browsing, advisor, paused, showReasons = true;
@@ -54,6 +57,9 @@ public partial class AutopilotMonitor : Control
         runButton = SmallButton("开始", () => { CloseMenu(); RunRequested?.Invoke(); });
         runButton.Name = "ToggleRun";
         actions.AddChild(runButton);
+        deckButton = SmallButton("展开牌组", () => { CloseMenu(); DeckRequested?.Invoke(); });
+        deckButton.Name = "ToggleDeck";
+        actions.AddChild(deckButton);
         actions.AddChild(SmallButton("对话", () => { CloseMenu(); ChatRequested?.Invoke(); }));
         actions.AddChild(SmallButton("设置", () => { CloseMenu(); SettingsRequested?.Invoke(); }));
         actions.AddChild(SmallButton("公告", () => { CloseMenu(); SupportRequested?.Invoke(); }));

@@ -28,6 +28,7 @@
   "BroadcastMode": true,
   "AdvisorMode": false,
   "AutoNextRun": false,
+  "ShowDeckPanel": true,
   "RecentDecisionCount": 3,
   "PetSizePercent": 200,
   "ShowDecisionReasons": true,

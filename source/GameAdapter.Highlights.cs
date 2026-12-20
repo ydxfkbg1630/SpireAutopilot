@@ -91,7 +91,8 @@ public sealed partial class GameAdapter
     internal void ShowCombatHighlight(string actionLabel, CombatHint? hint = null)
     {
         if (ActiveScreenContext.Instance.GetCurrentScreen() is not Node screen || !LiveVisible(screen) || screen is NMapScreen) return;
-        var enemy = hint?.Target is { IsAlive: true, IsEnemy: true } creature ? creature : null;
+        var enemy = hint?.Target is { IsAlive: true } creature && (creature.IsEnemy ||
+            creature.IsPlayer && !LocalContext.IsMe(creature)) ? creature : null;
         bool OnScreen(AdviceMarker? marker) => marker != null && LiveVisible(marker) && marker.GetParent() == screen;
         if (combatHint == hint && combatMarkLabel == actionLabel && (Time.GetTicksMsec() < combatRetryAt ||
             (OnScreen(combatMarker) && (enemy == null ? enemyMarker == null : OnScreen(enemyMarker))))) return;
@@ -109,7 +110,7 @@ public sealed partial class GameAdapter
         else if (first.StartsWith("使用「") || first.StartsWith("使用药水") || first.StartsWith("喝下 ") || first.StartsWith("Use "))
         {
             var battle = CombatManager.Instance.DebugOnlyGetState();
-            var player = battle == null ? null : LocalContext.GetMe(battle);
+            var player = CoopRun.Local(battle?.RunState);
             if (player == null) return;
             for (int index = 0; index < player.PotionSlots.Count; index++)
                 if (player.PotionSlots[index] is { } potion && first.Contains(ModelTitle(potion), StringComparison.Ordinal))

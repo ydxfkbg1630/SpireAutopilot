@@ -27,7 +27,7 @@ public partial class AutopilotHost
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, key + ".json");
             var row = new { result, assisted, mode = state.GameMode.ToString(), state.AscensionLevel,
-                character = LocalContext.GetMe(state)?.Character.Id.Entry, state.TotalFloor };
+                character = CoopRun.Local(state)?.Character.Id.Entry, partySize = state.Players.Count, state.TotalFloor };
             File.WriteAllText(path + ".tmp", System.Text.Json.JsonSerializer.Serialize(row));
             File.Move(path + ".tmp", path, true);
         }
@@ -52,7 +52,7 @@ public partial class AutopilotHost
         var state = run.DebugOnlyGetState();
         if (state == null) observedExperienceState = null;
         bool finished = state != null && game.RunFinished;
-        if (state != null && clock >= experienceStorageRetryAt &&
+        if (state != null && CoopRun.Local(state) != null && clock >= experienceStorageRetryAt &&
             (!ReferenceEquals(state, observedExperienceState) || (finished && finishedExperienceRun != observedRun)))
         {
             try
@@ -67,7 +67,7 @@ public partial class AutopilotHost
                     if (finished && finishedExperienceRun != runId)
                     {
                         string result = run.IsAbandoned ? "放弃"
-                            : run.WinTime > 0 || LocalContext.GetMe(state)?.Creature.CurrentHp > 0 ? "通关" : "战败";
+                            : run.WinTime > 0 || state.Players.Any(p => p.Creature.IsAlive) && !state.IsGameOver ? "通关" : "战败";
                         bool assisted = MischiefUsed(runId);
                         SaveRunResult(runId, result, assisted, state);
                         if (assisted)
@@ -104,7 +104,7 @@ public partial class AutopilotHost
     // Native history includes manual choices, skipped offers and all locally executed route steps.
     private static object[] CaptureRunHistory(IRunState state)
     {
-        if (LocalContext.GetMe(state) is not { } player) return [];
+        if (CoopRun.Local(state) is not { } player) return [];
         var acts = new List<object>();
         foreach (var act in state.MapPointHistory)
         {
@@ -133,10 +133,10 @@ public partial class AutopilotHost
 
     private static object CaptureExperienceState(IRunState run)
     {
-        if (LocalContext.GetMe(run) is not { } player) return new { };
+        if (CoopRun.Local(run) is not { } player) return new { };
         return new
         {
-            run.CurrentActIndex, run.ActFloor, run.TotalFloor,
+            run.CurrentActIndex, run.ActFloor, run.TotalFloor, partySize = run.Players.Count, localSeat = CoopRun.Seat(run, player) + 1,
             room = run.CurrentRoom?.GetType().Name,
             player = new
             {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Runs;
@@ -26,6 +27,30 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private bool blocked;
     private bool endSubmitted;
     private bool dispatching;
+    private bool coop;
+    private bool localRemainder;
+    private ulong ownerId;
+    private (bool LocalPlan, bool Advisor, CombatMethod Engine)? activeMode;
+    private sealed record CombatSubmission(string Kind, string Label, uint? TargetId, uint? CardIndex, int? PotionSlot)
+    {
+        internal static CombatSubmission From(ApiCombatOption option) => new(option.Legal.Kind, option.Legal.Label,
+            option.Hint?.Target?.CombatId, option.Hint?.Card is { } card ? NetCombatCard.FromModel(card).CombatCardIndex : null,
+            option.Hint?.PotionSlot);
+
+        // Clients receive a reconstructed action. The original card/target can
+        // already be gone by then, so match the IDs captured at submission.
+        internal bool Matches(GameAction action) => action switch
+        {
+            PlayCardAction play => Kind == "play_card" && play.TargetId == TargetId && play.NetCombatCard.CombatCardIndex == CardIndex,
+            UsePotionAction potion => Kind == "use_potion" && potion.PotionIndex == PotionSlot && potion.TargetId == TargetId,
+            EndPlayerTurnAction => Kind == "end_turn",
+            _ => false
+        };
+    }
+    private CombatSubmission? awaitingEcho;
+    private (string Key, int Selected, string Id)? choiceSubmitted;
+    private ApiCombatFrame? requestCombat;
+    private int localPlays;
     private bool manualInput;
     private string? divergence;
     private string? choiceKey;
@@ -35,47 +60,88 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private readonly HashSet<GameAction> submittedActions = new(ReferenceEqualityComparer.Instance);
 
     internal CombatHint? Hint { get; private set; }
+    internal Func<ApiCombatFrame, ApiCombatOption?>? LocalPreference { get; set; }
+    internal bool WaitForPreference { get; set; }
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待出牌阶段");
     public event Action<ProviderUsage?>? Usage;
     public event Action<DecisionFrame, string, string, string?>? Planned;
     public event Action<string>? Executed;
     public event Action<Exception>? Failed;
 
-    public void Tick(AutopilotConfig config)
+    public void Tick(AutopilotConfig config, bool localPlan = false)
     {
-        if (string.IsNullOrWhiteSpace(config.Model))
-        {
-            Progress = new("waiting", "在 F8 配置战斗模型");
-            return;
-        }
-
         var liveBattle = CombatManager.Instance.DebugOnlyGetState();
-        if (!game.InCombat || liveBattle?.Players.Count != 1)
+        if (!game.InCombat || liveBattle == null || GameAdapter.LocalCombatPlayer(liveBattle) is not { } local
+            || !CoopRun.CanAct(liveBattle.RunState))
         {
             Reset();
             return;
         }
-        int liveTurn = liveBattle.Players[0].PlayerCombatState?.TurnNumber ?? -1;
-        if (!ReferenceEquals(battle, liveBattle) || turn != liveTurn)
+        int liveTurn = local.PlayerCombatState?.TurnNumber ?? -1;
+        var mode = (localPlan, config.AdvisorMode, config.BattleMethod);
+        if (!ReferenceEquals(battle, liveBattle) || turn != liveTurn || ownerId != local.NetId
+            || !ReferenceEquals(actionQueue, RunManager.Instance.ActionQueueSet)
+            || !ReferenceEquals(executor, RunManager.Instance.ActionExecutor))
         {
             if (!ReferenceEquals(battle, liveBattle)) provider.ResetSession();
             ResetTurn();
             battle = liveBattle;
             turn = liveTurn;
+            ownerId = local.NetId;
+            coop = CoopRun.IsMultiplayer(liveBattle.RunState);
         }
+        else if (coop && activeMode is { } previous && previous != mode)
+            Pause();
 
+        activeMode = mode;
         AttachQueue();
+        if (coop && (local.Creature.IsDead || local.PlayerCombatState == null))
+        {
+            AbandonPlan();
+            Progress = new("waiting", "等待队友完成战斗");
+            return;
+        }
+        if (coop && awaitingEcho != null)
+        {
+            Progress = new("waiting", "等待房主确认", CurrentAction: awaitingEcho.Label);
+            return;
+        }
+        if (!localPlan && string.IsNullOrWhiteSpace(config.Model))
+        {
+            Progress = new("waiting", "在 F8 配置战斗模型");
+            return;
+        }
         if (manualInput)
         {
             manualInput = false;
             if (config.AdvisorMode)
             {
                 AbandonPlan();
-                Hold("你的行动已记录，下回合继续建议。");
+                if (coop) localRemainder = true;
+                else Hold("你的行动已记录，下回合继续建议。");
             }
-            else Replan("玩家已改变本回合局面。");
+            else if (!localPlan) Replan("玩家已改变本回合局面。");
         }
-        if (blocked || endSubmitted) return;
+        if (blocked || endSubmitted && !coop) return;
+        bool waitingForPeers = coop && CombatManager.Instance.IsPlayerReadyToEndTurn(local);
+        // A player can undo readiness manually while F9 is paused. Once the
+        // native action has settled, the game owns the authoritative status.
+        if (coop && endSubmitted && !waitingForPeers && !CombatManager.Instance.PlayerActionsDisabled
+            && !submittedActions.Any(a => a is EndPlayerTurnAction && !a.CompletionTask.IsCompleted))
+            endSubmitted = false;
+        if (waitingForPeers || endSubmitted || coop && liveBattle.CurrentSide != CombatSide.Player)
+        {
+            if (pending != null || plan != null) AbandonPlan();
+            if (game.CaptureApiCombatFrame() is { ChoiceKey: not null } forced)
+                TickLocal(forced, config.AdvisorMode, false);
+            else
+            {
+                Hint = null;
+                Progress = new("waiting", liveBattle.CurrentSide != CombatSide.Player ? "敌方行动" :
+                    CombatManager.Instance.AllPlayersReadyToEndTurn() ? "回合结算" : "已结束回合，等待队友");
+            }
+            return;
+        }
         if (pending is { IsCompleted: false })
         {
             Progress = new("search", "模型规划本回合", timer?.Elapsed.TotalSeconds);
@@ -85,7 +151,19 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         var frame = game.CaptureApiCombatFrame();
         if (frame == null)
         {
-            if (pending == null && plan == null) Progress = new("waiting", "等待出牌或选牌阶段");
+            if (coop) Hint = null;
+            if (coop || pending == null && plan == null) Progress = new("waiting", "等待出牌或选牌阶段");
+            return;
+        }
+        if (coop && frame.ChoiceKey == null && submittedActions.Count > 0)
+        {
+            submittedActions.RemoveWhere(a => a.CompletionTask.IsCompleted);
+            if (submittedActions.Count > 0) return;
+        }
+        if (coop && WaitingForChoice(frame)) return;
+        if (localPlan || localRemainder)
+        {
+            TickLocal(frame, config.AdvisorMode, localPlan);
             return;
         }
 
@@ -105,10 +183,23 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             StartRequest(config, frame);
             return;
         }
-        if (config.AdvisorMode) return;
+        if (config.AdvisorMode)
+        {
+            if (coop)
+            {
+                var first = MatchStep(frame, plan.Steps[0]);
+                if (first == null) TickLocal(frame, true, false);
+                else
+                {
+                    Hint = first.Hint;
+                    Progress = new("advice", "联机回合建议", CurrentAction: first.Legal.Label, Detail: plan.Reason);
+                }
+            }
+            return;
+        }
         if (!validated)
         {
-            if (game.BuildApiCombatRequest(frame, divergence).Token != requestFrame!.Token)
+            if (!coop && game.BuildApiCombatRequest(frame, divergence).Token != requestFrame!.Token)
             {
                 Replan("战斗局面已更新，请按当前快照继续。");
                 return;
@@ -127,6 +218,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             return;
         }
         requests++;
+        requestCombat = frame;
         requestFrame = game.BuildApiCombatRequest(frame, divergence);
         startingHand.Clear();
         foreach (string id in game.ApiCombatHandIds(frame)) startingHand.Add(id);
@@ -146,11 +238,18 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         {
             var decision = result.GetAwaiter().GetResult();
             Usage?.Invoke(decision.Usage);
+            // Other players' HP, intents and relics can change continuously during
+            // inference. Match this player's legal steps live, never replay a stale prompt.
+            if (coop && (requestCombat?.ChoiceKey != frame.ChoiceKey || requestCombat?.Selected != frame.Selected))
+            {
+                Replan("选牌状态已更新。");
+                return;
+            }
             plan = ApiCombatPlan.Read(decision);
             var first = plan.Steps[0];
-            if (!first.Optional && first.ActionIds.Length > 0 && !first.ActionIds.Any(id => frame.Options.Any(o => o.Legal.Id == id)))
+            if (!first.Optional && first.ActionIds.Length > 0 && MatchStep(frame, first) == null)
                 throw new ModelProtocolException("首个战斗动作需要来自当前可用动作。");
-            var firstAction = frame.Options.FirstOrDefault(o => first.ActionIds.Contains(o.Legal.Id, StringComparer.Ordinal));
+            var firstAction = MatchStep(frame, first);
             Hint = firstAction?.Hint;
             int cardSteps = plan.Steps.Count(step => step.DrawRule != null || step.ActionIds.Any(id => id.StartsWith("play:", StringComparison.Ordinal)));
             int potionSteps = plan.Steps.Count(step => step.ActionIds.Any(id => id.StartsWith("potion:", StringComparison.Ordinal)));
@@ -169,7 +268,12 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         {
             // A provider/configuration failure should not spend another request for every frame.
             AbandonPlan();
-            Hold(ex.Message);
+            if (coop)
+            {
+                localRemainder = true;
+                Progress = new("waiting", "本回合转为联机本地策略");
+            }
+            else Hold(ex.Message);
             Failed?.Invoke(ex);
         }
     }
@@ -196,7 +300,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 if (currentChoice != null)
                 {
                     var choiceOption = MatchChoice(frame, currentChoice);
-                    if (choiceOption != null) Dispatch(choiceOption);
+                    if (choiceOption != null) Dispatch(choiceOption, frame);
                     else Replan("战斗选牌的候选或数量已变化。");
                     return;
                 }
@@ -206,7 +310,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (option == null)
             {
                 var forced = frame.ChoiceKey == null ? null : ForcedChoice(frame);
-                if (forced != null) { Dispatch(forced); return; }
+                if (forced != null) { Dispatch(forced, frame); return; }
                 if (step.Optional || (step.DrawRule != null && drawUses > 0))
                 {
                     cursor++;
@@ -223,7 +327,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 cursor++;
                 drawUses = 0;
             }
-            Dispatch(option);
+            Dispatch(option, frame);
             return;
         }
     }
@@ -243,13 +347,28 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 && !startingHand.Contains(option.CardId) && option.Cost <= rule.MaxCost
                 && string.Equals(option.CardType, rule.CardType, StringComparison.OrdinalIgnoreCase)
                 && (rule.Target == "lowest_hp_enemy" ? option.IsEnemy
-                    : rule.Target == "self" ? option.TargetHealth != null && !option.IsEnemy
+                    : rule.Target == "self" ? option.Hint?.Target != null && option.Hint.Target == GameAdapter.LocalCombatPlayer(frame.Battle)?.Creature
                     : option.TargetHealth == null))
                 .OrderBy(option => rule.Target == "lowest_hp_enemy" ? option.TargetHealth : option.Cost)
                 .ThenBy(option => option.Cost).FirstOrDefault();
         }
         foreach (var id in step.ActionIds)
             if (frame.Options.FirstOrDefault(option => option.Legal.Id == id) is { } match) return match;
+        if (coop && frame.ChoiceKey == null)
+        {
+            // A teammate may have finished the intended enemy. Preserve the exact
+            // card instance and retarget only attacks, never support or potion actions.
+            foreach (var id in step.ActionIds)
+            {
+                if (!id.StartsWith("play:", StringComparison.Ordinal)) continue;
+                var parts = id.Split(':');
+                if (parts.Length != 3 || !uint.TryParse(parts[2], out var previous)
+                    || frame.Battle.GetCreature(previous) is { IsAlive: true }) continue;
+                var replacement = frame.Options.Where(o => o.IsEnemy && o.CardType == "Attack" && o.CardId == parts[1])
+                    .OrderBy(o => o.TargetHealth).FirstOrDefault();
+                if (replacement != null) return replacement;
+            }
+        }
         return null;
     }
 
@@ -273,19 +392,63 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         return choices.Length == 1 && (choices[0].Legal.Kind == "confirm" || frame.MinSelect > frame.Selected) ? choices[0] : null;
     }
 
-    private void Dispatch(ApiCombatOption option)
+    private bool WaitingForChoice(ApiCombatFrame frame)
+    {
+        if (choiceSubmitted is { } previous && previous.Key == frame.ChoiceKey &&
+            previous.Selected == frame.Selected && frame.Options.Any(o => o.Legal.Id == previous.Id && !o.Selected))
+            return true;
+        choiceSubmitted = null;
+        return false;
+    }
+
+    private void TickLocal(ApiCombatFrame frame, bool advisor, bool usePreference)
+    {
+        if (WaitingForChoice(frame)) return;
+        var preferred = frame.ChoiceKey == null && usePreference ? LocalPreference?.Invoke(frame) : null;
+        if (preferred == null && frame.ChoiceKey == null && usePreference && WaitForPreference)
+        {
+            Hint = null;
+            Progress = new("search", "SpireAdvisor 联机评估");
+            return;
+        }
+        var action = preferred == null ? null : frame.Options.FirstOrDefault(o => o.Legal.Id == preferred.Legal.Id);
+        action ??= CoopCombatPolicy.Pick(frame, localPlays);
+        if (action == null)
+        {
+            Hint = null;
+            Progress = new("waiting", "等待选牌界面就绪");
+            return;
+        }
+        if (advisor)
+        {
+            Hint = action.Hint;
+            Progress = new("advice", preferred == null ? "联机战斗建议" : "SpireAdvisor 联机建议", CurrentAction: action.Legal.Label);
+            return;
+        }
+        Dispatch(action, frame);
+    }
+
+    private void Dispatch(ApiCombatOption option, ApiCombatFrame? frame = null)
     {
         try
         {
+            if (coop && (GameAdapter.LocalCombatPlayer(battle)?.NetId != ownerId || !CoopRun.CanAct(battle?.RunState))) return;
             dispatching = true;
+            if (coop && option.Legal.Kind is "play_card" or "use_potion" or "end_turn")
+                awaitingEcho = CombatSubmission.From(option);
+            if (coop && frame?.ChoiceKey is { } key)
+                choiceSubmitted = (key, frame.Selected, option.Legal.Id);
             game.ExecuteApiCombatOption(option.Legal.Id);
-            endSubmitted = option.Legal.Kind == "end_turn";
+            endSubmitted |= option.Legal.Kind == "end_turn";
+            if (coop && option.Legal.Kind == "play_card") localPlays++;
             Progress = new("deployment", endSubmitted ? "回合结算" : "执行回合计划",
                 CompletedActions: plan == null ? null : cursor, TotalActions: plan?.Steps.Count, CurrentAction: option.Legal.Label);
             Executed?.Invoke(option.Legal.Label);
         }
         catch (InvalidOperationException ex)
         {
+            awaitingEcho = null;
+            choiceSubmitted = null;
             Replan(ex.Message);
         }
         finally { dispatching = false; }
@@ -294,7 +457,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private void AttachQueue()
     {
         var nativeQueue = RunManager.Instance.ActionQueueSet;
-        if (ReferenceEquals(actionQueue, nativeQueue)) return;
+        if (ReferenceEquals(actionQueue, nativeQueue) && ReferenceEquals(executor, RunManager.Instance.ActionExecutor)) return;
         DetachQueue();
         actionQueue = nativeQueue;
         executor = RunManager.Instance.ActionExecutor;
@@ -312,22 +475,28 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
 
     private void ObserveQueue(GameAction action)
     {
-        if (action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction)) return;
-        if (dispatching) submittedActions.Add(action);
-        else manualInput = true;
+        if (action.OwnerId != ownerId || action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction)) return;
+        if (dispatching || awaitingEcho?.Matches(action) == true)
+        {
+            awaitingEcho = null;
+            submittedActions.Add(action);
+        }
+        else if (activeMode != null) manualInput = true;
     }
 
     private void ObserveResult(GameAction action)
     {
         if (!submittedActions.Remove(action)) return;
-        if (action.Exception != null) { endSubmitted = false; manualInput = true; }
+        if (action.Exception != null || coop && action is PlayCardAction { PlayerChoiceContext: null }
+            or UsePotionAction { PlayerChoiceContext: null }) { endSubmitted = false; manualInput = activeMode != null; }
     }
 
     private void Replan(string reason)
     {
         AbandonPlan();
         divergence = reason;
-        if (requests >= RequestsPerTurn) Hold(reason);
+        if (coop && requests >= RequestsPerTurn) localRemainder = true;
+        else if (requests >= RequestsPerTurn) Hold(reason);
         else Progress = new("waiting", "更新本回合计划", Detail: reason);
     }
 
@@ -352,7 +521,10 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         cancellation?.Dispose();
         cancellation = null;
         pending = null;
+        timer = null;
+        startingHand.Clear();
         requestFrame = null;
+        requestCombat = null;
         Hint = null;
         plan = null;
         validated = false;
@@ -363,18 +535,50 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         drawUses = 0;
     }
 
-    private void ResetTurn()
+    private void ClearPlanning()
     {
         AbandonPlan();
+        activeMode = null;
+        WaitForPreference = false;
         requests = 0;
-        blocked = endSubmitted = manualInput = false;
+        blocked = manualInput = false;
+        localRemainder = false;
         divergence = null;
-        submittedActions.Clear();
         Progress = new("waiting", "等待出牌阶段");
+    }
+
+    // A client may pause after sending RequestEnqueue and before the host's
+    // ActionEnqueued arrives. Keep the listener and native turn receipts live
+    // across F9, mode changes and API edits, but drop the old model plan.
+    public void Pause()
+    {
+        if (!coop || battle == null || !ReferenceEquals(battle, CombatManager.Instance.DebugOnlyGetState())
+            || !ReferenceEquals(actionQueue, RunManager.Instance.ActionQueueSet)
+            || !ReferenceEquals(executor, RunManager.Instance.ActionExecutor)
+            || GameAdapter.LocalCombatPlayer(battle) is not { } player
+            || ownerId != player.NetId || turn != player.PlayerCombatState?.TurnNumber
+            || !CoopRun.CanAct(battle.RunState))
+        {
+            Reset();
+            return;
+        }
+        ClearPlanning();
+        provider.ResetSession();
+    }
+
+    private void ResetTurn()
+    {
+        ClearPlanning();
+        endSubmitted = false;
+        awaitingEcho = null;
+        choiceSubmitted = null;
+        localPlays = 0;
+        submittedActions.Clear();
     }
 
     public void Reset()
     {
+        WaitForPreference = false;
         if (battle == null) return;
         ResetTurn();
         DetachQueue();
