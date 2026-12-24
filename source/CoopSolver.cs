@@ -196,6 +196,9 @@ internal sealed class CoopSolver
         try
         {
             bool hex = CoopHexRoute.Active(frame.Battle);
+            // A submitted vanilla step clears rootStamp but may leave a queued route.
+            // Drop it if a Hextech effect appears before the next step.
+            if (hex && route != null) route = null;
             if (rootStamp != null && (hexRoute != null) != hex ||
                 hexRoute != null && !hexRoute.Current(frame, compareCounters: job?.IsCompleted != false))
             {
