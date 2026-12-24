@@ -107,23 +107,32 @@ public sealed partial class GameAdapter
         }
         if (!RunActive || NRun.Instance == null) { Status = "等待进入一局游戏。"; return null; }
         if (RunFinished) { Status = "本局已结束。"; return null; }
-        if (InCombat) { Status = "战斗交由 CombatSolver 执行。"; return null; }
-        if (RunManager.Instance.IsChangingRooms || RunManager.Instance.IsPaused)
-        { Status = "等待场景转换或继续游戏。"; return null; }
         var run = RunManager.Instance.DebugOnlyGetState();
         if (run == null) return null;
+        var hex = HexOverlay;
+        if (InCombat && hex == null) { Status = "战斗交由 CombatSolver 执行。"; return null; }
+        if (RunManager.Instance.IsPaused || RunManager.Instance.IsChangingRooms && hex == null && !HexNestedChoice(run))
+        { Status = "等待场景转换或继续游戏。"; return null; }
         var player = CoopRun.Local(run);
         if (player == null || !CoopRun.CanAct(run)) { Status = "等待本机角色与对局同步。"; return null; }
         bool coop = CoopRun.IsMultiplayer(run);
-        Node? scene = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
+        Node? scene = hex ?? ActiveScreenContext.Instance.GetCurrentScreen() as Node;
         if (scene == null || !LiveVisible(scene)) { Status = "等待可操作场景。"; return null; }
         // Menu/settings/deck inspection screens intentionally have no gameplay actions.
         string sceneType = scene.GetType().Name;
         if (IsBlocked(sceneType)) { Status = "等待返回游戏决策界面。"; return null; }
-        if (coop && AwaitParty(scene, player)) return null;
+        if (sceneType is "NEventRoom" or "NMapScreen" && HexStagePending(run))
+        { Status = "等待本幕海克斯与遗物效果结算"; return null; }
+        if (hex == null && coop && AwaitParty(scene, player)) return null;
         if (scene is not (NRewardsScreen or NCardRewardSelectionScreen)) openedRewardCards = false;
         object extra;
-        if (NModalContainer.Instance?.OpenModal is Node modal && ReferenceEquals(modal, scene))
+        if (hex != null)
+        {
+            var selection = CaptureHex(hex);
+            if (selection == null || actions.Count == 0) return null;
+            extra = selection;
+        }
+        else if (NModalContainer.Instance?.OpenModal is Node modal && ReferenceEquals(modal, scene))
         {
             if (sceneType.Contains("Ftue", StringComparison.Ordinal))
                 foreach (var confirm in Walk(scene).OfType<NClickableControl>().Where(n => Enabled(n) && n.Name.ToString().Contains("Confirm", StringComparison.Ordinal)))

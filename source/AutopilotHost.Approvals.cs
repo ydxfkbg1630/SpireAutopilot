@@ -16,6 +16,7 @@ public partial class AutopilotHost
 
     private string AdviceKey(DecisionFrame frame)
     {
+        if (frame.Scene == GameAdapter.HexScreen) return frame.Token;
         if (game.CurrentShop is { } shop) return "shop:" + shop.visit;
         if (frame.Actions.FirstOrDefault()?.Details is GameAdapter.MerchantThrow offer)
             return $"merchant:{game.ShopVisit}:{offer.slot}:{offer.heldCount}";
@@ -30,7 +31,7 @@ public partial class AutopilotHost
     }
 
     private bool SameAdviceFrame(DecisionFrame requested, DecisionFrame fresh) => requested.Token == fresh.Token ||
-        config.AdvisorMode && requested.Scene == fresh.Scene && requested.Actions.Count == fresh.Actions.Count &&
+        config.AdvisorMode && requested.Scene != GameAdapter.HexScreen && requested.Scene == fresh.Scene && requested.Actions.Count == fresh.Actions.Count &&
         requested.Actions.All(option => fresh.Actions.Any(current => current.Id == option.Id && current.Label == option.Label));
 
     private void ResetAdvice()

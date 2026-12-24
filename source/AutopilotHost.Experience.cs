@@ -191,7 +191,7 @@ public partial class AutopilotHost
     {
         if (previous.ReflectAfterRun && !current.ReflectAfterRun)
             reflectionJob?.Cancellation.Cancel();
-        bool providerChanged = previous.BaseUrl != current.BaseUrl || previous.Model != current.Model ||
+        bool providerChanged = previous.LocalBattleOnly != current.LocalBattleOnly || previous.BaseUrl != current.BaseUrl || previous.Model != current.Model ||
             previous.ApiMode != current.ApiMode || previous.ApiKey != current.ApiKey ||
             previous.UseClaudeCode != current.UseClaudeCode || previous.UseJsonMode != current.UseJsonMode ||
             previous.ThinkingEnabled != current.ThinkingEnabled || previous.DeepSeekEconomy != current.DeepSeekEconomy ||

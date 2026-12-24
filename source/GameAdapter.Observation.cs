@@ -77,6 +77,16 @@ public sealed partial class GameAdapter
                 endChoiceObservers.Add(() => entry.PurchaseCompleted -= Purchased);
                 continue;
             }
+            if (node is Button hexButton && frame.Scene == HexScreen)
+            {
+                void Pressed() => Report(action);
+                hexButton.Pressed += Pressed;
+                endChoiceObservers.Add(() =>
+                {
+                    if (GodotObject.IsInstanceValid(hexButton)) hexButton.Pressed -= Pressed;
+                });
+                continue;
+            }
             StringName? signal = node switch
             {
                 NCardHolder => NCardHolder.SignalName.Pressed,

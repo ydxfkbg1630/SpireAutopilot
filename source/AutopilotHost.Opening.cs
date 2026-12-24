@@ -163,7 +163,7 @@ public partial class AutopilotHost
                 current.AwaitSelectionUntilMs = current.Timer.ElapsedMilliseconds + 2000;
             }
             else current.Finished = true;
-            game.ExecuteApiCombatOption(next.Legal.Id);
+            CombatAdvisor.SubmitModelOpening(() => game.ExecuteApiCombatOption(next.Legal.Id));
             Record("OPENING_CHOICE → " + next.Legal.Label);
         }
         catch (Exception error)

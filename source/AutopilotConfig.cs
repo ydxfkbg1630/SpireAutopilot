@@ -14,6 +14,7 @@ public sealed class AutopilotConfig
     public string Model { get; set; } = "";
     public string ApiMode { get; set; } = "Responses";
     public bool UseClaudeCode { get; set; }
+    public bool LocalBattleOnly { get; set; }
     public bool PersistentSession { get; set; } = true;
     public bool DeepSeekEconomy { get; set; } = true;
     public int SessionMaxTurns { get; set; } = 12;
