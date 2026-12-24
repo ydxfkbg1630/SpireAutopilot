@@ -7,7 +7,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.39</Version>
+    <Version>0.5.40</Version>
     <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
     <GodotDisabledSourceGenerators Condition="'$(SpireWorkshopBuild)' == 'true'">GodotPluginsInitializer</GodotDisabledSourceGenerators>
     <EnableDiagnostics Condition="'$(EnableDiagnostics)' == ''">false</EnableDiagnostics>

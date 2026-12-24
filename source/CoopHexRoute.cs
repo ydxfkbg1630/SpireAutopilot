@@ -78,10 +78,24 @@ internal sealed class CoopHexRoute
         pcs.Hand.Cards.SequenceEqual(hand, ReferenceEqualityComparer.Instance) &&
         player.PotionSlots.SequenceEqual(potions, ReferenceEqualityComparer.Instance) &&
         battle.Enemies.SequenceEqual(enemies, ReferenceEqualityComparer.Instance) &&
-        allies.All(a => a.Player.NetId == a.NetId && a.Player.PlayerCombatState != null &&
-            ReferenceEquals(a.Player.Creature, a.Body) && a.Body.IsAlive && a.Body.CombatId == a.Id &&
-            ReferenceEquals(battle.GetCreature(a.Id), a.Body)) &&
-        (!compareCounters || input == stamp?.Invoke(battle));
+        SameTeam() && (!compareCounters || input == stamp?.Invoke(battle));
+
+    // A revived or reattached seat can share its old net ID and combat ID.
+    // Require the exact set of live allies captured by the simulation.
+    private bool SameTeam()
+    {
+        int index = 0;
+        foreach (var member in battle.Players)
+        {
+            if (member == player || !member.Creature.IsAlive || member.PlayerCombatState == null) continue;
+            if (index >= allies.Length) return false;
+            var expected = allies[index++];
+            if (!ReferenceEquals(member, expected.Player) || member.NetId != expected.NetId ||
+                !ReferenceEquals(member.Creature, expected.Body) || member.Creature.CombatId != expected.Id ||
+                !ReferenceEquals(battle.GetCreature(expected.Id), expected.Body)) return false;
+        }
+        return index == allies.Length;
+    }
 
     internal Func<object> Prepare(CancellationToken token)
     {
