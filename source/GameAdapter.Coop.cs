@@ -61,8 +61,13 @@ public sealed partial class GameAdapter
         Status = "等待本机角色与对局同步。";
     }
 
+    // Mirror the native potion popup, including temporary locks during synchronized actions.
+    private static bool CanManagePotions(Player player) =>
+        player.CanUseOrRemovePotions && !RunManager.Instance.IsPotionUseLocked;
+
     private async Task DiscardLocalPotion(Player player, PotionModel potion)
     {
+        if (!CanManagePotions(player)) throw new InvalidOperationException("等待药水栏解锁。");
         if (!CoopRun.IsMultiplayer(player.RunState))
         {
             await PotionCmd.Discard(potion);

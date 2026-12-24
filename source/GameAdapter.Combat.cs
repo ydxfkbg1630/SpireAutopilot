@@ -18,6 +18,7 @@ using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -30,7 +31,26 @@ internal sealed record ApiCombatOption(LegalAction Legal, string? CardId = null,
 }
 
 internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? ChoiceKey, object? Choice,
-    int Selected, int MinSelect, int MaxSelect, IReadOnlyList<ApiCombatOption> Options);
+    int Selected, int MinSelect, int MaxSelect, IReadOnlyList<ApiCombatOption> Options)
+{
+    // A frame is captured anew on the game thread. Discard estimates with it.
+    internal readonly Dictionary<Creature, int> IncomingByTarget = new();
+    internal int ChoiceStamp()
+    {
+        var hash = new HashCode();
+        hash.Add(ChoiceKey);
+        hash.Add(Selected);
+        hash.Add(MinSelect);
+        hash.Add(MaxSelect);
+        foreach (var option in Options.Where(o => o.Legal.Kind is "select_card" or "select_bundle"))
+        {
+            hash.Add(option.Legal.Id);
+            hash.Add(option.Selected);
+            hash.Add(option.Hint?.Card);
+        }
+        return hash.ToHashCode();
+    }
+}
 
 public sealed partial class GameAdapter
 {
@@ -111,7 +131,7 @@ public sealed partial class GameAdapter
             }
         }
 
-        if (!run.IsPotionUseLocked)
+        if (CanManagePotions(player))
         {
             foreach (var potion in player.PotionSlots)
             {
@@ -120,12 +140,20 @@ public sealed partial class GameAdapter
                 string potionId = ApiCombatId(potion);
                 foreach (var target in targets)
                 {
-                    if (!potion.IsValidTarget(target)) continue;
+                    if (!potion.IsValidTarget(target) || coop && target is { IsPlayer: true } && target != player.Creature
+                        && potion.TargetType == TargetType.AnyPlayer && !potion.CanThrowAtAlly()) continue;
                     string id = $"potion:{potionId}:{ApiTargetId(target)}";
                     options.Add(new(new(id, "使用「" + ModelTitle(potion) + "」" + ApiTargetLabel(target), "use_potion",
                         new { potionId, targetId = ApiTargetId(target) }))
                         { Hint = new(target, PotionSlot: Array.IndexOf(player.PotionSlots.ToArray(), potion)) });
-                    apiCombatDispatch.Add(id, () => potion.EnqueueManualUse(target));
+                    apiCombatDispatch.Add(id, () =>
+                    {
+                        if (coop && (!CanManagePotions(player) || potion.Owner != player || potion.IsQueued || potion.HasBeenRemovedFromState
+                            || !potion.PassesCustomUsabilityCheck || !player.PotionSlots.Contains(potion)
+                            || !potion.IsValidTarget(target)))
+                            throw new InvalidOperationException("药水或目标已变化，重新评估。");
+                        potion.EnqueueManualUse(target);
+                    });
                 }
             }
         }
@@ -184,7 +212,7 @@ public sealed partial class GameAdapter
         actions.Clear();
         selectionWaiting = false;
         object details = CaptureCards(screen);
-        if (selectionWaiting || actions.Count == 0) return null;
+        if (selectionWaiting || actions.Count == 0 || Member(completion, "Task") is Task { IsCompleted: true }) return null;
         var selected = Items(Member(screen, "_selectedCards")).OfType<CardModel>().ToArray();
         var holders = Walk(screen).OfType<NCardHolder>().Where(LiveVisible).ToDictionary(h => h.GetInstanceId());
         var options = new List<ApiCombatOption>();
@@ -209,7 +237,8 @@ public sealed partial class GameAdapter
     private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source, string? waitingKey)
     {
         object? completion = Member(hand, "_selectionCompletionSource");
-        if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true)
+        if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true
+            || NOverlayStack.Instance?.ScreenCount > 0)
             return null;
         string key = "hand:" + RuntimeHelpers.GetHashCode(completion);
         if (key == waitingKey) return null;
@@ -217,14 +246,26 @@ public sealed partial class GameAdapter
         var selectionFilter = Member(hand, "_currentSelectionFilter") as Func<CardModel, bool>;
         var selected = Items(Member(hand, "_selectedCards")).OfType<CardModel>().ToArray();
         var options = new List<ApiCombatOption>();
+        var liveHand = LocalCombatPlayer(combat)?.PlayerCombatState?.Hand;
+        if (liveHand == null) return null;
         foreach (var holder in hand.ActiveHolders.Where(LiveVisible))
         {
             if (holder.CardModel is not { } card || !holder.Hitbox.IsEnabled || Member(holder, "_isClickable") is false
-                || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
+                || !liveHand.Cards.Contains(card) || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
             string id = "select_card:" + holder.GetInstanceId();
             options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", new { card = ApiCombatCard(card, PileType.Hand) }),
                 ApiCombatId(card), card.Type.ToString()) { Hint = new(null, card) });
-            apiCombatDispatch.Add(id, () => holder.EmitSignal(NCardHolder.SignalName.Pressed, holder));
+            apiCombatDispatch.Add(id, () =>
+            {
+                if (!hand.IsInCardSelection || holder.CardNode == null || NOverlayStack.Instance?.ScreenCount > 0 ||
+                    !ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")))
+                    throw new InvalidOperationException("等待手牌选择就绪。");
+                holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
+                if (ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")) &&
+                    Member(completion, "Task") is Task { IsCompleted: false } &&
+                    !Items(Member(hand, "_selectedCards")).Contains(card))
+                    throw new InvalidOperationException("手牌选择已刷新，重新评估。");
+            });
         }
         if (Member(hand, "_selectModeConfirmButton") is NClickableControl confirm && Enabled(confirm))
         {
@@ -247,7 +288,10 @@ public sealed partial class GameAdapter
     private string ApiCombatId(CardModel card) => apiCombatCardIds.GetValue(card, _ => "c" + ++nextApiCombatId);
     private string ApiCombatId(PotionModel potion) => apiCombatPotionIds.GetValue(potion, _ => "p" + ++nextApiCombatId);
     private static string ApiTargetId(Creature? c) => c?.CombatId?.ToString(CultureInfo.InvariantCulture) ?? "none";
-    private static string ApiTargetLabel(Creature? c) => c == null ? "" : " → " + c.Name;
+    private static string ApiTargetLabel(Creature? c) =>
+        c?.Player is { } p && CoopRun.IsMultiplayer(p.RunState)
+            ? CoopRun.Local(p.RunState) == p ? " → 自己" : $" → {CoopRun.Seat(p.RunState, p) + 1} 号队友（{c.CurrentHp} 血）"
+            : c == null ? "" : " → " + c.Name;
 
     private static string ApiCardDescription(CardModel card, PileType pile, Creature? target = null)
     {
@@ -293,7 +337,7 @@ public sealed partial class GameAdapter
                 arrows = state.Arrows.Select((slot, index) => new { index, status = slot.Status.ToString(), slot.IsAvailable }).ToArray(),
                 orbs = state.OrbQueue.Orbs.Select(orb => new { orb = SnapshotModel(orb), passive = Text(Member(orb, "PassiveVal")),
                     evoke = Text(Member(orb, "EvokeVal")) }).ToArray(), orbCapacity = state.OrbQueue.Capacity,
-                relics = player.Relics.Select(SnapshotModel).ToArray(), potionUseLocked = RunManager.Instance.IsPotionUseLocked,
+                relics = player.Relics.Select(SnapshotModel).ToArray(), potionUseLocked = !CanManagePotions(player),
                 potions = player.PotionSlots.Select((potion, slot) => potion == null ? null : new
                 {
                     slot, potionId = ApiCombatId(potion), potion = SnapshotModel(potion), usage = potion.Usage.ToString(),

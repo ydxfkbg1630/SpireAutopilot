@@ -11,6 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 def stage_version(content: Path, *, full: bool) -> str:
     manifest = json.loads((content / "SpireAutopilot.json").read_text("utf-8-sig"))
     version = manifest["version"]
+    if manifest.get("affects_gameplay") is not False:
+        raise ValueError(f"Native multiplayer would require teammates to install this build: {content}")
     if manifest["id"] != "SpireAutopilot" or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version):
         raise ValueError(f"Unexpected mod ID or version in {content}")
     required = {

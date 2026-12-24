@@ -17,6 +17,9 @@ $solverRoot = Split-Path -Parent $solver
 $outputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $manifest = Join-Path $repo 'SpireAutopilot.json'
 $metadata = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+if ($metadata.affects_gameplay -isnot [bool] -or $metadata.affects_gameplay) {
+    throw 'Client-only multiplayer requires affects_gameplay to be false.'
+}
 $solverName = $metadata.extra_dlls | Select-Object -First 1
 if (-not $solverName -or $metadata.extra_dlls.Count -ne 1 -or $metadata.dependencies.Count -ne 0) {
     throw 'The Workshop manifest must declare the bundled solver as its only extra assembly.'

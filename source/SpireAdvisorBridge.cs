@@ -369,6 +369,11 @@ internal sealed partial class SpireAdvisorBridge
 
     public void Reset()
     {
+        if (encodingOptions == null)
+        {
+            partyOptions.Clear();
+            lastPartyState = null;
+        }
         executionCancellation?.Cancel();
         // Only one upstream action may finish its asynchronous UI cleanup at a time.
         if (execution is { IsCompleted: true } completed)
@@ -425,6 +430,7 @@ internal sealed partial class SpireAdvisorBridge
         else return null;
         if ((uint)row >= (uint)actions.Count || actions[row] is not { } action) return null;
         string? verb = api.Verb.GetValue(action)?.ToString();
+        PartyVerb = verb;
         string? category = kind.ToString() switch
         {
             "Combat" when verb is "PlayCard" or "EndTurn" => "combat",
@@ -441,7 +447,7 @@ internal sealed partial class SpireAdvisorBridge
     }
 
     // Read the same native references as Assist.Perform, including potions with an implicit target.
-    private static CombatHint? ReadHint(Binding api, object action, string verb, out string? label)
+    private static CombatHint? ReadHint(Binding api, object action, string verb, out string? label, bool includeLabel = true)
     {
         label = null;
         if (verb is not ("PlayCard" or "SelectCard" or "UsePotion" or "DiscardPotion")) return null;
@@ -449,16 +455,16 @@ internal sealed partial class SpireAdvisorBridge
         object? model = api.RefObject.GetValue(source);
         Creature? target = api.RefObject.GetValue(api.Target.GetValue(action)) as Creature;
         if (verb == "UsePotion") target ??= api.Payload.GetValue(action) as Creature;
-        string suffix = target == null ? "" : MegaCrit.Sts2.Core.Context.LocalContext.IsMe(target) ? " → 自己" : $" → {target.Name}（{target.CurrentHp} 血）";
+        string suffix = !includeLabel || target == null ? "" : MegaCrit.Sts2.Core.Context.LocalContext.IsMe(target) ? " → 自己" : $" → {target.Name}（{target.CurrentHp} 血）";
         if (model is CardModel card)
         {
-            if (verb == "PlayCard") label = $"打出「{card.Title}」" + suffix;
+            if (includeLabel && verb == "PlayCard") label = $"打出「{card.Title}」" + suffix;
             return new(target, card);
         }
         int slot = (int)api.RefIndex.GetValue(source)!;
         if (model is Player owner && (uint)slot < (uint)owner.PotionSlots.Count && owner.PotionSlots[slot] is { } potion)
         {
-            label = (verb == "DiscardPotion" ? "丢弃" : "使用") + $"「{potion.Title.GetFormattedText()}」" + suffix;
+            if (includeLabel) label = (verb == "DiscardPotion" ? "丢弃" : "使用") + $"「{potion.Title.GetFormattedText()}」" + suffix;
             return new(target, PotionSlot: slot);
         }
         return null;

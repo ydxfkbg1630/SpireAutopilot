@@ -90,7 +90,7 @@ public partial class AutopilotHost
     private void AcceptMischief(DecisionFrame frame, ModelDecision? decision)
     {
         if (frame.Scene != "NMapScreen" || decision?.Reply is not { Length: > 0 and <= 48 } text || !enabled || exiting ||
-            !config.MischiefMode || config.AdvisorMode || RunManager.Instance.DebugOnlyGetState() is not { } state ||
+            !CanUseTricks() || RunManager.Instance.DebugOnlyGetState() is not { } state ||
             game.RunIdentity is not { } id || ReadTricks(id) is not { } log) return;
         var choices = text.Trim().ToLowerInvariant().Split(',', StringSplitOptions.TrimEntries);
         if (choices.Any(x => x is not ("heal" or "gold" or "rescue")) && !choices.SequenceEqual(["none"])) return;

@@ -1,6 +1,7 @@
 using System.Reflection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireAutopilot;
@@ -12,6 +13,71 @@ internal sealed partial class SpireAdvisorBridge
     private sealed record PartyScanner(FieldInfo Combat, PropertyInfo Context, MethodInfo Reset, MethodInfo Enumerate,
         FieldInfo Episode, MethodInfo Seal, object CombatKind, object Ask, object Auto);
     private static PartyScanner? partyScanner;
+    private static PartySelections? partySelections;
+    [ThreadStatic] private static bool choosing;
+    [ThreadStatic] private static HashSet<CombatHint>? encodingOptions;
+    private readonly HashSet<CombatHint> partyOptions = [];
+    private int? lastPartyState;
+    internal string? PartyVerb { get; private set; }
+    private sealed class PartySelections(Assembly assembly, Type scanner, Type result)
+    {
+        private readonly Type builder = RequireType(assembly, "SpireAdvisor.Decisions.CardSelectBuilder");
+        private readonly FieldInfo current = Field(scanner, "_selection");
+        private readonly FieldInfo frames = Field(scanner, "_frames");
+        private readonly FieldInfo selection = Field(result, "Selection");
+        private readonly FieldInfo prompts = Field(RequireType(assembly, "SpireAdvisor.Game.SelectionCapture"), "_open");
+        private readonly MethodInfo read = Method(scanner, "OpenSelection");
+
+        internal bool Build(object instance, object scan, object episode, object decision, Player player, int seat)
+        {
+            if (prompts.GetValue(null) is not System.Collections.IList open) return false;
+            for (int i = open.Count - 1; i >= 0; --i)
+            {
+                if (open[i] is not { } prompt || Field(prompt.GetType(), "Player").GetValue(prompt) != player ||
+                    Property(prompt.GetType(), "IsOpen").GetValue(prompt) is not true) continue;
+                if (read.Invoke(null, [prompt, NOverlayStack.Instance?.Peek()]) is not { } selected) return false;
+                var active = current.GetValue(instance);
+                if (active == null || !ReferenceEquals(Field(builder, "Prompt").GetValue(active), prompt))
+                {
+                    var provider = Field(frames.FieldType, "ClassProvider").GetValue(frames.GetValue(instance));
+                    active = Activator.CreateInstance(builder, prompt, episode, provider, seat);
+                    current.SetValue(instance, active);
+                }
+                Method(builder, "Build").Invoke(active, [decision, selected, seat]);
+                selection.SetValue(scan, active);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    internal SpireAdvisorAction? UpdateParty(ApiCombatFrame frame, int stamp)
+    {
+        if (lastPartyState != stamp && frame.ChoiceKey == null)
+        {
+            partyOptions.Clear();
+            foreach (var option in frame.Options)
+            {
+                if (option.Hint is not { } hint) continue;
+                if (option.Legal.Kind == "use_potion" && !CoopPotionSupport.Allowed(frame, option)) continue;
+                if (CoopSupport.CanRecommend(frame, option)) partyOptions.Add(hint);
+            }
+        }
+        if (lastPartyState != stamp && binding is { } api && api.Loop.GetValue(null) is { } loop)
+        {
+            // A changed ally hand, readiness, or buff can change the best target
+            // even when the local hand and its list of legal actions are identical.
+            api.LastHash.SetValue(loop, 0UL);
+            api.Reply.SetValue(loop, null);
+            scannedFrame = ulong.MaxValue;
+        }
+        lastPartyState = stamp;
+        choosing = frame.ChoiceKey != null;
+        encodingOptions = choosing ? null : partyOptions;
+        PartyVerb = null;
+        try { return Update(); }
+        finally { choosing = false; encodingOptions = null; }
+    }
     [ThreadStatic] private static int? encodingSeat;
 
     private static void InstallPartyScanner(Assembly assembly)
@@ -33,6 +99,7 @@ internal sealed partial class SpireAdvisorBridge
             Patcher.Patch(screen, prefix: new HarmonyLib.HarmonyMethod(hook));
             Patcher.Patch(Method(runContext, "SeatStatusBits"), prefix: Hook(nameof(PartyStatus)));
             partyScanner = bridge;
+            partySelections = new PartySelections(assembly, scanner, Method(scanner, "Scan").ReturnType);
         }
         catch (Exception ex)
         {
@@ -86,11 +153,32 @@ internal sealed partial class SpireAdvisorBridge
             bridge.Context.GetValue(scanner) is not { } episode || api.ScanDecision.GetValue(result) is not { } decision) return;
         int seat = CoopRun.Seat(run, player);
         var info = bridge.Combat.GetValue(scanner);
-        bridge.Reset.Invoke(decision, [bridge.CombatKind, null, seat, 0, info]);
         try
         {
             encodingSeat = seat;
-            if (bridge.Enumerate.Invoke(null, [cm, manager, player, info, decision])?.ToString() != "Ready") return;
+            if (choosing)
+            {
+                if (partySelections?.Build(scanner, result, episode, decision, player, seat) != true) return;
+            }
+            else
+            {
+                bridge.Reset.Invoke(decision, [bridge.CombatKind, null, seat, 0, info]);
+                if (bridge.Enumerate.Invoke(null, [cm, manager, player, info, decision])?.ToString() != "Ready") return;
+                // Seal sorts rows and builds masks. Filtering first keeps the
+                // encoded indices and the reply's native action references aligned.
+                if (encodingOptions != null && api.Actions.GetValue(decision) is System.Collections.IList rows)
+                {
+                    for (int i = rows.Count - 1; i >= 0; i--)
+                    {
+                        if (rows[i] is not { } row) continue;
+                        string? verb = api.Verb.GetValue(row)?.ToString();
+                        if (verb == "EndTurn") continue;
+                        if (verb is not ("PlayCard" or "UsePotion") ||
+                            ReadHint(api, row, verb, out _, includeLabel: false) is not { } hint ||
+                            !encodingOptions.Contains(hint)) rows.RemoveAt(i);
+                    }
+                }
+            }
         }
         finally { encodingSeat = null; }
         bridge.Episode.SetValue(decision, episode);

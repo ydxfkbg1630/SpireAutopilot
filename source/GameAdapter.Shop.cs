@@ -112,7 +112,7 @@ public sealed partial class GameAdapter
         var offers = new List<ShopOffer>();
         var discardTargets = new List<(ShopPotion Descriptor, PotionModel Potion)>();
 
-        if (!blocked && player.CanUseOrRemovePotions)
+        if (!blocked && CanManagePotions(player))
         {
             for (int index = 0; index < player.PotionSlots.Count; index++)
             {
