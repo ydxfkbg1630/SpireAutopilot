@@ -26,6 +26,8 @@ internal sealed record UpgradeSnapshot(string Scope, IReadOnlyList<RestOption> R
     public string Prompt { get; init; } = "";
     public int MinimumCount { get; init; } = RequiredCount;
     public object? Enchantment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<UpgradeCard>? StokeCandidates { get; init; }
     public bool AtRestSite => RestOptions.Count > 0;
 }
 
@@ -47,6 +49,7 @@ public sealed partial class GameAdapter
     private object CaptureRestSite(NRestSiteRoom scene, Player player)
     {
         var options = new List<RestOption>();
+        IReadOnlyList<UpgradeCard>? stokeCandidates = null;
         var buttons = Walk(scene).OfType<NRestSiteButton>().Where(LiveVisible).ToArray();
         if (buttons.FirstOrDefault(b => b.Option is MendRestSiteOption && Member(b, "_executingOption") is true)
             is { } mend && NTargetManager.Instance.IsInSelection)
@@ -70,6 +73,8 @@ public sealed partial class GameAdapter
                 AddMendTargets(scene, player, button, options);
                 continue;
             }
+            if (option.OptionId == "STOKE" && option.GetType().FullName == "HextechRunes.StokeRestSiteOption")
+                stokeCandidates = UpgradeCandidates(player, player.Deck.Cards.Where(card => card.IsRemovable), upgrade: false);
             var entry = new RestOption("rest:" + button.GetInstanceId(), option.OptionId, Text(option.Title),
                 Text(option.Description), option is SmithRestSiteOption);
             options.Add(entry);
@@ -88,7 +93,7 @@ public sealed partial class GameAdapter
             return new { restOptions = options };
         var candidates = options.Any(option => option.OpensUpgrade) ? UpgradeCandidates(player, player.Deck.Cards) : [];
         return CurrentUpgrade = new UpgradeSnapshot(visit, options, candidates,
-            1, [], false, null);
+            1, [], false, null) { StokeCandidates = stokeCandidates };
     }
 
     // Present a single decision per intended teammate. Selecting MEND opens native

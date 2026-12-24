@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -203,9 +204,68 @@ public sealed partial class GameAdapter
                 ? ApiCombatPlan.CoopInstructions : ""), PlanProperty: "combatPlan");
     }
 
+    // The grid reuses holders while scrolling. A combat choice must follow the filtered card
+    // instance for the lifetime of this prompt, including cards without a visible holder.
+    private readonly ConditionalWeakTable<object, Dictionary<CardModel, string>> pileActionIds = new();
+
+    private ApiCombatFrame? CaptureCombatPile(CombatState combat, int turn, NCombatPileCardSelectScreen screen,
+        object completion, string? waitingKey)
+    {
+        string session = ShopObjectKey(completion);
+        string key = $"pile:{screen.GetInstanceId()}:{session}";
+        if (key == waitingKey || Member(completion, "Task") is not Task { IsCompleted: false } task ||
+            Member(screen, "_grid") is not NCardGrid grid || !LiveVisible(grid) ||
+            Member(Member(screen, "_peekButton"), "IsPeeking") is true ||
+            Member(screen, "_prefs") is not MegaCrit.Sts2.Core.CardSelection.CardSelectorPrefs prefs ||
+            !grid.CurrentlyDisplayedCardHolders.Any(h => LiveVisible(h) && h.Hitbox.IsEnabled && Member(h, "_isClickable") is not false))
+            return null;
+        var pick = typeof(NCombatPileCardSelectScreen).GetMethod("OnCardClicked",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, [typeof(CardModel)])?
+            .CreateDelegate<Action<CardModel>>(screen);
+        if (pick == null) return null;
+        var cards = grid.SortedCards;
+        var selected = Items(Member(screen, "_selectedCards")).OfType<CardModel>().ToHashSet();
+        int min = Math.Min(prefs.MinSelect, cards.Count), max = Math.Min(prefs.MaxSelect, cards.Count);
+        var ids = pileActionIds.GetValue(completion, static _ => new(ReferenceEqualityComparer.Instance));
+        var options = new List<ApiCombatOption>(cards.Count + 1);
+        foreach (var card in cards)
+        {
+            bool chosen = selected.Contains(card);
+            // The API plan grammar accepts select_card:<number>. Allocate once per prompt,
+            // so consecutive draws of the same card cannot consume one another's actions.
+            if (!ids.TryGetValue(card, out var id)) ids[card] = id = "select_card:" + ++nextApiCombatId;
+            var details = new ShopCardChoice(ApiCombatCard(card, card.Pile?.Type ?? PileType.Draw), chosen, ShopObjectKey(card));
+            options.Add(new(new(id, (chosen ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", details),
+                ApiCombatId(card), card.Type.ToString(), Selected: chosen) { Hint = new(null, card) });
+            apiCombatDispatch.Add(id, () =>
+            {
+                if (task.IsCompleted || !ReferenceEquals(screen, ActiveScreenContext.Instance.GetCurrentScreen()) ||
+                    !LiveVisible(grid) || !grid.SortedCards.Contains(card) ||
+                    Items(Member(screen, "_selectedCards")).Contains(card) != chosen)
+                    throw new InvalidOperationException("牌堆选项已变化，重新评估。");
+                // Native HolderPressed calls this exact method, including confirmation and synchronization.
+                pick(card);
+            });
+        }
+        if (Member(screen, "_confirmButton") is NClickableControl confirm && Enabled(confirm))
+        {
+            string id = "confirm:" + confirm.GetInstanceId();
+            options.Add(new(new(id, "确认已选卡牌", "confirm")));
+            apiCombatDispatch.Add(id, () => Click(confirm));
+        }
+        return new(combat, turn, key, new
+        {
+            selectionScreen = screen.GetType().Name, selectionInstance = screen.GetInstanceId(), selectionSession = session,
+            prompt = Text(prefs.Prompt), minSelect = min, maxSelect = max, manualConfirmation = prefs.RequireManualConfirmation,
+            selected = selected.Select(c => ApiCombatCard(c, c.Pile?.Type ?? PileType.Draw)).ToArray()
+        }, selected.Count, min, max, options);
+    }
+
     private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey)
     {
         object? completion = Member(screen, "_completionSource");
+        if (screen is NCombatPileCardSelectScreen pile && completion != null)
+            return CaptureCombatPile(combat, turn, pile, completion, waitingKey);
         string key = "grid:" + screen.GetInstanceId() + ":" + (completion == null ? 0 : RuntimeHelpers.GetHashCode(completion));
         if (key == waitingKey) return null;
         dispatch.Clear();

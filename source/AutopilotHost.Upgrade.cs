@@ -83,6 +83,22 @@ public partial class AutopilotHost
         var current = game.CurrentUpgrade;
         string? rest = frame.Scene == "NMapScreen" ? null : game.RestVisit;
         if (approvedUpgrade is not { } active) return false;
+        // STOKE opens the native single-card removal grid, then a separate confirmation preview.
+        if (active.Rest != null && active.Rest == rest && active.Plan.Option?.OptionId == "STOKE" &&
+            active.Plan.Cards is [var target] && frame.Scene == "NDeckCardSelectScreen")
+        {
+            var next = game.SelectedShopCard == target.CardKey
+                ? frame.Actions.FirstOrDefault(action => action.Kind == "confirm")
+                : game.SelectedShopCard == null ? frame.Actions.FirstOrDefault(action =>
+                    action.Details is ShopCardChoice { selected: false } choice && choice.cardKey == target.CardKey) : null;
+            if (next != null)
+            {
+                if (RunUpgradeAction(frame, next.Id, active.Reason)) active.Confirmed = next.Kind == "confirm";
+            }
+            else if (frame.Actions.Any(action => action.Kind is "select_card" or "confirm"))
+                ReplanUpgrade("删牌目标已变化，按当前牌组重新选择");
+            return true;
+        }
         if (active.Rest != null && active.Rest == rest && current is { AtRestSite: false } && active.Plan.OpensUpgrade)
             active.Selection ??= current.Scope;
         if (current != null && current.Scope == active.Selection)

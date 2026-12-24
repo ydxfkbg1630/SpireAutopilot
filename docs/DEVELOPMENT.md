@@ -50,6 +50,10 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 ## 发行
 
+两个分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
+
+构建时 `CheckReleaseNews` 核对清单、程序集与最新公告的版本。游戏读取 DLL 内的标题与全部重点，按版本和公告内容记录已读状态。可单独运行 `dotnet msbuild source/SpireAutopilot.csproj -t:CheckReleaseNews` 检查公告。
+
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
 
 完整版源码位于 `main` 分支，各版工坊源码位于对应的 `workshop/<版本>` 分支。切换到工坊分支后，以游戏目录、求解器项目和输出目录为参数执行 `tools/Build-Workshop.ps1`。下列命令适用于完整版分支。

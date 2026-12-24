@@ -2,6 +2,7 @@ using Godot;
 namespace SpireAutopilot;
 public partial class AutopilotPanel : CanvasLayer
 {
+    private CheckBox localBattle = null!;
     private CheckBox deepSeekEconomy = null!;
     internal void SetForecast(string text) => monitor.SetForecast(text);
     private CheckBox forecastBox=null!;
@@ -38,7 +39,7 @@ public partial class AutopilotPanel : CanvasLayer
     private Action<AutopilotConfig> save=null!;
     private Action runToggle=null!;
     private Func<Task> test=null!;
-    public void Initialize(AutopilotConfig config,Action<AutopilotConfig> onSave,Action onToggle,Func<Task> onTest)
+    public void Initialize(AutopilotConfig config,Action<AutopilotConfig> onSave,Action onToggle,Func<Task> onTest, bool returningPlayer = true)
     {
         initial=config;save=onSave;runToggle=onToggle;test=onTest;Layer=110;
         monitor = new AutopilotMonitor();
@@ -54,6 +55,9 @@ public partial class AutopilotPanel : CanvasLayer
         var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
         var header = Row(root, "尖塔领航");
         header.GetChild<Label>(0).AddThemeFontSizeOverride("font_size", 23);
+        var replay = new Button { Name = "GuideReplay", Text = "新手教程" };
+        replay.Pressed += () => OpenGuide(false);
+        header.AddChild(replay);
         var support = new Button { Text = "公告与反馈" };
         support.Pressed += () => OpenSupport();
         header.AddChild(support);
@@ -159,7 +163,23 @@ public partial class AutopilotPanel : CanvasLayer
         Section(live, "策略偏好");
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
-        var models=Page("模型");model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
+        var models=Page("模型");
+        localBattle = Check(models, "仅战斗辅助 · 地图、事件、商店和奖励由我操作", config.LocalBattleOnly);
+        var localHint = Wrap("连接模型后，可启用路线规划、选牌、商店和对话。测试成功后点击「保存设置」。");
+        localHint.AddThemeColorOverride("font_color", AutopilotTheme.Model);
+        models.AddChild(localHint);
+        localHint.Visible = config.LocalBattleOnly;
+        localBattle.Toggled += active =>
+        {
+            localHint.Visible = active;
+            if (active && battleMethod.Selected == (int)CombatMethod.ApiModel)
+            {
+                battleMethod.Select((int)CombatMethod.CombatSolver);
+                RefreshBattleStatus();
+            }
+        };
+        battleMethod.ItemSelected += id => { if (id == (long)CombatMethod.ApiModel) localBattle.ButtonPressed = false; };
+        model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
         deepSeekEconomy = Check(models, "DeepSeek 官方接口省费模式", config.DeepSeekEconomy);
         deepSeekEconomy.TooltipText = "启用思考时，局外使用轻量思考，计划纠错与 API 战斗使用深度思考。选择快速决策后，全部场景关闭思考。";
         connectionToggle = new Button { Text = "展开连接设置" };
@@ -199,8 +219,16 @@ public partial class AutopilotPanel : CanvasLayer
             SetConnectionFeedback("连接设置有改动，点击「保存设置」后生效。");
         }
         model.TextChanged += _ => ConnectionChanged();
-        url.TextChanged += _ => ConnectionChanged();
-        key.TextChanged += _ => ConnectionChanged();
+        url.TextChanged += _ =>
+        {
+            if (key.Text.Length > 0) key.Clear();
+            ConnectionChanged();
+        };
+        key.TextChanged += value =>
+        {
+            if (!string.IsNullOrWhiteSpace(value)) localBattle.ButtonPressed = false;
+            ConnectionChanged();
+        };
         mode.ItemSelected += _ => ConnectionChanged();
         thinking.ItemSelected += _ => ConnectionChanged();
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -286,7 +314,7 @@ public partial class AutopilotPanel : CanvasLayer
         InitializeChat();
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         monitor.ShowMonitor();
-        InitializeSupport();
+        InitializeSupport(returningPlayer);
         VBoxContainer Page(string name)
         {
             var scroll = new ScrollContainer { Name = name, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
@@ -312,9 +340,16 @@ public partial class AutopilotPanel : CanvasLayer
         adoptConnection.Show();
     }
 
+    internal void AcceptTestedConnection(string message)
+    {
+        localBattle.ButtonPressed = false;
+        SetConnectionFeedback(message);
+    }
+
     private void AdoptConnection()
     {
         if (offeredConnection is not { } offer) return;
+        localBattle.ButtonPressed = false;
         model.Text = offer.Model;
         mode.Select(offer.Mode == "Responses" ? 0 : 1);
         connection.Show();
@@ -336,8 +371,26 @@ public partial class AutopilotPanel : CanvasLayer
     {
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
+        localBattle.ButtonPressed = saved.LocalBattleOnly;
+        if (Guiding)
+        {
+            autoCombat.ButtonPressed = saved.AutoCombat;
+            battleMethod.Select((int)saved.BattleMethod);
+            RefreshBattleStatus();
+            if (!saved.LocalBattleOnly)
+            {
+                model.Text = saved.Model;
+                url.Text = saved.BaseUrl;
+                key.Text = saved.ApiKey;
+                mode.Select(saved.ApiMode == "Responses" ? 0 : 1);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+                claudeCode.SetPressedNoSignal(saved.UseClaudeCode);
+#endif
+            }
+        }
         string protocol = saved.UseClaudeCode ? "Claude Code" : ProtocolName(saved.ApiMode);
-        SetConnectionFeedback(saved.CredentialNotice ?? $"设置已保存 · {saved.Model} · {protocol}");
+        SetConnectionFeedback(saved.CredentialNotice ?? (saved.LocalBattleOnly
+            ? "设置已保存 · 仅战斗辅助" : $"设置已保存 · {saved.Model} · {protocol}"));
     }
 
     internal event Action<bool>? ModeRequested;
@@ -355,6 +408,17 @@ public partial class AutopilotPanel : CanvasLayer
 
     private void SaveSettings(AutopilotConfig value)
     {
+        if (!value.LocalBattleOnly && value.ApiKey.Length == 0 &&
+            (initial.LocalBattleOnly || (initial.ApiKey.Length > 0 && value.BaseUrl != initial.BaseUrl)) && !value.UseClaudeCode &&
+            Uri.TryCreate(value.BaseUrl, UriKind.Absolute, out var endpoint) && !endpoint.IsLoopback)
+        {
+            SetConnectionFeedback("请填写模型服务商的 API Key 后保存。");
+            tabs.CurrentTab = 1;
+            connection.Show();
+            connectionToggle.Text = "收起连接设置";
+            key.GrabFocus();
+            return;
+        }
         try { save(value); }
         catch (Exception ex)
         {
@@ -400,6 +464,7 @@ public partial class AutopilotPanel : CanvasLayer
     private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=Row(parent,title);var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
     public AutopilotConfig ReadConfig() => new()
     {
+        LocalBattleOnly = localBattle.ButtonPressed,
         BaseUrl = url.Text.Trim(),
         ApiKey = key.Text.Trim(),
         Model = model.Text.Trim(),

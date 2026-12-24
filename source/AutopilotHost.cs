@@ -81,6 +81,7 @@ public partial class AutopilotHost : Node
 
     public override void _Ready()
     {
+        bool returningPlayer = File.Exists(ConfigPath);
         try { config = AutopilotConfig.Load(ConfigPath); }
         catch (Exception ex) { config = new(); GD.PrintErr($"[SpireAutopilot] Config: {ex.GetType().Name}"); }
         route = new RoutePlanner(Path.Combine(OS.GetUserDataDir(), "spire_autopilot_route.json"));
@@ -105,7 +106,21 @@ public partial class AutopilotHost : Node
 #endif
         panel = new AutopilotPanel();
         AddChild(panel);
-        panel.Initialize(config, SaveConfig, Toggle, TestConnection);
+        if (!returningPlayer && config.ApiKey.Length == 0 && !config.UseClaudeCode)
+            config.LocalBattleOnly = true;
+        panel.CheckGuideConnection = provider.FindConnectionAsync;
+        panel.GuideOpened += first =>
+        {
+            resumeAfterGuide = enabled || (first && (config.AutoCombat || config.AdvisorMode));
+            CancelConnectionTest();
+            if (enabled) Pause("新手教程 · 已暂停领航");
+        };
+        panel.GuideClosed += () =>
+        {
+            if (resumeAfterGuide && !exiting) EnableDefault();
+            resumeAfterGuide = false;
+        };
+        panel.Initialize(config, SaveConfig, Toggle, TestConnection, returningPlayer);
         panel.ModeRequested += SwitchMode;
         panel.ConnectionEdited += CancelConnectionTest;
         panel.ChatAsked += AskChatAsync;
@@ -123,8 +138,8 @@ public partial class AutopilotHost : Node
 #if SPIRE_AUTOPILOT_DIAGNOSTICS
         isolatedProbe = !string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PROBE"));
 #endif
-        panel.SetStatus("准备就绪：填写接口，F9 开始领航。", false);
-        if (config.AutoCombat || config.AdvisorMode)
+        panel.SetStatus("准备就绪 · F9 开始领航", false);
+        if (!panel.Guiding && (config.AutoCombat || config.AdvisorMode))
             CallDeferred(nameof(EnableDefault));
 #if SPIRE_AUTOPILOT_DIAGNOSTICS
         if (System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_SETTINGS_PROBE") is { Length: > 0 } settingsProbe)
@@ -135,9 +150,10 @@ public partial class AutopilotHost : Node
             _ = NativeProbe.RunAsync(this);
 #endif
     }
+    private bool resumeAfterGuide;
     private void EnableDefault()
     {
-        if (enabled || exiting) return;
+        if (enabled || exiting || panel.Guiding) return;
         enabled = true;
         nextPoll = clock;
         generation++;
@@ -158,6 +174,7 @@ public partial class AutopilotHost : Node
     {
         if (@event is not InputEventKey { Pressed: true, Echo: false } key) return;
         Key hotkey = key.Keycode != Key.None ? key.Keycode : key.PhysicalKeycode;
+        if (panel.HandleHelpKey(hotkey)) { GetViewport().SetInputAsHandled(); return; }
         if (hotkey == Key.F8) { panel.ToggleVisible(); GD.Print("[SpireAutopilot] HOTKEY F8"); GetViewport().SetInputAsHandled(); }
         if (hotkey == Key.F9) { GD.Print("[SpireAutopilot] HOTKEY F9"); Toggle(); GetViewport().SetInputAsHandled(); }
         if (hotkey == Key.F10) { panel.ToggleMonitor(); GD.Print("[SpireAutopilot] HOTKEY F10"); GetViewport().SetInputAsHandled(); }
@@ -166,6 +183,7 @@ public partial class AutopilotHost : Node
     {
         // Keep planning, request deadlines and UI timers on their original clock.
         clock += delta / Math.Max(1, ownedCombatSpeed);
+        if (panel.Guiding) return;
         UpdateCombatSpeed();
         RefreshPartySession();
         if (!exiting) game.UpdateMapRoute(route, config.Strategy);
@@ -248,7 +266,7 @@ public partial class AutopilotHost : Node
 #endif
         if (!keepChat) ClearChat();
         advisedToken = null;
-        if (resume) EnableDefault();
+        if (resume && !panel.Guiding) EnableDefault();
     }
     private void Toggle()
     {
@@ -321,7 +339,7 @@ public partial class AutopilotHost : Node
         panel.BeginCurrent(owner, phase, key);
     }
     private int CurrentFloor => MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState()?.TotalFloor ?? 0;
-    private bool ProviderConfigured => !string.IsNullOrWhiteSpace(config.BaseUrl) && !string.IsNullOrWhiteSpace(config.Model);
+    private bool ProviderConfigured => !config.LocalBattleOnly && !string.IsNullOrWhiteSpace(config.BaseUrl) && !string.IsNullOrWhiteSpace(config.Model);
     private void EnsureJournalRun(string identity)
     {
         if (journalRun == identity) return;
@@ -383,6 +401,22 @@ public partial class AutopilotHost : Node
         CombatAdvisor.ModelOpeningEnabled = localRun && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
             && ProviderConfigured && (config.ApiKey.Length > 0 ||
                 Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback);
+        if (game.ChoosingHex)
+        {
+            combat.SetAutomaticDeploymentAllowed(false);
+            if (solverBattle != null)
+            {
+                ClearOpening();
+                combat.PauseOwnedAutomation();
+#if !SPIRE_AUTOPILOT_WORKSHOP
+                spireAdvisor.Reset();
+#endif
+                apiCombat.Reset();
+                game.ClearCombatHighlight();
+                solverBattle = null;
+            }
+            return;
+        }
         if (TryMischiefCombat()) return;
         SolverPresentation.ActivateForExternalSolver();
         combat.SetAutomaticDeploymentAllowed(localRun && !config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
@@ -468,7 +502,7 @@ public partial class AutopilotHost : Node
 
     private void UpdatePresentation()
     {
-        if (game.InCombat)
+        if (game.InCombat && !game.ChoosingHex)
         {
             modelThinking = false;
             presentationOwner = "战斗";
@@ -527,6 +561,7 @@ public partial class AutopilotHost : Node
     private static string SceneTitle(string scene) => scene switch
     {
         "NMapScreen" => "规划本幕路线",
+        GameAdapter.HexScreen => "选择海克斯强化",
         "Combat" => "评估本次出牌",
         "RunReflection" => "更新经验总结",
         "NEventRoom" => "评估事件选项",
@@ -569,7 +604,7 @@ public partial class AutopilotHost : Node
                 if (result.Model != candidate.Model || result.Mode != candidate.ApiMode)
                     panel.ShowMatchedConnection(result.Model, result.Mode, result.Message);
                 else
-                    panel.SetConnectionFeedback(result.Message + "\n点击「保存设置」应用当前配置。");
+                    panel.AcceptTestedConnection(result.Message + "\n点击「保存设置」应用当前配置。");
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
@@ -611,8 +646,15 @@ public partial class AutopilotHost : Node
                 SetStatus("等待本机角色与对局同步");
                 return;
             }
+            if (config.LocalBattleOnly && !game.InCombat)
+            {
+                SetStatus("仅战斗辅助 · 地图、事件、商店和奖励由你操作。");
+                BeginCurrent("领航", "仅战斗辅助", "local-battle");
+                panel.SetDecision("由你探索地图 · F8 可连接模型");
+                return;
+            }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
-            if (game.InCombat)
+            if (game.InCombat && !game.ChoosingHex)
             {
                 if (advisedToken != null) ResetAdvice();
                 SolverPresentation.WorkerLimit = config.SolverWorkerLimit;
@@ -673,11 +715,17 @@ public partial class AutopilotHost : Node
                     return;
                 }
             }
-            if (TryMischiefRoom(frame)) return;
-            if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;
-            if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
+            bool hex = frame.Scene == GameAdapter.HexScreen;
+            if (!hex)
+            {
+                if (TryMischiefRoom(frame)) return;
+                if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;
+                if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
+            }
             route.Observe(frame, config.Strategy);
-            LegalAction? localAction = retained == null
+            LegalAction? localAction = hex && frame.Actions.Count == 1 ? frame.Actions[0]
+                : hex && !modelConfigured ? frame.Actions.FirstOrDefault(a => a.Kind is "confirm" or "hex_rune" or "hex_forge")
+                : retained == null
                 ? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
                     ?? (frame.Scene == "NSimpleCardsViewScreen" ? LocalDecisionPolicy.Choose(frame) : null)
@@ -877,7 +925,7 @@ public partial class AutopilotHost : Node
     }
 
     private static bool SameDecisionSettings(AutopilotConfig a, AutopilotConfig b) =>
-        a.BaseUrl == b.BaseUrl && a.ApiKey == b.ApiKey && a.Model == b.Model && a.Strategy == b.Strategy &&
+        a.LocalBattleOnly == b.LocalBattleOnly && a.BaseUrl == b.BaseUrl && a.ApiKey == b.ApiKey && a.Model == b.Model && a.Strategy == b.Strategy &&
         a.ApiMode == b.ApiMode && a.ThinkingEnabled == b.ThinkingEnabled && a.DeepSeekEconomy == b.DeepSeekEconomy && a.UseClaudeCode == b.UseClaudeCode &&
         a.UseStrategyGuide == b.UseStrategyGuide && a.SearchStrategy == b.SearchStrategy && a.UseAdvisorStrategy == b.UseAdvisorStrategy && a.MischiefMode == b.MischiefMode && a.UseRunExperience == b.UseRunExperience && a.Temperature == b.Temperature;
 

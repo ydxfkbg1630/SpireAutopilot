@@ -18,8 +18,15 @@ namespace SpireAutopilot;
 internal sealed record ShopCardChoice(object card, bool selected, string cardKey);
 internal sealed record ShopDeckCard(string cardKey, string name, int deckIndex);
 internal sealed record ShopPotion(int slot, string potionKey, string name, object? potion, string discardActionId);
-internal sealed record ShopOffer(string offerId, ulong node, string kind, string name, string? modelId, int cost,
-    bool isStocked, object? item, string? purchaseActionId, string entryType);
+internal sealed record ShopOffer([property: System.Text.Json.Serialization.JsonIgnore] string StockKey,
+    ulong node, string kind, string name, string? modelId, int cost,
+    bool isStocked, object? item, string? purchaseActionId, string entryType,
+    [property: System.Text.Json.Serialization.JsonIgnore] int? ForgeCount = null)
+{
+    // Hextech reuses both the slot and relic. Each committed purchase advances its native counter.
+    public string offerId => IdAfter(0);
+    internal string IdAfter(int purchases) => ForgeCount is int count ? $"{StockKey}:f{(long)count + purchases}" : StockKey;
+}
 internal sealed record ShopSnapshot(string visit, bool blocked, int gold, int emptyPotionSlots,
     IReadOnlyList<ShopOffer> stock, IReadOnlyList<ShopDeckCard> removalCandidates, IReadOnlyList<ShopPotion> discardablePotions)
 {
@@ -129,25 +136,28 @@ public sealed partial class GameAdapter
             var entry = slot.Entry;
             string entryType = entry.GetType().Name;
             object? model = MerchantModel(entry);
-            string kind = entryType.Contains("Removal", StringComparison.Ordinal) ? "remove"
+            int? forgeCount = model?.GetType().FullName == "HextechRunes.RandomForgeShopRelic" &&
+                Member(model, "PurchaseCount") is int count ? count : null;
+            string kind = forgeCount != null ? "hextech_forge"
+                : entryType.Contains("Removal", StringComparison.Ordinal) ? "remove"
                 : model is PotionModel ? "potion" : "purchase";
             int price = entry.Cost;
             string name = kind == "remove" ? "删除一张卡牌" : ModelTitle(model);
             object? item = SnapshotModel(model);
-            string? actionId = null;
-            string offerId = $"offer:{ShopObjectKey(entry)}:{ShopObjectKey(model ?? entry)}";
+            string stockKey = $"offer:{ShopObjectKey(entry)}:{ShopObjectKey(model ?? entry)}";
             bool allowed = model is not PotionModel potion || Hook.ShouldProcurePotion(player.RunState, player.Creature.CombatState, potion, player);
+            var offer = new ShopOffer(stockKey, slot.GetInstanceId(), kind, name, Text(Member(model, "Id")),
+                price, entry.IsStocked && allowed, item, null, entryType, forgeCount);
             if (allowed && !blocked && entry.IsStocked && price <= player.Gold &&
                 (kind != "potion" || player.HasOpenPotionSlots))
             {
                 string actionKind = kind == "remove" ? "remove_card" : "purchase";
                 Add(slot, $"购买：{name}（{price} 金币）", actionKind,
-                    new { cost = price, item, entryType, offerId },
+                    new { cost = price, item, entryType, offer.offerId },
                     () => nativeTasks.Add(LastShopPurchase = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry)));
-                actionId = actionKind + ":" + slot.GetInstanceId();
+                offer = offer with { purchaseActionId = actionKind + ":" + slot.GetInstanceId() };
             }
-            offers.Add(new ShopOffer(offerId, slot.GetInstanceId(), kind, name, Text(Member(model, "Id")),
-                price, entry.IsStocked && allowed, item, actionId, entryType));
+            offers.Add(offer);
         }
 
         if (!blocked)

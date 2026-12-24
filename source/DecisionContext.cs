@@ -287,6 +287,7 @@ public sealed class DecisionContext
     {
         if (state["context"] is not JsonObject context) return;
         PackCandidates(context, "Candidates", ["CardKey", "DeckIndex", "Name", "UpgradeLevel"]);
+        PackCandidates(context, "StokeCandidates", ["CardKey", "DeckIndex", "Name", "UpgradeLevel"]);
         PackCandidates(context, "removalCandidates", ["cardKey", "deckIndex", "name"]);
         if (state["player"] is JsonObject player && player["potions"] is JsonArray slots &&
             context["discardablePotions"] is JsonArray choices)

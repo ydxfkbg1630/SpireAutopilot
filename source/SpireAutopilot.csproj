@@ -7,14 +7,27 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.40</Version>
+    <Version>0.5.41</Version>
+    <AssemblyVersion>$(Version).0</AssemblyVersion>
     <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
     <GodotDisabledSourceGenerators Condition="'$(SpireWorkshopBuild)' == 'true'">GodotPluginsInitializer</GodotDisabledSourceGenerators>
     <EnableDiagnostics Condition="'$(EnableDiagnostics)' == ''">false</EnableDiagnostics>
     <DefineConstants Condition="'$(EnableDiagnostics)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
+  <!-- Only the current CHANGELOG heading and highlights travel with the mod. -->
+  <PropertyGroup>
+    <_NewsVersion>$([System.Text.RegularExpressions.Regex]::Escape('$(Version)'))</_NewsVersion>
+    <_NewsHeader>\A# [^\r\n]+(?:\r?\n)+## $(_NewsVersion) · \d{4}-\d{2}-\d{2}(?:\r?\n)+### \S[^\r\n]{0,23}</_NewsHeader>
+    <_NewsItem>(?:\r?\n)+- \*\*[^*\s][^*\r\n]{0,11}\*\* \S[^\r\n]{0,63}(?=\r?\n|\z)</_NewsItem>
+    <_NewsBlock>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../CHANGELOG.md')), '$(_NewsHeader)(?:$(_NewsItem)){3,}(?!(?:\r?\n)+- \*\*)').Value)</_NewsBlock>
+  </PropertyGroup>
+  <Target Name="CheckReleaseNews" BeforeTargets="BeforeBuild;CoreCompile">
+    <Error Condition="'$(_NewsBlock)' == ''" Text="Add the $(Version) headline and at least three short highlights at the top of CHANGELOG.md. See docs/DEVELOPMENT.md." />
+    <Error Condition="'$(AssemblyVersion)' != '$(Version).0' Or !$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../SpireAutopilot.json')), '&quot;version&quot;\s*:\s*&quot;$(_NewsVersion)&quot;'))" Text="AssemblyVersion and SpireAutopilot.json must match version $(Version)." />
+  </Target>
   <Target Name="CheckGameData" BeforeTargets="ResolveAssemblyReferences"><Error Condition="!Exists('$(GameData)/sts2.dll')" Text="Set GameData or STS2_GAME_DATA to the installed game data_sts2_windows_x86_64 directory." /></Target>
   <ItemGroup>
+    <AssemblyMetadata Include="SpireAutopilot.ReleaseNews" Value="$(_NewsBlock)" />
     <EmbeddedResource Include="../DefaultAutopilotConfig.json" LogicalName="SpireAutopilot.Defaults.json" />
     <EmbeddedResource Include="../DefaultCombatSolverConfig.json" LogicalName="SpireAutopilot.CombatSolverDefaults.json" />
     <EmbeddedResource Include="OfferStats.json" LogicalName="SpireAutopilot.OfferStats.json" />

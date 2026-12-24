@@ -84,6 +84,6 @@ public static class LocalDecisionPolicy
         var json = JsonSerializer.SerializeToElement(details);
         if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("quickAction", out var quick) || quick.ValueKind != JsonValueKind.String)
             return int.MaxValue;
-        return quick.GetString() switch { "elite_relic" => -1, "gold" => 0, "potion" => 1, "cards" => 2, _ => int.MaxValue };
+        return quick.GetString() switch { "elite_relic" or "hextech_forge" => -1, "gold" => 0, "potion" => 1, "cards" => 2, _ => int.MaxValue };
     }
 }

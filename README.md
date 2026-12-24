@@ -4,24 +4,39 @@
 
 尖塔全程领航支持《杀戮尖塔 2》单人游戏和多人联机。模型结合牌组、遗物、生命和地图，规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。你可以交给领航自动操作，也可以让它高亮建议，自己出牌。
 
-[0.5.40 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.40) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.40) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.40) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
+[0.5.41 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.41) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.41) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.41) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
+
+## 海克斯大乱斗 · 从选符文到打完这场战斗
+
+配合 [海克斯大乱斗 0.11.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3747501308) 使用。新一幕开始，模型结合牌组、遗物和敌方强化挑选符文。选到「前奏」时，它会一次选好起手牌，确认后由 CombatSolver 接手出牌和用药。
+
+1. 启用领航和海克斯大乱斗。联机时，全队启用同版海克斯，想用自动操作或顾问的玩家再启用领航。
+2. 按 **F8 → 新手教程**，依次选 **全自动领航 → 全程领航**。按提示连接自己的模型，测试成功后保存。
+3. 在 **F8 → 直播 → 战斗方式** 选 **CombatSolver**，开启战斗辅助。只想用本机计算出牌时，在教程中选「仅战斗辅助」，符文和其他战斗外选项由你操作。
+
+| 遇到的局面 | 全程领航如何处理 |
+| --- | --- |
+| 全池自选、连续选取、刷新 | 读取候选符文的效果与稀有度，按可用次数刷新，等本批选择结算后再走地图。 |
+| 敌方获得强化 | 比较敌方效果，有机会时可刷新或移除，再确认结果。 |
+| 强化触发选牌、变化或锻造 | 处理追加选择和确认，支持奖励锻造、商店连续锻造、附魔后继续购物。 |
+| 开局选牌与战斗 | 模型处理开局选牌。求解器结合符文、敌方强化、锻造和新增卡牌安排出牌与用药。 |
 
 ## 选择版本
 
-**0.5.40 适配 Windows 公开测试版 v0.115.0，支持海克斯大乱斗 0.11.0 和单端联机。** 只有使用领航的玩家需要安装领航。和朋友一起玩海克斯时，全队都要启用相同版本的海克斯大乱斗。
+**0.5.41 适配 Windows 公开测试版 v0.115.0，支持海克斯大乱斗 0.11.0 和单端联机。** 只有使用领航的玩家需要安装领航。和朋友一起玩海克斯时，全队都要启用相同版本的海克斯大乱斗。
 
-**从任一 0.5.39 版本升级**，任选下方一份 ZIP，整体替换旧的 `SpireAutopilot` 文件夹。两版都内置 CombatSolver，想用 SpireAdvisor 请下载玩家动力完整版。
+**从旧版手动升级**，任选下方一份 ZIP，整体替换旧的 `SpireAutopilot` 文件夹。两版都内置 CombatSolver，想用 SpireAdvisor 请下载玩家动力完整版。
 
 | 安装包 | 单人战斗 | 联机战斗 |
 | --- | --- | --- |
-| [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.40/SpireAutopilot-0.5.40-Workshop.zip) | CombatSolver、API 模型 | CombatSolver、API 模型 |
-| [完整版 ZIP · 同玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.40/SpireAutopilot-0.5.40-Windows.zip) | 另含 SpireAdvisor | 另含 SpireAdvisor 本地推理 |
+| [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.41/SpireAutopilot-0.5.41-Workshop.zip) | CombatSolver、API 模型 | CombatSolver、API 模型 |
+| [完整版 ZIP · 同玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.41/SpireAutopilot-0.5.41-Windows.zip) | 另含 SpireAdvisor | 另含 SpireAdvisor 本地推理 |
 
 完整版打包了六名角色（含愚者）的 SpireAdvisor 权重和 CPU 推理环境。
 
 ## 和朋友一起玩
 
-1. 将 0.5.40 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
+1. 将 0.5.41 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
 2. 任意一方都可以建房。朋友使用原版时，领航端也请停用额外添加角色、卡牌或改变玩法的模组。已安装 0.5.38 的队友可以停用旧版或升级到单端版，改动后重启游戏。
 3. 领航只控制本机角色。地图和共享事件各投一票，宝箱按分配结果领取，火堆可以治疗队友。队友出牌后，领航会重新核对目标和可用动作。
 
@@ -29,21 +44,15 @@
 
 0.5.40 已在同一台电脑上用两个游戏客户端验证工坊版建房、完整版加入原版房间。双方启用海克斯、单端安装领航的两组测试均完成地图投票、支援出牌和药水投掷，双方的能量与格挡一致。Steam 跨账号联机仍待实测。
 
-## 海克斯大乱斗
-
-另外安装并启用海克斯大乱斗 0.11.0，在 **F8 → 直播 → 战斗方式** 选择 **CombatSolver**。兼容功能已集成在领航里，进入海克斯战斗后自动生效。
-
-求解器会在隔离的战斗副本中计算符文触发、锻造叠层、敌方效果和新增卡牌，按当前局面逐步出牌。单人最多向前推演三回合。联机时，队友各自操作，领航根据队友行动更新本机计划，并考虑支援牌与可投掷药水。联机各方使用相同版本的海克斯大乱斗，领航按需安装。
-
 适配参考 [CombatSolverHextechAdapter](https://github.com/chensiwu666-sketch/CombatSolverHextechAdapter) 与 [HextechSolverCompat](https://github.com/tianyilt/HextechSolverCompat)。
 
 ## 安装与首次设置
 
 1. **安装一个版本。** 使用 Steam 时，订阅「尖塔全程领航」这一项即可。手动安装时，任选上表一个 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods`。安装后的主文件路径是 `mods/SpireAutopilot/SpireAutopilot.dll`。从工坊订阅切换到手动安装时，先停用订阅版，再启用本地版。
-2. **连接模型。** 按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
+2. **选择辅助范围。** 首次启动跟随教程选择全自动领航或手动顾问，再选择仅战斗辅助或全程领航。随时可在 **F8 → 新手教程** 重选。使用全程领航时，也可以按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
 3. **开始单人游戏或加入联机房间。** 点击大肥鱼切换模式或查看最近建议。按 F9 暂停或继续，按 F10 显示或隐藏大肥鱼。
 
-**从 0.5.36–0.5.39 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
+**从 0.5.36–0.5.40 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
 
 地图、事件等局外决策、AI 对话、CombatSolver 开局模型选牌和「我的 API 模型」战斗按服务商规则计费。接口地址支持服务根地址和完整接口地址。
 
@@ -79,14 +88,14 @@
 - **CombatSolver（两版默认）** 在单人游戏中计算并执行出牌路线，在联机中根据队友行动更新本机计划。配置模型后，开局选牌由模型先选，确认后再开始求解。单独使用求解器时，选牌和出牌均由求解器处理。
 - **我的 API 模型** 每回合读取牌堆、药水、遗物和双方状态，一次规划出牌、目标及结算时的选牌。沿用整局模型策略。此模式可能大幅增加 API 用量和费用。
 
-## 0.5.40 更新
+## 0.5.41 更新
 
-- 将早期 Client 单端联机包与海克斯适配包统一到同一版本。工坊版和玩家动力完整版均支持单端建房、加入及海克斯战斗。
-- 海克斯联机求解会核对当前存活的队友及其角色。队友复活或席位重新绑定后，按新局面更新计划。
-- 战斗中出现海克斯效果时，清除普通求解器剩余的出牌计划，按海克斯规则继续推演。
-- 发布时检查领航版本、联机声明和海克斯组件，并确认两版内置的 CombatSolver 完全一致。
+- 海克斯选择与战斗现在可以连续自动进行，支持全池自选、刷新、二次确认和强化带来的多张选牌。
+- 修复 BaseLib 与海克斯同时启用时战斗开场卡住，以及模型选好起手牌后求解器误判为手动接管的问题。
+- 修复同名牌、列表屏幕外的牌和连续弹窗的目标识别，补齐商店锻造、附魔及火堆移除卡牌的操作。
+- 加入首次使用教程，区分「仅战斗辅助」和「全程领航」。游戏内公告随版本更新，在大肥鱼菜单中可随时查看。
 
-[内置 CombatSolver 源码](https://github.com/ydxfkbg1630/CombatSolver/tree/952eb8c1c17c4e0a605385801def0b954c601b34)
+[内置 CombatSolver 源码](https://github.com/ydxfkbg1630/CombatSolver/tree/b762a064dfa9c7252b39e916d6eb31abaf6dd273)
 
 ## 自动续局与胜率预测
 

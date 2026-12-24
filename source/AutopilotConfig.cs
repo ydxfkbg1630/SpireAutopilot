@@ -20,6 +20,7 @@ public sealed class AutopilotConfig
 #else
     public bool UseClaudeCode { get; set; }
 #endif
+    public bool LocalBattleOnly { get; set; }
     public bool PersistentSession { get; set; } = true;
     public bool DeepSeekEconomy { get; set; } = true;
     public int SessionMaxTurns { get; set; } = 12;
@@ -207,7 +208,6 @@ public sealed class AutopilotConfig
         if (IsPreviousStrategy(config.Strategy))
             config.Strategy = DefaultStrategy;
         config.sourcePath = path;
-        if (stored == null) return config;
         var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(protectedKey))
         {

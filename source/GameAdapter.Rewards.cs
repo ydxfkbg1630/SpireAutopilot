@@ -88,6 +88,7 @@ public sealed partial class GameAdapter
             string? quick = group != null || declined ? null : reward switch
             {
                 RelicReward { Relic: not null } when reward.GetType() == typeof(RelicReward) && player.RunState.CurrentRoom?.RoomType == RoomType.Elite => "elite_relic",
+                _ when reward.GetType().FullName == "HextechRunes.HextechForgeChoiceReward" && reward.IsPopulated => "hextech_forge",
                 GoldReward when reward.GetType() == typeof(GoldReward) => "gold",
                 PotionReward when reward.GetType() == typeof(PotionReward) && !full => "potion",
                 CardReward { CanSkip: true } when reward.GetType() == typeof(CardReward) => "cards",

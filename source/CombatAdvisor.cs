@@ -39,6 +39,7 @@ internal sealed class CombatAdvisor : IDisposable
     internal static bool AutomaticDeploymentAllowed { get; set; }
     internal static bool AdvisoryDeploymentAllowed { get; set; }
     internal static bool ModelOpeningEnabled { get; set; }
+    internal static Action<Action> SubmitModelOpening { get; private set; } = submit => submit();
     internal static bool IsOpening(CombatState? state) =>
         state is { CurrentSide: CombatSide.Player }
         && GameAdapter.LocalCombatPlayer(state) is { Creature.IsAlive: true, PlayerCombatState:
@@ -47,6 +48,9 @@ internal sealed class CombatAdvisor : IDisposable
 
     internal static void InstallGuards(Harmony patcher, Type controller)
     {
+        SubmitModelOpening = controller.Assembly.GetType("CombatSolver.CombatReplayRecording")
+            ?.GetMethod("SubmitPilotOpening", Static, [typeof(Action)])?.CreateDelegate<Action<Action>>()
+            ?? (submit => submit());
         // The solver can request deployment from turn start, an adopted route, or its own
         // preference. Guard native dispatch too, so a queued completion cannot play after F9.
         var guard = new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowAutomatic));
