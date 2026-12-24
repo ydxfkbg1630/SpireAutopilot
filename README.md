@@ -4,7 +4,7 @@
 
 尖塔全程领航支持《杀戮尖塔 2》单人游戏和多人联机。模型结合牌组、遗物、生命和地图，规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。你可以交给领航自动操作，也可以让它高亮建议，自己出牌。
 
-[0.5.41 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.41) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.41) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.41) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
+[0.5.42 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.42) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.42) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.42) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
 
 ## 海克斯大乱斗 · 从选符文到打完这场战斗
 
@@ -23,20 +23,20 @@
 
 ## 选择版本
 
-**0.5.41 适配 Windows 公开测试版 v0.115.0，支持海克斯大乱斗 0.11.0 和单端联机。** 只有使用领航的玩家需要安装领航。和朋友一起玩海克斯时，全队都要启用相同版本的海克斯大乱斗。
+**0.5.42 适配 Windows 公开测试版 v0.115.0，支持海克斯大乱斗 0.11.0 和单端联机。** 只有使用领航的玩家需要安装领航。和朋友一起玩海克斯时，全队都要启用相同版本的海克斯大乱斗。
 
 **从旧版手动升级**，任选下方一份 ZIP，整体替换旧的 `SpireAutopilot` 文件夹。两版都内置 CombatSolver，想用 SpireAdvisor 请下载玩家动力完整版。
 
 | 安装包 | 单人战斗 | 联机战斗 |
 | --- | --- | --- |
-| [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.41/SpireAutopilot-0.5.41-Workshop.zip) | CombatSolver、API 模型 | CombatSolver、API 模型 |
-| [完整版 ZIP · 同玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.41/SpireAutopilot-0.5.41-Windows.zip) | 另含 SpireAdvisor | 另含 SpireAdvisor 本地推理 |
+| [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.42/SpireAutopilot-0.5.42-Workshop.zip) | CombatSolver、API 模型 | CombatSolver、API 模型 |
+| [完整版 ZIP · 同玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.42/SpireAutopilot-0.5.42-Windows.zip) | 另含 SpireAdvisor | 另含 SpireAdvisor 本地推理 |
 
 完整版打包了六名角色（含愚者）的 SpireAdvisor 权重和 CPU 推理环境。
 
 ## 和朋友一起玩
 
-1. 将 0.5.41 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
+1. 将 0.5.42 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
 2. 任意一方都可以建房。朋友使用原版时，领航端也请停用额外添加角色、卡牌或改变玩法的模组。已安装 0.5.38 的队友可以停用旧版或升级到单端版，改动后重启游戏。
 3. 领航只控制本机角色。地图和共享事件各投一票，宝箱按分配结果领取，火堆可以治疗队友。队友出牌后，领航会重新核对目标和可用动作。
 
@@ -52,7 +52,7 @@
 2. **选择辅助范围。** 首次启动跟随教程选择全自动领航或手动顾问，再选择仅战斗辅助或全程领航。随时可在 **F8 → 新手教程** 重选。使用全程领航时，也可以按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
 3. **开始单人游戏或加入联机房间。** 点击大肥鱼切换模式或查看最近建议。按 F9 暂停或继续，按 F10 显示或隐藏大肥鱼。
 
-**从 0.5.36–0.5.40 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
+**从 0.5.36–0.5.41 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
 
 地图、事件等局外决策、AI 对话、CombatSolver 开局模型选牌和「我的 API 模型」战斗按服务商规则计费。接口地址支持服务根地址和完整接口地址。
 
@@ -87,6 +87,13 @@
 - **SpireAdvisor（完整版可选）** 在本机使用原版角色的对应权重，决策和操作进度显示在领航窗口。
 - **CombatSolver（两版默认）** 在单人游戏中计算并执行出牌路线，在联机中根据队友行动更新本机计划。配置模型后，开局选牌由模型先选，确认后再开始求解。单独使用求解器时，选牌和出牌均由求解器处理。
 - **我的 API 模型** 每回合读取牌堆、药水、遗物和双方状态，一次规划出牌、目标及结算时的选牌。沿用整局模型策略。此模式可能大幅增加 API 用量和费用。
+
+## 0.5.42 更新
+
+- 修复与弹幕尖塔 1.2.2.1 同时启用时，货架打开后领航暂停的问题。普通商店和假商人共用这项保护。
+- 购物、删牌、领奖和火堆选项继续等待游戏原本的结算结果。地图、事件和宝箱也会识别第三方后置回调异常。
+- 仅在原生操作已经返回、异常来自该操作已注册的外部后置补丁时隔离。原生操作失败仍沿用游戏和领航的处理方式。
+- 排查兼容问题时，在 Godot 日志中搜索 `Isolated postfix` 即可查看操作、模组 ID 及异常类型。
 
 ## 0.5.41 更新
 

@@ -14,6 +14,7 @@ public static class Entry
 #if !SPIRE_AUTOPILOT_WORKSHOP
         SpireAdvisorBridge.Install();
 #endif
+        ModCallbackGuard.Install();
         OfficialSolver.InitializeEmbedded();
         InstallSolverVisibility();
         new Harmony("local.spire-autopilot").Patch(
