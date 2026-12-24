@@ -99,7 +99,7 @@ public sealed partial class GameAdapter
             if (!enabled || declined) continue;
             if (full && reward is PotionReward { Potion: { } incoming })
             {
-                if (!player.CanUseOrRemovePotions || !Hook.ShouldProcurePotion(player.RunState, player.Creature.CombatState, incoming, player)) continue;
+                if (!CanManagePotions(player) || !Hook.ShouldProcurePotion(player.RunState, player.Creature.CombatState, incoming, player)) continue;
                 for (int slot = 0; slot < player.PotionSlots.Count; slot++)
                 {
                     var held = player.PotionSlots[slot];

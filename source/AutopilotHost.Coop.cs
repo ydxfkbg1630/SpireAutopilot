@@ -44,6 +44,7 @@ public partial class AutopilotHost
 #if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
         advisorSince = null;
+        advisorStamp = null;
         advisorRetry = 0;
 #endif
         solverBattle = combatAdviceKey = lastActionToken = retryToken = null;
@@ -71,8 +72,7 @@ public partial class AutopilotHost
             partyProgress = new("waiting", "等待本机角色同步");
             return;
         }
-        // The native solver searches one player's entire battle. In co-op, use a
-        // fresh local action after each acknowledgement, preserving the chosen API mode.
+        // Each engine uses the synchronized local action queue and keeps its own plan.
         apiCombat.Tick(config, localPlan: config.BattleMethod != CombatMethod.ApiModel);
         partyProgress = apiCombat.Progress;
         if (config.AdvisorMode && partyProgress is { Mode: "advice", CurrentAction: { Length: > 0 } action })
@@ -87,23 +87,41 @@ public partial class AutopilotHost
 
 #if !SPIRE_AUTOPILOT_WORKSHOP
     private double? advisorSince;
+    private int? advisorStamp;
     private double advisorRetry;
     private ApiCombatOption? PreferAdvisorAction(ApiCombatFrame frame)
     {
         apiCombat.WaitForPreference = false;
-        if (config.BattleMethod != CombatMethod.SpireAdvisor || clock < advisorRetry) return null;
+        if (config.BattleMethod != CombatMethod.SpireAdvisor) return null;
+        int stamp = CoopTeam.Stamp(frame);
+        if (advisorStamp != stamp)
+        {
+            // A peer's action can occupy the executor longer than a whole
+            // inference timeout. Give the next valid position its own deadline.
+            advisorStamp = stamp;
+            advisorSince = null;
+            advisorRetry = 0;
+        }
+        if (clock < advisorRetry) return null;
         try
         {
-            var pick = spireAdvisor.Update();
+            var pick = spireAdvisor.UpdateParty(frame, stamp);
             if (pick != null)
             {
                 advisorSince = null;
                 if (spireAdvisor.Hint is { } hint)
-                    return frame.Options.FirstOrDefault(option => option.Hint == hint);
-                return pick.Label is "结束回合" or "End turn" ? frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn") : null;
+                    return frame.Options.FirstOrDefault(option => !option.Selected && option.Hint == hint);
+                string? kind = spireAdvisor.PartyVerb switch
+                {
+                    "EndTurn" => "end_turn",
+                    "ConfirmSelection" => "confirm",
+                    "Skip" or "Cancel" => "alternative",
+                    _ => null
+                };
+                return frame.Options.FirstOrDefault(o => o.Legal.Kind == kind);
             }
             advisorSince ??= clock;
-            if (clock - advisorSince < 2.5 && spireAdvisor.Progress.Phase != "SpireAdvisor 推理服务返回错误")
+            if (clock - advisorSince < (frame.ChoiceKey == null ? 2.5 : 1.2) && spireAdvisor.Progress.Phase != "SpireAdvisor 推理服务返回错误")
             {
                 apiCombat.WaitForPreference = true;
                 return null;
@@ -114,7 +132,7 @@ public partial class AutopilotHost
             Record("SpireAdvisor 联机评估：" + e.GetBaseException().GetType().Name);
         }
         advisorSince = null;
-        advisorRetry = clock + 5;
+        if (frame.ChoiceKey == null) advisorRetry = clock + 5;
         return null;
     }
 #endif

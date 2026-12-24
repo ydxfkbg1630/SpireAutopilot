@@ -35,7 +35,7 @@ public partial class AutopilotPanel
         supportTitle.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
         supportTitle.AddThemeFontSizeOverride("font_size",22);
         stack.AddChild(supportTitle);
-        stack.AddChild(Wrap("点击大肥鱼展开单页牌组，悬停放大卡面。可在「设置 → 直播」开启自动续局，轮换恐惧会跟随游戏切换角色。"));
+        stack.AddChild(Wrap("联机只需你安装领航。你可以创建房间，也可以加入原版队友的房间。领航只操作你的角色，按 F9 随时接手。"));
         var contacts = new HFlowContainer();
         stack.AddChild(contacts);
         void Contact(string caption, string id)

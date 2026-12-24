@@ -148,7 +148,7 @@ public partial class AutopilotPanel : CanvasLayer
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
         combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
-        var speedNote = Wrap("单人自动战斗可加速。联机只操作本机角色，地图与共享事件各投一票。联机选择 CombatSolver 时改用本地出牌策略。");
+        var speedNote = Wrap("动画加速仅限单人。联机只需你安装领航，队友可用原版。领航只替你出牌和投票，队友行动后会重新核对计划。");
         speedNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(speedNote);
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);

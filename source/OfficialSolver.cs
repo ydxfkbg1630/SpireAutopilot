@@ -13,6 +13,7 @@ internal static class OfficialSolver
     private static readonly Harmony MigrationPatcher = new("local.spire-autopilot.solver-migration");
     private static readonly HashSet<Assembly> SuppressedSolvers = new();
     private static Type? embeddedController;
+    internal static Type? EmbeddedController => embeddedController;
     private static Type? controller;
 
     internal static void InitializeEmbedded()

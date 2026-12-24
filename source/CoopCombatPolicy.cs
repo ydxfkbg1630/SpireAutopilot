@@ -15,8 +15,7 @@ internal static class CoopCombatPolicy
         // Stop non-progressing generated-card loops without limiting model plans.
         if (plays >= 64) return end;
         var enemies = frame.Battle.Enemies.Where(c => c.IsAlive && c.IsHittable).ToArray();
-        var threats = enemies.ToDictionary(c => c, c => c.Monster?.NextMove?.Intents.OfType<AttackIntent>()
-            .Sum(i => i.GetTotalDamage(frame.Battle.PlayerCreatures, c)) ?? 0);
+        var threats = enemies.ToDictionary(c => c, c => CoopTeam.Threat(frame, c, player.Creature));
         int incoming = threats.Values.Sum();
         int gap = Math.Max(0, incoming - player.Creature.Block);
         bool lethal = gap >= player.Creature.CurrentHp;
@@ -47,7 +46,7 @@ internal static class CoopCombatPolicy
                 return 100 + Math.Min(40, threats.GetValueOrDefault(target!)) - cost;
             if (Value(vars, "HpLoss") >= player.Creature.CurrentHp) return -1;
 
-            int need = target is { IsPlayer: true } ? Math.Max(0, incoming - target.Block) : gap;
+            int need = target is { IsPlayer: true } ? Math.Max(0, CoopTeam.Incoming(frame, target) - target.Block) : gap;
             double score = Math.Min(need, block) * (lethal ? 5d : 1.9d);
             if (card.Type == CardType.Attack)
             {
