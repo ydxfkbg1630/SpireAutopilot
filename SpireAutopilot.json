@@ -3,7 +3,7 @@
   "name": "尖塔全程领航",
   "author": "ydxfkbg1630",
   "description": "支持单人和单端联机，队友可使用原版。全队启用海克斯大乱斗时自动适配其战斗规则。内置 CombatSolver 和 SpireAdvisor。",
-  "version": "0.5.41",
+  "version": "0.5.42",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": false,

@@ -12,6 +12,7 @@ public static class Entry
     public static void Initialize()
     {
         SpireAdvisorBridge.Install();
+        ModCallbackGuard.Install();
         OfficialSolver.InitializeEmbedded();
         InstallSolverVisibility();
         new Harmony("local.spire-autopilot").Patch(
