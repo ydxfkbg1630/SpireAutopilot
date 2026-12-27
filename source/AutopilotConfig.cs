@@ -213,7 +213,9 @@ public sealed class AutopilotConfig
         {
             try
             {
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_ANDROID
+                config.ApiKey = AndroidCredential.Unprotect(protectedKey, path, config.BaseUrl);
+#elif SPIRE_AUTOPILOT_WORKSHOP
                 if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
                 config.ApiKey = WorkshopCredential.Unprotect(protectedKey);
 #else
@@ -226,7 +228,7 @@ public sealed class AutopilotConfig
                 config.CredentialNotice = "模型设置已载入。请在当前账户重新填写 API Key 并保存。";
             }
         }
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
         else if (protectedKey is null) config.ApiKey = ReadEnvironmentKey();
 #endif
         return config;
@@ -236,7 +238,9 @@ public sealed class AutopilotConfig
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
         if (ApiKey.Length == 0) root["ApiKeyProtected"] = unreadableCredential ?? "";
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_ANDROID
+        else root["ApiKeyProtected"] = AndroidCredential.Protect(ApiKey, path, BaseUrl);
+#elif SPIRE_AUTOPILOT_WORKSHOP
         else if (ApiKey == ReadEnvironmentKey()) root.Remove("ApiKeyProtected");
         else if (OperatingSystem.IsWindows()) root["ApiKeyProtected"] = WorkshopCredential.Protect(ApiKey);
         else throw new PlatformNotSupportedException("请将 API Key 设置为 SPIRE_AUTOPILOT_API_KEY 环境变量后启动游戏。");
@@ -248,7 +252,7 @@ public sealed class AutopilotConfig
         sourcePath = path;
     }
 
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
     private static string ReadEnvironmentKey()
     {
         const string variable = "SPIRE_AUTOPILOT_API_KEY";

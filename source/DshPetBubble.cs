@@ -112,6 +112,9 @@ public partial class DshPetBubble : HBoxContainer
 
     private static Label Line(BoxContainer parent, string name, int size, Color color)
     {
+#if SPIRE_AUTOPILOT_ANDROID
+        size += 5;
+#endif
         var label = new Label
         {
             Name = name,

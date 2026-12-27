@@ -90,6 +90,23 @@ public partial class AutopilotPanel : CanvasLayer
         UpdatePetButton();
         show.Pressed += ToggleMonitor;
         actions.AddChild(show);
+#if SPIRE_AUTOPILOT_ANDROID
+        close.TooltipText = toggle.TooltipText = show.TooltipText = "";
+        var shortcut = new Button
+        {
+            Name = "SpireAutopilotTouchSettings", Text = "领航", Theme = body.Theme,
+            FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(90, 60),
+            AnchorTop = .30f, AnchorBottom = .30f, OffsetLeft = 18, OffsetRight = 108,
+            OffsetTop = -30, OffsetBottom = 30, MouseFilter = Control.MouseFilterEnum.Stop
+        };
+        shortcut.AddThemeFontSizeOverride("font_size", 22);
+        shortcut.Pressed += ShowPanel;
+        AddChild(shortcut);
+        void RefreshShortcut() => shortcut.Visible = !monitor.Visible && !body.Visible && !Guiding && this.support?.Visible != true;
+        monitor.VisibilityChanged += RefreshShortcut;
+        body.VisibilityChanged += RefreshShortcut;
+        RefreshShortcut();
+#endif
         tabs = new TabContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         root.AddChild(tabs);
         var live = Page("直播");
@@ -116,7 +133,7 @@ public partial class AutopilotPanel : CanvasLayer
         monitor.DeckRequested += () => showDeck.ButtonPressed = !showDeck.ButtonPressed;
         deck.CloseRequested += () => showDeck.ButtonPressed = false;
         autoNextRun = Check(live, "自动开始下一局", config.AutoNextRun);
-        var nextRunNote = Wrap("通过游戏菜单续局，沿用单人模式、角色与难度。轮换恐惧跟随游戏选出下一位角色。按 F9 可中止。");
+        var nextRunNote = Wrap("通过游戏菜单续局，沿用单人模式、角色与难度。轮换恐惧跟随游戏选出下一位角色。点「暂停领航」中止。");
         nextRunNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         live.AddChild(nextRunNote);
         void ModeChanged()
@@ -125,7 +142,11 @@ public partial class AutopilotPanel : CanvasLayer
             modeNote.Text = advisor ? "领航给出建议并高亮目标，所有操作由你完成。" : "领航自动规划路线、处理房间并执行战斗。";
             autoCombat.Text = advisor ? "提供战斗建议" : "自动战斗";
         }
+#if SPIRE_AUTOPILOT_ANDROID
+        Section(live, "点大肥鱼打开菜单，隐藏后点左侧「领航」打开设置");
+#else
         Section(live, "大肥鱼 · 点击打开菜单，拖动调整位置");
+#endif
         petSize = Number(live, "大肥鱼大小", AutopilotConfig.MinPetPercent, AutopilotConfig.MaxPetPercent, 5, config.PetSizePercent);
         petSize.Suffix = "%";
         recentRounds = Number(live, "最近建议（轮）", 1, AutopilotConfig.MaxRecentDecisions, 1, config.RecentDecisionCount);
@@ -187,7 +208,11 @@ public partial class AutopilotPanel : CanvasLayer
         connection = new VBoxContainer();
         models.AddChild(connection);
         url = Field(connection, "接口地址", config.BaseUrl, "https://api.openai.com/v1");
+#if SPIRE_AUTOPILOT_ANDROID
+        key = Field(connection, "API Key · 安卓本机加密保存", config.ApiKey, "sk-…");
+#else
         key = Field(connection, "API Key · Windows 账户加密保存", config.ApiKey, "sk-…");
+#endif
         key.Secret = true;
         connection.AddChild(new Label { Text = "协议" });
         mode = new OptionButton();
@@ -315,6 +340,12 @@ public partial class AutopilotPanel : CanvasLayer
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
         monitor.ShowMonitor();
         InitializeSupport(returningPlayer);
+#if SPIRE_AUTOPILOT_ANDROID
+        GuideOpened += _ => shortcut.Hide();
+        GuideClosed += RefreshShortcut;
+        this.support.VisibilityChanged += RefreshShortcut;
+        RefreshShortcut();
+#endif
         VBoxContainer Page(string name)
         {
             var scroll = new ScrollContainer { Name = name, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
@@ -548,7 +579,11 @@ public partial class AutopilotPanel : CanvasLayer
         if (viewport.X <= 0 || viewport.Y <= 0) return;
         var available = (viewport - new Vector2(24, 24)).Max(Vector2.One);
         // Reflow pages at normal window sizes. Scale only below the width of the action bar.
+#if SPIRE_AUTOPILOT_ANDROID
+        var scale = Math.Min(1.45f, Math.Min(available.X / 500f, available.Y / 480f));
+#else
         var scale = Math.Min(1f, Math.Min(available.X / 416f, available.Y / 364f));
+#endif
         body.Scale = Vector2.One * scale;
         body.Size = (available / scale).Min(new Vector2(612, 662)).Floor();
         var room = viewport - body.Size * scale;

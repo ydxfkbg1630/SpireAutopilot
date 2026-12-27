@@ -1,5 +1,7 @@
 <Project Sdk="Godot.NET.Sdk/4.5.1">
   <PropertyGroup>
+    <SpireWorkshopBuild Condition="'$(SpireAndroidBuild)' == 'true'">true</SpireWorkshopBuild>
+    <DefineConstants Condition="'$(SpireAndroidBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_ANDROID</DefineConstants>
     <TargetFramework>net9.0</TargetFramework>
     <LangVersion>13.0</LangVersion>
     <Nullable>enable</Nullable>

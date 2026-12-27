@@ -304,7 +304,7 @@ public sealed partial class ProviderClient : IDisposable
                     throw new FormatUnsupported(strict ? "json" : "plain");
                 if (hint == "format_unsupported") hint = null;
                 if (hint == "upstream_error" && status == 502 && IsRapidFlash(config, endpoint))
-                    throw new ProviderTransientException($"中转上游服务异常（HTTP {status}），请稍后重试或在 F8 测试连接。", status,
+                    throw new ProviderTransientException($"中转上游服务异常（HTTP {status}），请稍后重试或在「设置 → 模型」测试连接。", status,
                         response.Headers.RetryAfter?.Delta?.TotalSeconds) { IsUpstreamError = true };
                 if (hint == "upstream_error") hint = null;
                 if (hint != null) throw new ProviderConfigurationException(hint, status);

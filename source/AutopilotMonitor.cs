@@ -22,6 +22,9 @@ public partial class AutopilotMonitor : Control
     private readonly List<DecisionEntry> displayed = new();
     private bool dragging, moved, initialized, browsing, advisor, paused, showReasons = true;
     private int recentCount = 3, page;
+#if SPIRE_AUTOPILOT_ANDROID
+    private int touchIndex = -1;
+#endif
     private Vector2 dragOffset, pressPosition;
     private string? currentKey;
     private string motion = "idle", phase = "待命", details = "点我打开菜单", reason = "", metrics = "";
@@ -92,7 +95,15 @@ public partial class AutopilotMonitor : Control
         pager.Hide();
         rows.MinimumSizeChanged += QueueFit;
         popup.MinimumSizeChanged += QueueFit;
-        VisibilityChanged += () => { if (!IsVisibleInTree()) { dragging = false; CloseMenu(); } };
+        VisibilityChanged += () =>
+        {
+            if (IsVisibleInTree()) return;
+            dragging = false;
+#if SPIRE_AUTOPILOT_ANDROID
+            touchIndex = -1;
+#endif
+            CloseMenu();
+        };
         Hide();
     }
 
@@ -307,7 +318,11 @@ public partial class AutopilotMonitor : Control
     {
         if (!IsInsideTree()) return;
         Vector2 viewport = GetViewportRect().Size;
+#if SPIRE_AUTOPILOT_ANDROID
+        float speech = Mathf.Clamp(viewport.X * .28f, 364, 478);
+#else
         float speech = Mathf.Clamp(viewport.X * .265f, 338, 422);
+#endif
         float width = Mathf.Min(speech + portrait.CustomMinimumSize.X + 9, viewport.X - 16);
         pet.FitSpeech(viewport.Y);
         pet.Size = new Vector2(width, pet.GetCombinedMinimumSize().Y);
@@ -320,7 +335,11 @@ public partial class AutopilotMonitor : Control
         float chrome = Mathf.Max(100, popup.GetCombinedMinimumSize().Y - scroll.CustomMinimumSize.Y);
         float limit = Mathf.Clamp(room - chrome, 72, browsing ? 435 : 266);
         scroll.CustomMinimumSize = new(0, Mathf.Clamp(rows.GetCombinedMinimumSize().Y, 28, limit));
+#if SPIRE_AUTOPILOT_ANDROID
+        popup.Size = new(Mathf.Min(browsing ? 580 : 504, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
+#else
         popup.Size = new(Mathf.Min(browsing ? 510 : 420, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
+#endif
         float top = freeBelow >= popup.Size.Y || freeBelow >= freeAbove ? Position.Y + Size.Y + 6 : Position.Y - popup.Size.Y - 6;
         popup.Position = new Vector2(Mathf.Clamp(Position.X, 8, Math.Max(8, viewport.X - popup.Size.X - 8)),
             Mathf.Clamp(top, 8, Math.Max(8, viewport.Y - popup.Size.Y - 8))) - Position;
@@ -334,6 +353,30 @@ public partial class AutopilotMonitor : Control
     public override void _Input(InputEvent e)
     {
         if (!IsVisibleInTree()) return;
+#if SPIRE_AUTOPILOT_ANDROID
+        if (e is InputEventScreenTouch { Pressed: true } tap && popup.Visible
+            && !popup.GetGlobalRect().HasPoint(tap.Position) && !portrait.GetGlobalRect().HasPoint(tap.Position)) CloseMenu();
+        if (touchIndex >= 0)
+        {
+            if (e is InputEventScreenDrag drag && drag.Index == touchIndex)
+            {
+                moved |= pressPosition.DistanceSquaredTo(drag.Position) >= 144;
+                if (moved)
+                {
+                    CloseMenu();
+                    Position = ClampPosition(drag.Position - dragOffset);
+                }
+            }
+            else if (e is InputEventScreenTouch { Pressed: false } end && end.Index == touchIndex)
+            {
+                touchIndex = -1;
+                if (!end.Canceled && !moved && portrait.GetGlobalRect().HasPoint(end.Position)) ToggleMenu();
+            }
+            else return;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+#endif
         if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } click && popup.Visible
             && !popup.GetGlobalRect().HasPoint(click.Position) && !portrait.GetGlobalRect().HasPoint(click.Position)) CloseMenu();
         if (!dragging) return;
@@ -357,6 +400,19 @@ public partial class AutopilotMonitor : Control
 
     private void PortraitInput(InputEvent e)
     {
+#if SPIRE_AUTOPILOT_ANDROID
+        if (touchIndex >= 0) return;
+        if (e is InputEventScreenTouch { Pressed: true, Canceled: false } touch)
+        {
+            dragging = false;
+            touchIndex = touch.Index;
+            moved = false;
+            pressPosition = portrait.GlobalPosition + touch.Position;
+            dragOffset = pressPosition - GlobalPosition;
+            portrait.AcceptEvent();
+            return;
+        }
+#endif
         if (e is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press) return;
         dragging = true;
         moved = false;
@@ -395,6 +451,9 @@ public partial class AutopilotMonitor : Control
 
     private static Label TextLabel(string text, int size, Color color)
     {
+#if SPIRE_AUTOPILOT_ANDROID
+        size += 4;
+#endif
         var label = new Label { Text = text, MouseFilter = MouseFilterEnum.Ignore };
         label.AddThemeFontSizeOverride("font_size", size);
         label.AddThemeColorOverride("font_color", color);
@@ -413,7 +472,12 @@ public partial class AutopilotMonitor : Control
     private static Button SmallButton(string title, Action action)
     {
         var button = new Button { Text = title, MouseDefaultCursorShape = CursorShape.PointingHand, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+#if SPIRE_AUTOPILOT_ANDROID
+        button.CustomMinimumSize = new Vector2(140, 54);
+        button.AddThemeFontSizeOverride("font_size", 20);
+#else
         button.AddThemeFontSizeOverride("font_size", 15);
+#endif
         button.Pressed += action;
         return button;
     }

@@ -5,7 +5,12 @@ namespace SpireAutopilot;
 public partial class AutopilotPanel
 {
     private const float ChatMargin = 12;
+#if SPIRE_AUTOPILOT_ANDROID
+    private static readonly Vector2 ChatDefaultSize = new(480, 370);
+    private int chatFinger = -1;
+#else
     private static readonly Vector2 ChatDefaultSize = new(360, 300);
+#endif
     private static readonly Vector2 ChatMinimumSize = new(260, 210);
     private enum ChatPointerMode { None, Move, ResizeLeft, ResizeRight }
     private PanelContainer chatPanel = null!;
@@ -37,7 +42,7 @@ public partial class AutopilotPanel
         heading.MouseFilter = Control.MouseFilterEnum.Stop;
         heading.MouseDefaultCursorShape = Control.CursorShape.Move;
         heading.TooltipText = "拖动标题栏移动对话窗";
-        heading.GuiInput += BeginChatDrag;
+        heading.GuiInput += input => BeginChatPointer(input, heading, ChatPointerMode.Move);
         var clear = new Button { Text = "新对话" };
         clear.Pressed += () =>
         {
@@ -96,7 +101,7 @@ public partial class AutopilotPanel
         };
         FitComposer();
         GetViewport().SizeChanged += FitChat;
-        chatPanel.VisibilityChanged += () => { if (!chatPanel.IsVisibleInTree()) chatPointerMode = ChatPointerMode.None; };
+        chatPanel.VisibilityChanged += () => { if (!chatPanel.IsVisibleInTree()) EndChatPointer(); };
         chatPanel.Hide();
     }
 
@@ -107,7 +112,9 @@ public partial class AutopilotPanel
         chatPanel.MoveToFront();
         chatPanel.Show();
         RevealChat();
+#if !SPIRE_AUTOPILOT_ANDROID
         chatInput.GrabFocus();
+#endif
     }
 
     private void FitComposer()
@@ -138,7 +145,11 @@ public partial class AutopilotPanel
         var handle = new Control
         {
             Name = left ? "ChatResizeLeft" : "ChatResizeRight",
+#if SPIRE_AUTOPILOT_ANDROID
+            CustomMinimumSize = new Vector2(44, 44),
+#else
             CustomMinimumSize = new Vector2(19, 0),
+#endif
             MouseFilter = Control.MouseFilterEnum.Stop,
             MouseDefaultCursorShape = left ? Control.CursorShape.Bdiagsize : Control.CursorShape.Fdiagsize,
             TooltipText = "拖动调整窗口大小"
@@ -151,14 +162,7 @@ public partial class AutopilotPanel
             foreach (float length in new[] { 5f, 10f })
                 handle.DrawLine(new Vector2(edge, bottom - length), new Vector2(edge + inward * length, bottom), AutopilotTheme.Muted, 1.5f, true);
         };
-        handle.GuiInput += input =>
-        {
-            if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press) return;
-            chatPointerMode = left ? ChatPointerMode.ResizeLeft : ChatPointerMode.ResizeRight;
-            chatResizeStart = press.GlobalPosition;
-            chatResizeRect = new Rect2(chatPanel.Position, chatPanel.Size);
-            handle.AcceptEvent();
-        };
+        handle.GuiInput += input => BeginChatPointer(input, handle, left ? ChatPointerMode.ResizeLeft : ChatPointerMode.ResizeRight);
         composer.AddChild(handle);
     }
 
@@ -170,29 +174,68 @@ public partial class AutopilotPanel
             Mathf.Clamp(position.Y, ChatMargin, Mathf.Max(ChatMargin, viewport.Y - chatPanel.Size.Y - ChatMargin)));
     }
 
-    private void BeginChatDrag(InputEvent input)
+    private void BeginChatPointer(InputEvent input, Control handle, ChatPointerMode mode)
     {
-        if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press) return;
-        chatDragOffset = press.GlobalPosition - chatPanel.Position;
-        chatPointerMode = ChatPointerMode.Move;
-        GetViewport().SetInputAsHandled();
+        Vector2 pos;
+#if SPIRE_AUTOPILOT_ANDROID
+        if (chatFinger >= 0) return;
+        if (input is InputEventScreenTouch { Pressed: true, Canceled: false } touch)
+        {
+            chatFinger = touch.Index;
+            pos = handle.GetGlobalTransformWithCanvas() * touch.Position;
+        }
+        else
+#endif
+        if (input is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press)
+            pos = press.GlobalPosition;
+        else return;
+        chatDragOffset = pos - chatPanel.Position;
+        chatResizeStart = pos;
+        chatResizeRect = new Rect2(chatPanel.Position, chatPanel.Size);
+        chatPointerMode = mode;
+        handle.AcceptEvent();
+    }
+
+    private void EndChatPointer()
+    {
+#if SPIRE_AUTOPILOT_ANDROID
+        chatFinger = -1;
+#endif
+        chatPointerMode = ChatPointerMode.None;
     }
 
     public override void _Input(InputEvent input)
     {
         if (chatPointerMode == ChatPointerMode.None) return;
-        if (input is InputEventMouseMotion motion)
+        Vector2 pos;
+#if SPIRE_AUTOPILOT_ANDROID
+        if (chatFinger >= 0)
         {
-            if (chatPointerMode == ChatPointerMode.Move)
+            if (input is InputEventScreenTouch end && end.Index == chatFinger && (!end.Pressed || end.Canceled))
             {
-                chatPosition = ClampChatPosition(motion.Position - chatDragOffset);
-                chatPanel.Position = chatPosition.Value;
+                EndChatPointer();
+                GetViewport().SetInputAsHandled();
+                return;
             }
-            else ResizeChat(motion.Position);
+            if (input is not InputEventScreenDrag drag || drag.Index != chatFinger) return;
+            pos = drag.Position;
         }
+        else
+#endif
+        if (input is InputEventMouseMotion motion) pos = motion.Position;
         else if (input is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false })
-            chatPointerMode = ChatPointerMode.None;
+        {
+            EndChatPointer();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         else return;
+        if (chatPointerMode == ChatPointerMode.Move)
+        {
+            chatPosition = ClampChatPosition(pos - chatDragOffset);
+            chatPanel.Position = chatPosition.Value;
+        }
+        else ResizeChat(pos);
         GetViewport().SetInputAsHandled();
     }
 

@@ -21,7 +21,7 @@ public static class Entry
             AccessTools.Method(typeof(NGame), "_Ready"),
             postfix: new HarmonyMethod(typeof(Entry), nameof(Attach)));
         if (NGame.Instance is { } game) Attach(game);
-        GD.Print("[SpireAutopilot] Initialized. F8 settings; F9 start/pause.");
+        GD.Print("[SpireAutopilot] Android initialized. Tap the pet for controls.");
     }
 
     private static void Attach(NGame __instance)

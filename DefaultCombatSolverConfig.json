@@ -39,7 +39,7 @@
   "stopAtAcceptableBattleHpLoss": true,
   "performanceMigrationVersion": 251,
   "maxCombatSolveSeconds": 300,
-  "searchMaxDegreeOfParallelism": 16,
+  "searchMaxDegreeOfParallelism": null,
   "deploymentFastMode": "FollowGame",
   "deploymentInterActionDelaySeconds": null,
   "overlayPositionX": 39,

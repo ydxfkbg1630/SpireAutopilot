@@ -26,6 +26,9 @@ internal partial class LiveDeckDock : CanvasLayer
     private sealed record Slot(Control Hit, Control Face, Label Copies, string Key);
     private Slot? focused;
     private bool overClose, pressed, heldClose;
+#if SPIRE_AUTOPILOT_ANDROID
+    private int deckFinger = -1;
+#endif
     private Panel rail = null!, shade = null!;
     private Label heading = null!, total = null!;
     private Button close = null!;
@@ -332,6 +335,9 @@ internal partial class LiveDeckDock : CanvasLayer
 
     private void LeaveDock()
     {
+#if SPIRE_AUTOPILOT_ANDROID
+        deckFinger = -1;
+#endif
         pressed = heldClose = false;
         if (overClose) PaintClose(false);
         Focus(null);
@@ -341,7 +347,37 @@ internal partial class LiveDeckDock : CanvasLayer
     // Window input is already in the same coordinates as this canvas.
     public override void _Input(InputEvent input)
     {
-        if (!attached || !Visible || input is not InputEventMouse mouse) return;
+        if (!attached || !Visible) return;
+#if SPIRE_AUTOPILOT_ANDROID
+        if (input is InputEventScreenTouch touch)
+        {
+            if (touch.Pressed && !touch.Canceled)
+            {
+                if (!rail.GetGlobalRect().HasPoint(touch.Position)) return;
+                GetViewport().SetInputAsHandled();
+                if (deckFinger >= 0) return;
+                deckFinger = touch.Index;
+                heldClose = close.GetGlobalRect().HasPoint(touch.Position);
+                TouchAt(touch.Position);
+            }
+            else if (touch.Index == deckFinger)
+            {
+                bool collapseTouch = heldClose && !touch.Canceled && close.GetGlobalRect().HasPoint(touch.Position);
+                GetViewport().SetInputAsHandled();
+                LeaveDock();
+                if (collapseTouch) close.EmitSignal(BaseButton.SignalName.Pressed);
+            }
+            return;
+        }
+        if (input is InputEventScreenDrag drag && drag.Index == deckFinger)
+        {
+            TouchAt(drag.Position);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (deckFinger >= 0) return;
+#endif
+        if (input is not InputEventMouse mouse) return;
         var point = mouse.Position;
         bool inside = rail.GetGlobalRect().HasPoint(point);
         bool onClose = inside && close.GetGlobalRect().HasPoint(point);
@@ -368,6 +404,15 @@ internal partial class LiveDeckDock : CanvasLayer
         var local = point - rail.Position;
         Focus(slots.FirstOrDefault(slot => slot.Hit.GetRect().HasPoint(local)));
     }
+
+#if SPIRE_AUTOPILOT_ANDROID
+    private void TouchAt(Vector2 point)
+    {
+        PaintClose(heldClose && close.GetGlobalRect().HasPoint(point));
+        var local = point - rail.Position;
+        Focus(heldClose ? null : slots.FirstOrDefault(slot => slot.Hit.GetRect().HasPoint(local)));
+    }
+#endif
 
     private Slot MakeSlot(Stacked stack, int index)
     {
