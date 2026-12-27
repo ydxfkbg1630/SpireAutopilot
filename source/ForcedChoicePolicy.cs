@@ -8,26 +8,43 @@ internal static class ForcedChoicePolicy
         int Attrition = 0, int DrawPenalty = 0, int CardsPerTurn = 0, int CheapCards = 0, int DeckSize = 0);
     internal readonly record struct Card(string Id, string Type, int Cost = 0, int Stars = 0,
         int Damage = 0, int Block = 0, int Draw = 0, bool Basic = false, bool Upgraded = false,
-        bool Enhanced = false, bool Unplayable = false, bool Retain = false, int EndDamage = 0);
+        bool Enhanced = false, bool Unplayable = false, bool Retain = false, int EndDamage = 0,
+        bool Sly = false, uint Instance = 0, bool Reserved = false);
     internal readonly record struct Rating(int Score, string Reason);
 
     internal static bool IsCurse(string id) => id is "DISINTEGRATION" or "MIND_ROT" or "SLOTH" or "WASTE_AWAY" or "AMNESIA";
+    internal static bool LosesCard(string? prompt) =>
+        prompt is "TO_EXHAUST" or "TO_DISCARD" or "TO_TRANSFORM" or "TO_REMOVE" or "TO_ABSORB";
+
+    // Instance comes from the game's combat card database. It survives drawing, reordering and
+    // rebuilding the UI. A holder ID or an API ID allocated during enumeration encodes slot order.
+    internal static (int Index, Rating Rating) Best(IReadOnlyList<Card> cards, Situation state, string? prompt, bool curses)
+        => cards.Select((card, index) => (Index: index, Rating: Rate(card, state, prompt, curses)))
+            .OrderByDescending(r => r.Rating.Score)
+            .ThenBy(r => cards[r.Index].Id, StringComparer.Ordinal)
+            .ThenBy(r => cards[r.Index].Instance)
+            .First();
 
     internal static Rating Rate(Card card, Situation state, string? prompt, bool curses)
     {
         if (curses) return CurseCost(card, state);
         bool exhaust = prompt == "TO_EXHAUST";
         bool discard = prompt == "TO_DISCARD";
-        bool lose = exhaust || discard || prompt is "TO_TRANSFORM" or "TO_REMOVE" or "TO_ABSORB";
-        bool junk = card.Type is "Status" or "Curse";
+        bool lose = LosesCard(prompt);
+        bool junk = card.Type is "Status" or "Curse" or "Quest";
+        if (lose && card.Reserved) return new(-1000, "保留后续计划要打出的手牌。");
+        if (discard && card.Sly)
+            return new(100 + Math.Min(card.Draw, 5) + Math.Min(card.Block, state.Incoming)
+                + (card.Damage >= state.EnemyHp && state.EnemyHp > 0 ? 50 : 0),
+                "这张牌能在弃置时自动打出，节省本回合资源。");
         bool affordable = card.Cost <= state.Energy && card.Stars <= state.Stars && !card.Unplayable;
         bool lethal = affordable && state.EnemyHp > 0 && card.Damage >= state.EnemyHp;
         int block = Math.Min(state.Incoming, card.Block);
         int utility = card.Type switch { "Power" => 14, "Attack" => 4, _ => 5 };
         utility += (card.Basic ? -3 : 2) + (card.Upgraded ? 5 : 0) + (card.Enhanced ? 6 : 0)
             + (card.Retain ? 3 : 0) + 4 * Math.Min(4, card.Draw);
-        if (junk) utility = -60;
-        else if (card.Unplayable) utility = -30;
+        if (junk) utility = card.Id is "BURN" or "DECAY" or "REGRET" or "DOUBT" or "SHAME" ? -80 : -60;
+        else if (card.Unplayable) utility = exhaust && card.Sly ? utility + 10 : -30;
         else if (!affordable) utility = discard ? -15 : utility - 4;
         else
         {
@@ -37,7 +54,7 @@ internal static class ForcedChoicePolicy
         }
         if (lose)
         {
-            string why = junk ? "优先清掉状态或诅咒，保留可用牌。"
+            string why = junk ? "优先处理负面牌，保留可用牌。"
                 : card.Unplayable ? "这张牌当前受限，优先保留能打出的牌。"
                 : discard && !affordable ? "这张牌当前费用较高，保留可立即打出的牌。"
                 : card.Block > 0 && state.Incoming == 0 ? "本回合格挡已够，优先保留输出和过牌。"

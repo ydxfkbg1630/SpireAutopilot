@@ -106,8 +106,10 @@ internal sealed partial class SpireAdvisorBridge
                         api.Source.GetValue(action) is not { } source || api.Verb.GetValue(action)?.ToString() is not { } verb)
                         return null;
                     int aux = verb == "CrystalClick" ? (int)Field(action.GetType(), "Aux").GetValue(action)! : 0;
+                    object? selection = kind == "CardSelect" && verb == "SelectCard"
+                        ? scan.GetType().GetField("Selection", Members)?.GetValue(scan) : null;
                     var target = GameAdapter.AdvisorAction(frame, screen, kind, verb, api.RefObject.GetValue(source),
-                        (int)api.RefIndex.GetValue(source)!, aux);
+                        (int)api.RefIndex.GetValue(source)!, aux, selection);
                     return target == null ? null : new ModelDecision(target.Id, "");
                 }
                 if (api.ScanState.GetValue(scan)?.ToString() == "Auto")

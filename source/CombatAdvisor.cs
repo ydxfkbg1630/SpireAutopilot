@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -20,6 +21,9 @@ internal sealed class CombatAdvisor : IDisposable
     private readonly MethodInfo request;
     private readonly MethodInfo cancel;
     private readonly MethodInfo capture;
+    private readonly MethodInfo? advanceAdvice;
+    private readonly PropertyInfo? pendingChoice;
+    private readonly Func<CardModel, string>? choiceKey;
     private readonly MethodInfo renderAction;
     private readonly object manualReason;
     private readonly ActionExecutor executor;
@@ -37,6 +41,7 @@ internal sealed class CombatAdvisor : IDisposable
     public long Revision { get; private set; }
     public SolverProgressView Progress { get; private set; } = new("waiting", "等待出牌阶段");
     internal static bool AutomaticDeploymentAllowed { get; set; }
+    internal static Action<double>? SetPlayInterval { get; private set; }
     internal static bool AdvisoryDeploymentAllowed { get; set; }
     internal static bool ModelOpeningEnabled { get; set; }
     internal static Action<Action> SubmitModelOpening { get; private set; } = submit => submit();
@@ -48,6 +53,7 @@ internal sealed class CombatAdvisor : IDisposable
 
     internal static void InstallGuards(Harmony patcher, Type controller)
     {
+        SetPlayInterval = controller.GetProperty("PilotActionIntervalSeconds", Static)?.SetMethod?.CreateDelegate<Action<double>>();
         SubmitModelOpening = controller.Assembly.GetType("CombatSolver.CombatReplayRecording")
             ?.GetMethod("SubmitPilotOpening", Static, [typeof(Action)])?.CreateDelegate<Action<Action>>()
             ?? (submit => submit());
@@ -85,6 +91,10 @@ internal sealed class CombatAdvisor : IDisposable
         request = controller.GetMethod("RequestSearch", Static)!;
         cancel = controller.GetMethod("CancelSearch", Static)!;
         capture = assembly.GetType("CombatSolver.LiveCombatStamp", true)!.GetMethod("Capture", Static)!;
+        advanceAdvice = controller.GetMethod("TryAdvanceAdvice", Static);
+        pendingChoice = controller.GetProperty("PendingAdviceChoice", Static);
+        choiceKey = assembly.GetType("CombatSolver.CardChoiceSupport")?.GetMethod("ChoiceCardKey", Static)
+            ?.CreateDelegate<Func<CardModel, string>>();
         renderAction = assembly.GetType("CombatSolver.SolverOverlaySnapshot", true)!.GetMethod("CaptureAction", Static)!;
         manualReason = Enum.Parse(request.GetParameters()[2].ParameterType, "Manual");
         executor = RunManager.Instance.ActionExecutor;
@@ -137,7 +147,8 @@ internal sealed class CombatAdvisor : IDisposable
             Progress = new("waiting", "等待玩家出牌阶段");
             return;
         }
-        if (executor.CurrentlyRunningAction != null || CombatManager.Instance.PlayerActionsDisabled
+        if (executor.CurrentlyRunningAction != null || CombatManager.Instance.PlayerActionsDisabled ||
+            !RunManager.Instance.ActionQueueSet.IsEmpty
             || !executor.FinishedExecutingActions().IsCompleted)
         {
             // A card with a pending choice can keep the native action alive until the
@@ -158,12 +169,18 @@ internal sealed class CombatAdvisor : IDisposable
                 Progress = new("waiting", "求解器读取当前局面时遇到问题", Detail: ex.InnerException?.Message);
                 return;
             }
-            if (!Equals(liveStamp, next))
+            if (turn != player.TurnNumber || !Equals(liveStamp, next))
             {
+                // The solver validates the observed native inputs and simulated
+                // post-action state before publishing the remaining steps.
+                if (advanceAdvice != null && (shownResult != null || turn != player.TurnNumber))
+                    advanceAdvice.Invoke(null, [state, next]);
                 liveStamp = next;
                 issued = false;
                 shownResult = null;
                 recommendation = null;
+                Hint = null;
+                NextAction = null;
             }
             turn = player.TurnNumber;
             stateDirty = false;
@@ -203,6 +220,43 @@ internal sealed class CombatAdvisor : IDisposable
     }
 
     internal CombatHint? Hint { get; private set; }
+    internal string? NextAction { get; private set; }
+
+    internal ApiCombatOption? PlannedChoice(ApiCombatFrame frame)
+    {
+        if (choiceKey == null || pendingChoice?.GetValue(null) is not { } plan ||
+            Property(plan, "Cards") is not IEnumerable planned) return null;
+        var cards = planned.Cast<object>().ToArray();
+        if (cards.Length < frame.MinSelect || cards.Length > frame.MaxSelect || frame.Selected > cards.Length) return null;
+        if (frame.Selected == cards.Length)
+            return frame.Options.FirstOrDefault(o => o.Legal.Kind == "confirm")
+                ?? frame.Options.FirstOrDefault(o => o.Legal.Kind == "alternative");
+        // The hand omits selected cards, while grid selectors keep them visible.
+        // Use the actual selected instances to account for picks in another order.
+        var options = frame.Options.Where(o => o.Legal.Kind == "select_card" && o.Hint?.Card != null).ToArray();
+        var remaining = cards.ToList();
+        foreach (var selected in frame.SelectedCards)
+        {
+            int i = remaining.FindIndex(t => Matches(selected, t));
+            if (i < 0) return null;
+            remaining.RemoveAt(i);
+        }
+        if (remaining.Count == 0 || frame.Selected != frame.SelectedCards.Count) return null;
+        object token = remaining[0];
+        var matches = options.Where(o => !o.Selected && Matches(o.Hint!.Card!, token)).ToArray();
+        return matches.ElementAtOrDefault((int)Property(token, "OptionOccurrence")!) ?? matches.FirstOrDefault();
+
+        bool Matches(CardModel card, object item) =>
+            card.Id.Entry == (string)Property(item, "CardId")! && card.CurrentUpgradeLevel == (int)Property(item, "UpgradeLevel")! &&
+            (Property(item, "StateKey") is not string { Length: > 0 } key || ReadCardKey(card) == key);
+    }
+
+    private string? ReadCardKey(CardModel card)
+    {
+        // Modded card effects can require a different pile or an active play context.
+        try { return choiceKey?.Invoke(card); }
+        catch (Exception) { return null; }
+    }
 
     private SolverProgressView DescribeTurn(object result, CombatState state)
     {
@@ -212,18 +266,22 @@ internal sealed class CombatAdvisor : IDisposable
             (Property(a, "IsExecutable") is true || Property(a, "Kind")?.ToString() == "EndTurn")).ToArray();
         UsesPotion = steps.Any(a => Property(a, "Kind")?.ToString() == "UsePotion");
         Hint = null;
+        NextAction = null;
         if (steps.Length == 0) return new("waiting", "等待玩家行动");
         var first = steps[0];
         var target = Property(first, "TargetCombatId") is uint id ? state.GetCreature(id) : null;
         if (Property(first, "Kind")?.ToString() == "UsePotion")
             Hint = new(target, PotionSlot: (int?)Property(first, "PotionSlot"));
-        else if (Property(first, "CardId") is string cardId)
+        else if (Property(first, "CardId") is string { Length: > 0 } cardId)
         {
-            var hand = GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Hand.Cards;
-            var card = hand?.Where(c => c.Id.Entry == cardId).ElementAtOrDefault((int)Property(first,"CardOccurrence")!);
+            var copies = GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Hand.Cards.Where(c => c.Id.Entry == cardId);
+            var card = choiceKey != null && Property(first, "CardStateKey") is string { Length: > 0 } key
+                ? copies?.Where(c => ReadCardKey(c) == key).ElementAtOrDefault((int)Property(first, "CardStateOccurrence")!)
+                : copies?.ElementAtOrDefault((int)Property(first, "CardOccurrence")!);
             Hint = new(target, card);
         }
         var labels = steps.Select(DescribeAction).ToArray();
+        NextAction = labels[0];
         return new("advice", "战斗建议", CurrentAction: string.Join(" → ", labels));
     }
 

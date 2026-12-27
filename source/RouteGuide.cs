@@ -21,6 +21,23 @@ internal static class RouteGuide
     private static (int,int) At(JsonObject node) => (node["row"]!.GetValue<int>(), node["column"]!.GetValue<int>());
     private static string Show(int[] bin) => bin[1] == 0 ? "样本空缺" : $"{100d * bin[0] / bin[1]:0.#}%({bin[0]}/{bin[1]})";
 
+    internal static Func<string, double> PreviewPreference(string role, bool dread, int act, double life, int gold)
+    {
+        var policy = (dread ? Policies.Value.GetValueOrDefault(role + "_DREAD") : null)
+            ?? Policies.Value.GetValueOrDefault(role);
+        if (act is < 0 or > 2) policy = null;
+        static double Rate(int[]? bin, double fallback) => bin is [var chosen, > 0] ? (double)chosen / bin[1] : fallback;
+        var elite = policy?.elite[act][life switch { < .4 => 0, < .6 => 1, < .8 => 2, _ => 3 }];
+        var shop = policy?.shop[gold switch { < 100 => 0, < 180 => 1, < 280 => 2, _ => 3 }];
+        return type => type switch
+        {
+            "Elite" => Rate(elite, life),
+            "Shop" => Rate(shop, Math.Clamp(gold / 350d, .15, .85)),
+            "RestSite" when life < .4 => 1,
+            _ => policy?.preferences.GetValueOrDefault(type)?[act] ?? .5
+        };
+    }
+
     internal static string Describe(string key, JsonNode state)
     {
         const string advice = "按 actMap 从每个合法入口比较通往首领的完整路径。入口汇总的各项最优值可能分属不同岔路，按实际连线核对补给顺序。"

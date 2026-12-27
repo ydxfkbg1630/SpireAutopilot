@@ -44,7 +44,10 @@ public partial class AutopilotHost
         }
         // Wait for the complete set of holders, including ones laid out a frame later.
         if (clock < forcedReadyAt || forcedSubmission != null || config.AdvisorMode && forcedProgress != null) return true;
-        if (GameAdapter.RecommendForcedChoice(frame) is not { } pick)
+        var planned = solver && config.AdvisorMode ? combat.PlannedChoice(frame) : null;
+        var advice = planned == null ? GameAdapter.RecommendForcedChoice(frame)
+            : (Option: planned, Reason: "按本回合求解方案选择。");
+        if (advice is not { } pick)
         {
             ClearForcedChoice();
             return false;
@@ -78,7 +81,7 @@ public partial class AutopilotHost
         }
         forcedProgress = new(config.AdvisorMode ? "advice" : "deployment", phase,
             CurrentAction: label, Detail: config.ShowDecisionReasons ? pick.Reason : null);
-        AddEntry("本地", phase, label, pick.Reason, config.AdvisorMode ? "建议" : "已提交");
+        AddEntry(planned != null ? "求解器" : "本地", phase, label, pick.Reason, config.AdvisorMode ? "建议" : "已提交");
         string candidates = string.Join(",", frame.Options.Select(o => o.Hint?.Card?.Id.Entry ?? o.Legal.Kind));
         Record($"战斗选牌 · {(config.AdvisorMode ? "建议" : "执行")} · {phase} [{candidates}] → {label} · {pick.Reason}");
         return true;

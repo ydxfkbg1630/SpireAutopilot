@@ -80,6 +80,12 @@ public sealed class RoutePlanner
             && nodes.GetValueOrDefault(current)?["type"]?.ToString() == "Ancient") saved = null;
         if (saved?.Key != key || saved.MapHash != mapHash)
         { Require("首次进入本幕或地图连接发生变化", frame); return; }
+        if (saved.IsPreview)
+        {
+            // The previous forecast remains visible while the local policy reads this floor.
+            Require("根据当前局面重新选择下一站", frame);
+            return;
+        }
         int index = current == null ? -1 : Array.FindIndex(saved.Route, p => p == current);
         Remaining = index < 0 ? saved.Route : saved.Route.Skip(index + 1).ToArray();
         if (Remaining.Count == 0 || FindTravel(frame, Remaining[0]) == null)
@@ -108,7 +114,50 @@ public sealed class RoutePlanner
     public LegalAction? PlannedTravel(DecisionFrame frame)
         => frame.Scene != "NMapScreen" || PlanningRequired ? null
             : ancientEntry != null ? frame.Actions.FirstOrDefault(a => a == ancientEntry)
-            : Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
+            : saved is { IsPreview: false } && Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
+
+    // SpireAdvisor ranks today's legal moves. Only its chosen first step is authoritative.
+    internal bool PreviewTravel(DecisionFrame frame, LegalAction action, Func<string, double> preference)
+    {
+        if (frame.Scene != "NMapScreen" || ancientEntry != null || action.Kind != "travel" ||
+            !PlanningRequired || ReadStep(JsonSerializer.SerializeToNode(action.Details)) is not { } first ||
+            !frame.Actions.Any(a => a.Id == action.Id && a.Kind == "travel" &&
+                ReadStep(JsonSerializer.SerializeToNode(a.Details)) == first)) return false;
+        var path = Forecast(nodes.Select(pair => (pair.Key, pair.Value["type"]?.ToString() ?? "",
+            (pair.Value["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().ToArray() ?? [])),
+            [first], preference);
+        if (path.Length == 0) return false;
+        ValidatePath(frame, path, nodes);
+        saved = new SavedRoute(key, mapHash, path, "后续为预计路线，到达岔路时重新评估。", hp) { IsPreview = true };
+        Remaining = path;
+        Summary = Format(path, saved.Reason);
+        try { SaveRoute(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { System.Diagnostics.Trace.TraceWarning("路线预览保留在本局内：" + ex.GetType().Name); }
+        return true;
+    }
+
+    // Work backwards through the native map. Each suffix is evaluated once, including a second boss.
+    internal static RouteStep[] Forecast(IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> graph,
+        IEnumerable<RouteStep> starts, Func<string, double> preference)
+    {
+        var rows = graph.OrderByDescending(n => n.Step.Row).ToArray();
+        if (rows.Length == 0) return [];
+        var best = new Dictionary<RouteStep, (double Score, RouteStep? Next)>();
+        RouteStep? Pick(IEnumerable<RouteStep> options) => options.Where(best.ContainsKey)
+            .OrderByDescending(p => best[p].Score).ThenBy(p => p.Column).FirstOrDefault();
+        foreach (var node in rows)
+        {
+            var next = Pick(node.Children.Where(p => p.Row > node.Step.Row));
+            if (next == null && (node.Children.Length > 0 ||
+                node.Step.Row != rows[0].Step.Row && !node.Type.Contains("Boss", StringComparison.OrdinalIgnoreCase))) continue;
+            // Nearer choices matter most because the live deck and resources change after each room.
+            best[node.Step] = (preference(node.Type) + (next == null ? 0 : .85 * best[next].Score), next);
+        }
+        var path = new List<RouteStep>();
+        for (var at = Pick(starts); at != null; at = best[at].Next) path.Add(at);
+        return path.ToArray();
+    }
 
     public void Accept(DecisionFrame frame, ModelDecision decision)
     {
@@ -283,6 +332,7 @@ public sealed class RoutePlanner
     private static string Hash(string input) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     public sealed record SavedRoute(string Key, string MapHash, RouteStep[] Route, string Reason, int PlannedHp)
     {
+        public bool IsPreview { get; init; }
         public int PeakHp { get; init; } = PlannedHp;
     }
 }

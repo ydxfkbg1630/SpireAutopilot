@@ -14,7 +14,7 @@ var safe = new Situation(Hp: 48, Incoming: 0, Energy: 3, Stars: 2, EnemyHp: 30);
 var threat = safe with { Incoming = 15, Hp = 12 };
 
 Card Exhaust(Situation situation, params Card[] cards) =>
-    cards.MaxBy(c => Rate(c, situation, "TO_EXHAUST", false).Score);
+    cards[Best(cards, situation, "TO_EXHAUST", false).Index];
 
 Check(Exhaust(safe, defend, burn, strike) == burn, "Exhaust the middle curse before useful cards");
 Check(Exhaust(safe, strike, defend, burn) == burn, "Same cards after reordering");
@@ -25,6 +25,39 @@ Check(Exhaust(threat with { EnemyHp = 5 }, strike, defend) == defend, "Keep leth
 Check(Exhaust(safe, strike with { Upgraded = true }, strike) == strike, "Protect the upgraded copy");
 Check(Rate(defend, threat, "TO_UPGRADE", false).Score > Rate(strike, threat, "TO_UPGRADE", false).Score,
     "Upgrade and exhaust have different priorities");
+
+var reflex = new Card("REFLEX", "Skill", Draw: 2, Unplayable: true, Sly: true);
+var duplicate = defend with { Instance = 42 };
+var keep = defend with { Instance = 9, Reserved = true };
+var enchant = defend with { Enhanced = true, Instance = 17 };
+var damage = new Card("HEAVY_BLADE", "Attack", 2, Damage: 14);
+void MoveAcrossHand(Card expected, string prompt, Situation state, params Card[] rest)
+{
+    for (int i = 0; i <= rest.Length; i++)
+    {
+        var cards = rest.ToList();
+        cards.Insert(i, expected);
+        var picked = Best(cards, state, prompt, false);
+        Check(picked.Index == i, $"{prompt}: {expected.Id} moved to {i} but selected {cards[picked.Index].Id}");
+    }
+}
+MoveAcrossHand(burn, "TO_DISCARD", safe, strike, defend, enchant, damage);
+MoveAcrossHand(reflex, "TO_DISCARD", threat, strike, defend, burn, enchant);
+MoveAcrossHand(duplicate, "TO_EXHAUST", safe, reflex, keep, enchant, strike);
+MoveAcrossHand(duplicate, "TO_DISCARD", threat, keep, enchant);
+MoveAcrossHand(duplicate, "TO_DISCARD", threat, defend with { Instance = 150 }, defend with { Instance = 92 });
+MoveAcrossHand(strike, "TO_DISCARD", threat, defend, damage, enchant);
+MoveAcrossHand(damage, "TO_DISCARD", threat with { Energy = 1 }, defend, strike, enchant);
+MoveAcrossHand(defend, "TO_DISCARD", safe, damage, strike, enchant);
+MoveAcrossHand(defend, "TO_EXHAUST", threat with { EnemyHp = 5 }, strike, enchant);
+var remaining = new List<Card> { keep, burn, strike, duplicate, reflex, enchant };
+foreach (var expected in new[] { reflex, burn, duplicate })
+{
+    int i = Best(remaining, safe, "TO_DISCARD", false).Index;
+    Check(remaining[i] == expected, $"Multi-discard after hand relayout: {expected.Id}");
+    remaining.RemoveAt(i);
+    remaining.Reverse();
+}
 
 Card Curse(Situation situation, int perTurn, string other)
 {

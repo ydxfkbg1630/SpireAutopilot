@@ -26,19 +26,22 @@ public partial class AutopilotPanel
 
     private void InitializeChat()
     {
-        chatPanel = new PanelContainer { Theme = AutopilotTheme.Create(), MouseFilter = Control.MouseFilterEnum.Stop };
+        chatPanel = new PanelContainer { Name = "ChatWindow", Theme = AutopilotTheme.Create(), MouseFilter = Control.MouseFilterEnum.Stop };
         chatPanel.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(16));
         AddChild(chatPanel);
         var content = new VBoxContainer();
         content.AddThemeConstantOverride("separation", 7);
         chatPanel.AddChild(content);
         var heading = Row(content, "领航对话");
+        heading.GetChild<Label>(0).AddThemeFontOverride("font", AutopilotTheme.BoldFont);
+        heading.GetChild<Label>(0).AddThemeColorOverride("font_color", AutopilotTheme.Model);
         heading.Name = "ChatDragHandle";
         heading.MouseFilter = Control.MouseFilterEnum.Stop;
         heading.MouseDefaultCursorShape = Control.CursorShape.Move;
         heading.TooltipText = "拖动标题栏移动对话窗";
         heading.GuiInput += BeginChatDrag;
         var clear = new Button { Text = "新对话" };
+        AutopilotTheme.GhostButton(clear);
         clear.Pressed += () =>
         {
             ClearChat();
@@ -46,6 +49,7 @@ public partial class AutopilotPanel
         };
         heading.AddChild(clear);
         var close = new Button { Text = "收起" };
+        AutopilotTheme.GhostButton(close);
         close.Pressed += chatPanel.Hide;
         heading.AddChild(close);
         chatScroll = new ScrollContainer
@@ -57,7 +61,7 @@ public partial class AutopilotPanel
         chatMessages = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         chatMessages.AddThemeConstantOverride("separation", 11);
         chatScroll.AddChild(chatMessages);
-        chatStatus = Wrap("可以询问当前局面或上一条建议。");
+        chatStatus = Wrap("");
         chatStatus.AddThemeFontSizeOverride("font_size", 14);
         chatStatus.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         content.AddChild(chatStatus);
@@ -66,7 +70,7 @@ public partial class AutopilotPanel
         AddChatResizeHandle(composer, true);
         chatInput = new TextEdit
         {
-            PlaceholderText = "问问领航…",
+            PlaceholderText = "问问当前局面…",
             TooltipText = "Enter 发送，Shift + Enter 换行",
             WrapMode = TextEdit.LineWrappingMode.Boundary,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
@@ -77,6 +81,7 @@ public partial class AutopilotPanel
         chatInput.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
         composer.AddChild(chatInput);
         chatSend = new Button { Text = "发送" };
+        AutopilotTheme.Primary(chatSend);
         composer.AddChild(chatSend);
         AddChatResizeHandle(composer, false);
         chatSend.Pressed += () => _ = SendChatAsync();
@@ -102,12 +107,7 @@ public partial class AutopilotPanel
 
     private void ToggleChat()
     {
-        if (chatPanel.Visible) { chatPanel.Hide(); return; }
-        FitChat();
-        chatPanel.MoveToFront();
-        chatPanel.Show();
-        RevealChat();
-        chatInput.GrabFocus();
+        ShowSurface(chatPanel.Visible ? null : chatPanel);
     }
 
     private void FitComposer()
@@ -180,6 +180,7 @@ public partial class AutopilotPanel
 
     public override void _Input(InputEvent input)
     {
+        if (HandleWindowDrag(input)) return;
         if (chatPointerMode == ChatPointerMode.None) return;
         if (input is InputEventMouseMotion motion)
         {
@@ -215,28 +216,33 @@ public partial class AutopilotPanel
     {
         unreadChat = null;
         foreach (var child in chatMessages.GetChildren()) { chatMessages.RemoveChild(child); child.QueueFree(); }
-        chatStatus.Text = "可以询问当前局面或上一条建议。";
+        chatStatus.Text = "";
     }
 
     private void AppendChat(string speaker, string text, Color color)
     {
         var message = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        message.AddThemeConstantOverride("separation", 2);
-        var name = new Label { Text = speaker };
+        message.AddThemeConstantOverride("separation", 3);
+        var name = new Label { Text = speaker, Visible = speaker != "你" };
         name.AddThemeFontSizeOverride("font_size", 14);
         name.AddThemeColorOverride("font_color", color);
         message.AddChild(name);
         var body = Wrap(text);
         body.AddThemeConstantOverride("line_spacing", 4);
         message.AddChild(body);
-        chatMessages.AddChild(message);
+        bool user = speaker == "你";
+        var tile = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        tile.AddThemeStyleboxOverride("panel", AutopilotTheme.ChatBubble(user, color));
+        tile.AddChild(message);
+        if (user) body.HorizontalAlignment = HorizontalAlignment.Right;
+        chatMessages.AddChild(tile);
         if (chatMessages.GetChildCount() > 24)
         {
             var oldest = chatMessages.GetChild(0);
             chatMessages.RemoveChild(oldest);
             oldest.QueueFree();
         }
-        unreadChat = message;
+        unreadChat = tile;
         RevealChat();
     }
 
@@ -262,12 +268,12 @@ public partial class AutopilotPanel
         chatInput.Clear();
         chatSend.Disabled = true;
         chatStatus.Text = "模型正在回答…";
-        AppendChat("你", question, AutopilotTheme.Model);
+        AppendChat("你", question, AutopilotTheme.Gold);
         try
         {
             var reply = await ask(question);
             if (!IsInsideTree() || reply.Text.Length == 0) return;
-            AppendChat(reply.IsError ? "对话提示" : "领航", reply.Text, AutopilotTheme.Amber);
+            AppendChat(reply.IsError ? "对话提示" : "领航", reply.Text, reply.IsError ? AutopilotTheme.Amber : AutopilotTheme.Model);
             chatStatus.Text = "";
         }
         finally { if (IsInsideTree()) chatSend.Disabled = false; }

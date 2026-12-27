@@ -24,6 +24,20 @@ internal static class ClaudeCodeTransport
             JsonSerializer.Serialize(messages));
     }
 
+    internal static void ConfigureThinking(IDictionary<string, string?> environment, bool? enabled, string scene)
+    {
+        environment.Remove("MAX_THINKING_TOKENS");
+        environment.Remove("CLAUDE_CODE_EFFORT_LEVEL");
+        if (enabled == false || scene == "AdvisorExplanation")
+        {
+            // Disable extended thinking where supported. Adaptive-only models honor effort instead.
+            environment["MAX_THINKING_TOKENS"] = "0";
+            environment["CLAUDE_CODE_EFFORT_LEVEL"] = "low";
+        }
+        else if (scene == "RunReflection") environment["CLAUDE_CODE_EFFORT_LEVEL"] = "low";
+        else if (enabled == true) environment["CLAUDE_CODE_EFFORT_LEVEL"] = "high";
+    }
+
     internal static async Task<HttpResponseMessage> SendAsync(Uri endpoint, AutopilotConfig config,
         Dictionary<string, object?> request, string scene, CancellationToken ct)
     {
@@ -59,12 +73,8 @@ internal static class ClaudeCodeTransport
         start.Environment["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1";
         start.Environment["DISABLE_AUTOUPDATER"] = "1";
         start.Environment["CLAUDE_CODE_MAX_RETRIES"] = "0";
-        bool reflection = scene == "RunReflection";
-        start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = reflection ? "4096" : "1536";
-        if (reflection)
-            start.Environment["CLAUDE_CODE_EFFORT_LEVEL"] = "low";
-        else if (config.ThinkingEnabled is { } thinking)
-            start.Environment["CLAUDE_CODE_EFFORT_LEVEL"] = thinking ? "high" : "low";
+        start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = scene == "RunReflection" ? "4096" : "1536";
+        ConfigureThinking(start.Environment, config.ThinkingEnabled, scene);
 
         using var process = new Process { StartInfo = start };
         try { process.Start(); }

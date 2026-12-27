@@ -84,7 +84,7 @@ internal static class SolverSettingsProbe
                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             category.Select(0); category.EmitSignal(OptionButton.SignalName.ItemSelected, 0L);
-            var filter = Walk(panel).OfType<LineEdit>().First(f => f.PlaceholderText == "搜索名称或字段");
+            var filter = Walk(panel).OfType<LineEdit>().First(f => f.Name == "SolverSearch");
             filter.Text = "SearchBeamWidth"; filter.EmitSignal(LineEdit.SignalName.TextChanged, filter.Text);
             Check(Walk(panel).OfType<SpinBox>().Count() == 1, "search_filter_targets_parameter");
             var input = Walk(panel).OfType<SpinBox>().Single();

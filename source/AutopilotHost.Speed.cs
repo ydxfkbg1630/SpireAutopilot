@@ -21,7 +21,8 @@ public partial class AutopilotHost
         if (!enabled || exiting || speed == 1 || config.AdvisorMode || !config.AutoCombat ||
             GetTree().Paused || !game.RunActive || !game.InCombat || CombatManager.Instance.IsPaused ||
             RunManager.Instance is not { IsChangingRooms: false, IsPaused: false, NetService.Type: NetGameType.Singleplayer } run ||
-            run.DebugOnlyGetState() is not { Players.Count: 1 })
+            run.IsGameOver || run.HasRunEnded || run.DebugOnlyGetState() is not { Players.Count: 1 } state ||
+            !state.Players[0].Creature.IsAlive)
         {
             ReleaseCombatSpeed();
             return;

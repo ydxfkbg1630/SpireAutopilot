@@ -50,6 +50,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         };
     }
     private CombatSubmission? awaitingEcho;
+    private CombatSubmission? advisedPlay;
+    private (string Key, int Selected, string? CardId)? advisedPick;
+    private string? promptMarker;
     private (string Key, int Selection, string Id, long SentAt)? choiceSubmitted;
     private ApiCombatFrame? requestCombat;
     private int localPlays;
@@ -134,8 +137,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (config.AdvisorMode)
             {
                 AbandonPlan();
-                if (coop) localRemainder = true;
-                else Hold("你的行动已记录，下回合继续建议。");
+                localRemainder = true;
             }
             else if (!localPlan) Replan("玩家已改变本回合局面。");
         }
@@ -174,8 +176,8 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         var frame = game.CaptureApiCombatFrame();
         if (frame == null)
         {
-            if (coop) Hint = null;
-            if (coop || pending == null && plan == null) Progress = new("waiting", "等待出牌或选牌阶段");
+            if (coop || config.AdvisorMode) Hint = null;
+            if (coop || config.AdvisorMode || pending == null && plan == null) Progress = new("waiting", "等待出牌或选牌阶段");
             return;
         }
         if (coop && frame.ChoiceKey == null && submittedActions.Count > 0) return;
@@ -196,10 +198,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (plan == null)
         {
-            if (!config.AdvisorMode && config.LocalMechanicalActions && frame.Options.Count == 1
-                && frame.Options[0].Legal.Kind == "end_turn")
+            if (!config.AdvisorMode && config.LocalMechanicalActions && MechanicalAction(frame) is { } mechanical)
             {
-                Dispatch(frame.Options[0]);
+                Dispatch(mechanical, frame);
                 return;
             }
             StartRequest(config, frame);
@@ -207,16 +208,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (config.AdvisorMode)
         {
-            if (coop)
-            {
-                var first = MatchStep(frame, plan.Steps[0]);
-                if (first == null) TickLocal(frame, true, false);
-                else
-                {
-                    Hint = first.Hint;
-                    Progress = new("advice", "联机回合建议", CurrentAction: first.Legal.Label, Detail: plan.Reason);
-                }
-            }
+            Advance(frame, advisor: true);
             return;
         }
         if (!validated)
@@ -245,7 +237,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         startingHand.Clear();
         foreach (string id in game.ApiCombatHandIds(frame)) startingHand.Add(id);
         cancellation = new CancellationTokenSource();
-        pending = provider.DecideAsync(config, requestFrame, cancellation.Token);
+        pending = provider.DecideAsync(config, DecisionContext.CombatTurn(requestFrame), cancellation.Token);
         timer = Stopwatch.StartNew();
         Progress = new("search", "模型规划本回合", 0);
     }
@@ -300,8 +292,17 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
     }
 
-    private void Advance(ApiCombatFrame frame)
+    private void Advance(ApiCombatFrame frame, bool advisor = false)
     {
+        // A card-picker click does not enqueue a PlayCardAction. Advance an explicit
+        // pick only after its prompt closes or the native selection acknowledges it.
+        if (advisor && advisedPick is { } pick && (pick.Key != frame.ChoiceKey ||
+            frame.Selected > pick.Selected && pick.CardId != null &&
+            !frame.Options.Any(o => o.CardId == pick.CardId && !o.Selected)))
+        {
+            advisedPick = null;
+            cursor++;
+        }
         if (!StringComparer.Ordinal.Equals(choiceKey, frame.ChoiceKey))
         {
             choiceKey = frame.ChoiceKey;
@@ -322,8 +323,8 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 if (currentChoice != null)
                 {
                     var choiceOption = MatchChoice(frame, currentChoice);
-                    if (choiceOption != null) Dispatch(choiceOption, frame);
-                    else Replan("战斗选牌的候选或数量已变化。");
+                    if (choiceOption != null) Offer(choiceOption);
+                    else Changed("战斗选牌的候选或数量已变化。");
                     return;
                 }
             }
@@ -332,25 +333,63 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (option == null)
             {
                 var forced = frame.ChoiceKey == null ? null : ForcedChoice(frame);
-                if (forced != null) { Dispatch(forced, frame); return; }
+                if (forced != null) { Offer(forced); return; }
                 if (step.Optional || (step.DrawRule != null && drawUses > 0))
                 {
                     cursor++;
                     drawUses = 0;
                     continue;
                 }
-                Replan(frame.ChoiceKey != null ? "当前出牌触发了计划以外的选牌。" :
+                Changed(frame.ChoiceKey != null ? "当前出牌触发了计划以外的选牌。" :
                     "局面变化使当前战斗计划的下一步失效。");
                 return;
             }
-            if (frame.ChoiceKey == null) InstallChoices(step.Choices);
-            if (step.DrawRule == null || ++drawUses >= step.DrawRule.Count)
-            {
-                cursor++;
-                drawUses = 0;
-            }
-            Dispatch(option, frame);
+            if (!advisor) AcceptStep(step, frame.ChoiceKey == null);
+            else if (frame.ChoiceKey is { } key) advisedPick = (key, frame.Selected, option.CardId);
+            Offer(option);
             return;
+        }
+
+        void Offer(ApiCombatOption option)
+        {
+            if (!advisor) { Dispatch(option, frame); return; }
+            advisedPlay = frame.ChoiceKey == null ? CombatSubmission.From(option) : null;
+            MarkPrompt(frame, option);
+            Hint = option.Hint;
+            string title = frame.ChoiceKey != null ? "战斗选牌建议" : coop ? "联机回合建议" : "本回合建议";
+            Progress = new("advice", title, CompletedActions: cursor, TotalActions: plan!.Steps.Count,
+                CurrentAction: option.Legal.Label, Detail: plan.Reason);
+        }
+
+        void Changed(string reason)
+        {
+            if (!advisor) { Replan(reason); return; }
+            // A manual detour should never start a new API request for every card.
+            AbandonPlan();
+            localRemainder = true;
+            TickLocal(frame, true, false);
+        }
+    }
+
+    private void MarkPrompt(ApiCombatFrame? frame, ApiCombatOption? option)
+    {
+        // Card and enemy arrows are owned by the combat overlay. Confirm/skip
+        // buttons have no card hint and need the native selector marker instead.
+        string? key = frame?.ChoiceKey != null && option is { Hint: null }
+            ? frame.ChoiceKey + "/" + option.Legal.Id : null;
+        if (promptMarker == key) return;
+        promptMarker = key;
+        if (key == null) game.ClearAdviceHighlight();
+        else game.ShowAdviceHighlight(option!.Legal);
+    }
+
+    private void AcceptStep(ApiCombatStep step, bool play)
+    {
+        if (play) InstallChoices(step.Choices);
+        if (step.DrawRule == null || ++drawUses >= step.DrawRule.Count)
+        {
+            cursor++;
+            drawUses = 0;
         }
     }
 
@@ -375,7 +414,19 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 .ThenBy(option => option.Cost).FirstOrDefault();
         }
         foreach (var id in step.ActionIds)
+        {
+            // The UI may reassign a holder while the model is thinking. Follow the card
+            // originally shown in the request, within the same selection only.
+            if (id.StartsWith("select_card:", StringComparison.Ordinal))
+            {
+                if (frame.ChoiceKey == null || requestCombat?.ChoiceKey != frame.ChoiceKey) continue;
+                var cardId = requestCombat.Options.FirstOrDefault(o => o.Legal.Id == id && !o.Selected)?.CardId;
+                if (cardId != null && frame.Options.FirstOrDefault(o => !o.Selected && o.CardId == cardId &&
+                    o.Legal.Kind == "select_card") is { } selection) return selection;
+                continue;
+            }
             if (frame.Options.FirstOrDefault(option => option.Legal.Id == id) is { } match) return match;
+        }
         if (coop && frame.ChoiceKey == null)
         {
             // A teammate may have finished the intended enemy. Preserve the exact
@@ -394,7 +445,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         return null;
     }
 
-    private static ApiCombatOption? MatchChoice(ApiCombatFrame frame, ApiCombatChoice choice)
+    private ApiCombatOption? MatchChoice(ApiCombatFrame frame, ApiCombatChoice choice)
     {
         if (choice.Count < frame.MinSelect || choice.Count > frame.MaxSelect) return null;
         if (choice.Count == 0 && frame.Selected == 0)
@@ -404,14 +455,38 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         var candidates = frame.Options.Where(option => option.Legal.Kind == "select_card" && !option.Selected).ToArray();
         foreach (var id in choice.CardIds)
             if (candidates.FirstOrDefault(option => option.CardId == id) is { } match) return match;
-        return candidates.FirstOrDefault(option => choice.CardTypes.Contains(option.CardType, StringComparer.OrdinalIgnoreCase));
+        var matching = candidates.Where(option => option.Hint?.Card != null &&
+            choice.CardTypes.Contains(option.CardType, StringComparer.OrdinalIgnoreCase));
+        return GameAdapter.RankCombatCards(frame, matching.ToArray(), ReservedCards())?.Option;
     }
 
-    private static ApiCombatOption? ForcedChoice(ApiCombatFrame frame)
+    private HashSet<string> ReservedCards() =>
+        plan!.Steps.Skip(cursor).Where(step => !step.Optional).SelectMany(step => step.ActionIds)
+            .Where(id => id.StartsWith("play:", StringComparison.Ordinal)).Select(id => id.Split(':')[1])
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static ApiCombatOption? MechanicalAction(ApiCombatFrame frame)
     {
-        var choices = frame.Options.Where(x => x.Legal.Kind is "select_card" or "select_bundle" or "alternative" or "confirm")
-            .Where(x => !x.Selected).ToArray();
-        return choices.Length == 1 && (choices[0].Legal.Kind == "confirm" || frame.MinSelect > frame.Selected) ? choices[0] : null;
+        if (frame.ChoiceKey == null)
+            return frame.Options.Count == 1 && frame.Options[0].Legal.Kind == "end_turn" ? frame.Options[0] : null;
+        var confirm = frame.Options.FirstOrDefault(o => o.Legal.Kind == "confirm");
+        if (frame.Selected >= frame.MaxSelect && frame.Selected >= frame.MinSelect) return confirm;
+        if (frame.Options.Any(o => o.Legal.Kind is "alternative" or "cancel_selection")) return null;
+        var picks = frame.Options.Where(o => !o.Selected && o.Legal.Kind is "select_card" or "select_bundle").ToArray();
+        if (picks.Length == 0 && frame.Selected >= frame.MinSelect) return confirm;
+        return picks.Length == 1 && frame.Selected + 1 == frame.MinSelect ? picks[0] : null;
+    }
+
+    private ApiCombatOption? ForcedChoice(ApiCombatFrame frame)
+    {
+        if (plan!.Steps[cursor].ActionIds.Any(id => id.StartsWith("select_", StringComparison.Ordinal))) return null;
+        if (MechanicalAction(frame) is { } action) return action;
+        // A triggered mandatory discard that wasn't in the model's turn plan needn't
+        // spend another request. Never substitute for a named selection that went stale.
+        if (frame.PromptKey is not ("TO_DISCARD" or "TO_EXHAUST") || frame.MinSelect == 0) return null;
+        if (frame.Selected >= frame.MinSelect) return frame.Options.FirstOrDefault(o => o.Legal.Kind == "confirm");
+        var candidates = frame.Options.Where(o => o is { Selected: false, Legal.Kind: "select_card", Hint.Card: not null }).ToArray();
+        return GameAdapter.RankCombatCards(frame, candidates, ReservedCards())?.Option;
     }
 
     private bool WaitingForChoice(ApiCombatFrame frame)
@@ -470,7 +545,8 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         if (advisor)
         {
             Hint = action.Hint;
-            Progress = new("advice", preferred == null ? "联机战斗建议" :
+            MarkPrompt(frame, action);
+            Progress = new("advice", !coop ? "本地战斗建议" : preferred == null ? "联机战斗建议" :
                 ReferenceEquals(preferred, action) ? "SpireAdvisor 联机建议" : "联机支援建议", CurrentAction: action.Legal.Label);
             return;
         }
@@ -532,6 +608,19 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             return;
         }
         if (action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction)) return;
+        if (activeMode is { Advisor: true, LocalPlan: false } && !manualInput &&
+            advisedPlay?.Matches(action) == true && plan != null && cursor < plan.Steps.Count)
+        {
+            // The same card played at another target changes the line. Only the
+            // matching native receipt unlocks this step's nested choice preferences.
+            advisedPlay = null;
+            Hint = null;
+            AcceptStep(plan.Steps[cursor], true);
+            submittedActions.Add(action);
+            Progress = new("waiting", "等待当前动作结算");
+            if (action is EndPlayerTurnAction) { AbandonPlan(); localRemainder = true; }
+            return;
+        }
         if (dispatching || awaitingEcho?.Matches(action) == true)
         {
             awaitingEcho = null;
@@ -545,7 +634,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         if (coop && action.OwnerId != ownerId && action is PlayCardAction or UsePotionAction)
             partySolver.Invalidate();
         if (!submittedActions.Remove(action)) return;
-        if (action.Exception != null || coop && action is PlayCardAction { PlayerChoiceContext: null }
+        if (action.Exception != null || (coop || activeMode is { Advisor: true }) && action is PlayCardAction { PlayerChoiceContext: null }
             or UsePotionAction { PlayerChoiceContext: null }) { endSubmitted = false; manualInput = activeMode != null; }
     }
 
@@ -583,6 +672,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         startingHand.Clear();
         requestFrame = null;
         requestCombat = null;
+        advisedPlay = null;
+        advisedPick = null;
+        MarkPrompt(null, null);
         Hint = null;
         plan = null;
         validated = false;
