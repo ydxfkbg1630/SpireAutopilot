@@ -35,6 +35,11 @@ jobs:
       - name: Test both editions with a temporary keychain
         shell: bash
         run: |
+          # Standalone PowerShell needs the API assembly normally provided by the game.
+          curl -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/godotsharp/4.5.1/godotsharp.4.5.1.nupkg -o godot.nupkg
+          echo "f8031321e332cff56a0c8aa88eb6f98d2b63b289e63c414ca74927bfb20b1d39  godot.nupkg" | shasum -a 256 -c -
+          unzip -p godot.nupkg lib/net8.0/GodotSharp.dll > "Full Edition/SpireAutopilot/GodotSharp.dll"
+          cp "Full Edition/SpireAutopilot/GodotSharp.dll" "Light Edition/SpireAutopilot/"
           kc="$RUNNER_TEMP/SpireAutopilot.keychain-db"
           secret=$(openssl rand -hex 24)
           security create-keychain -p "$secret" "$kc"
