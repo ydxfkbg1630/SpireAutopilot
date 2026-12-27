@@ -11,6 +11,8 @@ public sealed class DecisionContext
     private readonly JsonArray definitions = new();
     private string? runKey;
     private JsonNode? committedGame;
+    private JsonNode? committedRoute;
+    private string? committedGuide;
     public string StrategyReference { get; set; } = "";
     public string RunLessons { get; set; } = "";
 
@@ -19,18 +21,24 @@ public sealed class DecisionContext
         runKey = null;
         references.Clear();
         definitions.Clear();
-        committedGame = null;
+        RequireSnapshot();
     }
 
-    public void RequireSnapshot() => committedGame = null;
+    public void RequireSnapshot()
+    {
+        committedGame = committedRoute = null;
+        committedGuide = null;
+    }
 
     public void Commit(DecisionFrame prepared)
     {
         JsonNode? envelope = JsonSerializer.SerializeToNode(prepared.FullState ?? prepared.State);
         committedGame = envelope?["game"]?.DeepClone();
+        committedRoute = envelope?["plannedRoute"]?.DeepClone();
+        committedGuide = Str(envelope?["strategyReference"]);
     }
 
-    public DecisionFrame Prepare(DecisionFrame frame, RoutePlanner route)
+    public DecisionFrame Prepare(DecisionFrame frame, RoutePlanner route, string? advisorPrevious = null)
     {
         JsonObject state = JsonSerializer.SerializeToNode(frame.State)!.AsObject();
         string? nextKey = state["runKey"]?.ToString();
@@ -48,22 +56,41 @@ public sealed class DecisionContext
         var compactState = Compact(state)!.AsObject();
         var compactActions = frame.Actions.Select(a => a with { Details = Compact(JsonSerializer.SerializeToNode(a.Details)) }).ToArray();
         RemoveDisplayCopies(compactState, compactActions);
+        if (frame.PlanProperty == "shopPlan" && compactState["context"] is JsonObject shop)
+            PackMerchant(shop);
         object stable = new { actMap, runExperience = RunLessons,
-            referenceInstructions = "cardRef→cardDictionary, sibling fields override definition. Native defaults: X-cost flags/IsUpgraded/isUsedUp/isMelted false, upgradeLevel 0, star costs -1, relic status Normal. Descriptions and dynamicVars are native effects. relatedEffects pairs=[name,effect]. actMap=[row,column,type,children,quests?]. children/plannedRoute use zero-based [row,column]. runExperience is fallible history only.",
+            referenceInstructions = "cardRef→cardDictionary; siblings override. stats=[type,rarity,cost,canUpgrade]. Native defaults: X-cost flags/IsUpgraded/isUsedUp/isMelted false, upgradeLevel 0, star costs -1, relic status Normal. relatedEffects=[name,effect] pairs. actMap=[row,column,type,children,quests?]; children/plannedRoute=[row,column] zero-based. runExperience is fallible history.",
             cardDictionary = definitions.DeepClone() };
         var identity = new { runKey = nextKey, currentActIndex = (state["CurrentActIndex"] ?? state["currentActIndex"])?.DeepClone() };
         var plannedRoute = route.Remaining.Select(step => new[] { step.Row, step.Column }).ToArray();
         // History belongs to the append-only agent ledger. Re-sending a sliding history would invalidate its prefix.
-        object fullState = new { updateType = "snapshot", strategyReference = StrategyReference, game = compactState, gameIdentity = identity,
-            mapPlanningRequired = route.PlanningRequired, planningTrigger = route.PlanningRequired ? route.PlanningTrigger : null,
-            routeBranches = route.PlanningRequired ? route.RouteBranches : null, plannedRoute };
-        var patches = new JsonArray();
-        if (committedGame != null) Diff(committedGame, compactState, "", patches);
+        var steps = JsonSerializer.SerializeToNode(plannedRoute);
+        JsonObject Envelope(bool patch)
+        {
+            var result = new JsonObject { ["updateType"] = patch ? "patch" : "snapshot",
+                ["gameIdentity"] = JsonSerializer.SerializeToNode(identity), ["mapPlanningRequired"] = route.PlanningRequired };
+            if (patch)
+            {
+                var changes = new JsonArray();
+                Diff(committedGame, compactState, "", changes);
+                result["gamePatch"] = changes;
+            }
+            else result["game"] = compactState;
+            // This fact belongs to one handoff only, outside the persistent game patch.
+            if (!string.IsNullOrEmpty(advisorPrevious)) result["advisorPrevious"] = advisorPrevious;
+            if (!patch || StrategyReference != committedGuide) result["strategyReference"] = StrategyReference;
+            if (!patch || !JsonNode.DeepEquals(steps, committedRoute)) result["plannedRoute"] = steps?.DeepClone();
+            if (route.PlanningRequired)
+            {
+                result["planningTrigger"] = route.PlanningTrigger;
+                result["routeBranches"] = JsonSerializer.SerializeToNode(route.RouteBranches);
+            }
+            return result;
+        }
+        var fullState = Envelope(false);
         return frame with
         {
-            State = committedGame == null ? fullState : new { updateType = "patch", strategyReference = StrategyReference, gamePatch = patches, gameIdentity = identity,
-                mapPlanningRequired = route.PlanningRequired, planningTrigger = route.PlanningRequired ? route.PlanningTrigger : null,
-                routeBranches = route.PlanningRequired ? route.RouteBranches : null, plannedRoute },
+            State = committedGame == null ? fullState : Envelope(true),
             ValidateRoute = route.PlanningRequired ? route.CaptureValidator(frame) : null,
             Segments = route.CaptureSegments(frame),
             FullState = fullState,
@@ -214,6 +241,14 @@ public sealed class DecisionContext
     private JsonObject CardReference(JsonObject card)
     {
         var definition = NativeModel(card);
+        if (!definition.ContainsKey("stats") && definition["type"] != null && definition["rarity"] != null &&
+            definition["cost"] != null && definition["canUpgrade"] != null)
+        {
+            var stats = new JsonArray();
+            foreach (string field in new[] { "type", "rarity", "cost", "canUpgrade" })
+                if (definition.Remove(field, out var value)) stats.Add(value);
+            definition["stats"] = stats;
+        }
         // Growing enchantments change the displayed amount on every floor. Share the immutable
         // definition and keep both the live description and the full live enchantment on that copy.
         var basis = definition;
@@ -239,7 +274,70 @@ public sealed class DecisionContext
         return result;
     }
 
-    // The combat provider uses a self-contained prompt, without the navigation card dictionary.
+    // Build a private copy for transport. Dispatch tokens, original card handles and chat
+    // snapshots still refer to the live frame. Keep variants separate even for identical ids.
+    internal static DecisionFrame CombatTurn(DecisionFrame frame) => PackCardForms(frame, false);
+    internal static DecisionFrame ChatTurn(DecisionFrame frame) => PackCardForms(frame, true);
+    private static readonly JsonSerializerOptions ChatJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static DecisionFrame PackCardForms(DecisionFrame frame, bool chat)
+    {
+        if (frame.StableContext != null || frame.FullState != null) return frame;
+        var compact = new DecisionContext();
+        bool opening = frame.Scene == "CombatOpening";
+        JsonNode? Copy(object? value) => opening ? JsonSerializer.SerializeToNode(value) : compact.InlineOpening(value);
+        var state = (chat ? JsonSerializer.SerializeToNode(frame.State, ChatJson) : Copy(frame.State)) as JsonObject;
+        if (state == null || !chat && state["snapshot"] is not JsonObject) return frame;
+        var actions = frame.Actions.Select(a => a with { Details = Copy(a.Details) }).ToArray();
+        var forms = new SortedDictionary<string, List<JsonObject>>(StringComparer.Ordinal);
+        void Collect(JsonNode? node)
+        {
+            if (node is JsonArray list) { foreach (var child in list) Collect(child); return; }
+            if (node is not JsonObject obj) return;
+            bool inBattle = Str(obj["cardId"]) != null && Str(obj["modelId"]) != null;
+            bool inDeck = chat && !obj.ContainsKey("cardId") && Str(obj["id"])?.StartsWith("CARD.", StringComparison.Ordinal) == true;
+            if ((inBattle || inDeck) && obj.ContainsKey("description") && !obj.ContainsKey("form"))
+            {
+                var definition = obj.DeepClone().AsObject();
+                definition.Remove("cardId");
+                string signature = definition.ToJsonString(WireJson);
+                if (!forms.TryGetValue(signature, out var copies)) forms[signature] = copies = [];
+                copies.Add(obj);
+                return;
+            }
+            foreach (var field in obj) Collect(field.Value);
+        }
+        Collect(state);
+        foreach (var action in actions) Collect(action.Details as JsonNode);
+        if (forms.Count == 0) return frame;
+        var catalog = new JsonObject();
+        // Sort by full effect, independent of hand order or ephemeral instance ids.
+        foreach (var (signature, copies) in forms)
+        {
+            if (chat && copies.Count == 1) continue;
+            string key = "D" + (catalog.Count + 1);
+            catalog[key] = JsonNode.Parse(signature);
+            foreach (var copy in copies)
+            {
+                string? id = Str(copy["cardId"]);
+                copy.Clear();
+                if (id != null) copy["cardId"] = id;
+                copy["form"] = key;
+            }
+        }
+        if (catalog.Count == 0) return frame;
+        if (!chat && state["snapshot"] is JsonObject snapshot)
+        {
+            if (JsonNode.DeepEquals(snapshot["RunKey"], state["runKey"])) snapshot.Remove("RunKey");
+            if (JsonNode.DeepEquals(snapshot["CurrentActIndex"], state["CurrentActIndex"])) snapshot.Remove("CurrentActIndex");
+        }
+        return frame with { State = state, Actions = actions, StableContext = new
+        {
+            legend = chat ? "Each form refers to the exact card in cardForms. Repeated entries are separate copies."
+                : "form points to cardForms. Use cardId for instances, never form. Missing X/upgraded flags=false, starCost=-1. Draw order is unknown unless orderKnown=true.",
+            cardForms = catalog
+        }};
+    }
+
     internal JsonNode? InlineOpening(object? value) => Compact(JsonSerializer.SerializeToNode(value), inlineCards: true);
 
     private JsonNode? Compact(JsonNode? node) => Compact(node, inlineCards: false);
@@ -281,6 +379,24 @@ public sealed class DecisionContext
         context.Remove(name);
         context[name + "Columns"] = JsonSerializer.SerializeToNode(columns);
         context[name] = table;
+    }
+
+    // The purchase contract accepts offerId only. UI node numbers and button IDs
+    // are local execution details and change when the shop is opened again.
+    private static void PackMerchant(JsonObject shop)
+    {
+        if (shop["stock"] is not JsonArray { Count: > 0 } stock || shop.ContainsKey("stockColumns")) return;
+        string[] columns = ["offerId", "kind", "name", "cost", "isStocked", "item", "modelId", "entryType"];
+        var table = new JsonArray();
+        foreach (var row in stock)
+        {
+            if (row is not JsonObject offer || columns.Any(k => !offer.ContainsKey(k)) ||
+                offer.Any(p => p.Key is not ("node" or "purchaseActionId") && !columns.Contains(p.Key))) return;
+            table.Add(new JsonArray(columns.Select(k => offer[k]?.DeepClone()).ToArray()));
+        }
+        shop.Remove("stock");
+        shop["stockColumns"] = JsonSerializer.SerializeToNode(columns);
+        shop["stock"] = table;
     }
 
     private void RemoveDisplayCopies(JsonObject state, LegalAction[] actions)

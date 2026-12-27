@@ -25,6 +25,8 @@ public sealed partial class CombatBridge
     public event Action<string>? PlayerCombatAction;
     private CombatAdvisor? _advisor;
     internal CombatHint? Hint => _advisor?.Hint;
+    internal string? NextAdviceAction => _advisor?.NextAction;
+    internal ApiCombatOption? PlannedChoice(ApiCombatFrame frame) => _advisor?.PlannedChoice(frame);
     // The native deployment and its turn-start worker each own a choice driver.
     // FullAutoEnabled alone also covers idle periods with no driver to accept the prompt.
     internal bool OwnsChoice => SolverProgressCapture.HasSetupOwner ||
@@ -231,6 +233,7 @@ public sealed partial class CombatBridge
     /// <summary>Releases only full-auto enabled by this bridge, through the solver's own API.</summary>
     public void PauseOwnedAutomation()
     {
+        CombatAdvisor.SetPlayInterval?.Invoke(0);
         SetAutomaticDeploymentAllowed(false);
         CombatAdvisor.AdvisoryDeploymentAllowed = false;
         SolverPresentation.Restore();

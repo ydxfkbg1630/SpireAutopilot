@@ -20,6 +20,24 @@ DecisionFrame Frame(string run = "run-one", int act = 0, int hp = 70, int curren
 }
 ModelDecision Plan(string id = "travel-next", RouteStep[]? route = null) => new(id, "safe", route ?? Full(), "Reach boss");
 
+Test("local choice follows the immediate API handoff across patch and snapshot, then expires", () =>
+{
+    var context = new DecisionContext();
+    var route = new RoutePlanner();
+    var room = Frame() with { Scene = "NRestSiteRoom" };
+    context.Commit(context.Prepare(room, route));
+    var selection = room with { Scene = "NDeckUpgradeSelectScreen", Token = "upgrade" };
+    var request = context.Prepare(selection, route, "锻造");
+    var delta = (JsonObject)request.State;
+    var snapshot = (JsonObject)request.FullState!;
+    Check(delta["updateType"]!.ToString() == "patch" && delta["advisorPrevious"]!.ToString() == "锻造" &&
+        snapshot["advisorPrevious"]!.ToString() == "锻造", "local action should survive a session rebase");
+    context.Commit(request);
+    var next = context.Prepare(Frame(), route);
+    Check(!((JsonObject)next.State).ContainsKey("advisorPrevious") && !((JsonObject)next.FullState!).ContainsKey("advisorPrevious"),
+        "an old choice must not appear in the next screen");
+});
+
 Test("only forced Architect dialogue and Waterfall entrance advance locally", () =>
 {
     const string architect = "EVENT.THE_ARCHITECT", waterfall = "EVENT.WATERFALL_OF_OBVIOUS_SECRETS";
@@ -69,6 +87,78 @@ Test("forced Ancient is local, then plan from healed HP even on a legacy save", 
 });
 Test("complete DAG route accepted and adjacent layer reused", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Check(p.PlanningRequired, "first map requests plan"); p.Accept(f, Plan()); Check(!p.PlanningRequired && p.Remaining.Count == 3, "complete route accepted"); var next = Frame(currentRow: 1); p.Observe(next, "safe"); Check(!p.PlanningRequired && p.Remaining.Count == 2 && p.PlannedTravel(next)?.Id == "travel-next", "next layer bypasses model"); });
 Test("first step must match chosen legal action ID", () => { var p = new RoutePlanner(); var f = Frame(); p.Observe(f, "safe"); Reject(() => p.Accept(f, Plan("travel-other"))); });
+DecisionFrame PreviewMap(int currentRow = 0)
+{
+    var frame = Frame(currentRow: currentRow);
+    var map = ((JsonObject)frame.State)["context"]!["map"]!.AsArray();
+    JsonObject At(int row, int column) => new() { ["row"] = row, ["column"] = column };
+    map[0]!["children"]!.AsArray().Add(At(1, 1));
+    map[1]!["children"]!.AsArray().Add(At(2, 1));
+    map[1]!["children"]!.AsArray().Add(At(2, 2));
+    map[3]!["children"]!.AsArray().Add(At(4, 0));
+    map.Add(new JsonObject { ["row"] = 2, ["column"] = 1, ["type"] = "RestSite", ["children"] = new JsonArray() });
+    map.Add(new JsonObject { ["row"] = 2, ["column"] = 2, ["type"] = "RestSite", ["children"] = new JsonArray(At(3, 0)) });
+    map.Add(new JsonObject { ["row"] = 4, ["column"] = 0, ["type"] = "Boss", ["children"] = new JsonArray() });
+    return currentRow == 0 ? frame : frame with { Actions = [
+        frame.Actions[0], new("camp", "Camp", "travel", At(2, 2)) ] };
+}
+double PreviewScore(string type) => type == "RestSite" ? 0.9 : 0.2;
+Test("SpireAdvisor preview follows the chosen entrance, ignores a dead end and reaches both bosses", () =>
+{
+    var frame = PreviewMap();
+    var planner = new RoutePlanner();
+    planner.Observe(frame, "local");
+    Check(planner.PreviewTravel(frame, frame.Actions[0], PreviewScore), "preview with a fork");
+    RouteStep[] expected = [new(1, 0), new(2, 2), new(3, 0), new(4, 0)];
+    Check(planner.DisplayPlan is { IsPreview: true } && planner.Remaining.SequenceEqual(expected), "reachable camp and both bosses");
+    planner.Observe(frame, "local");
+    Check(planner.PreviewTravel(frame, frame.Actions[1], PreviewScore), "other entrance");
+    Check(planner.Remaining.SequenceEqual([new RouteStep(1, 1), new(2, 0), new(3, 0), new(4, 0)]),
+        "higher-scoring camps are unreachable from the selected entrance");
+});
+Test("SpireAdvisor preview survives a reload while the next fork still asks for a fresh decision", () =>
+{
+    var path = Path.Combine(Path.GetTempPath(), $"spire-preview-{Guid.NewGuid():N}.json");
+    try
+    {
+        var frame = PreviewMap();
+        var planner = new RoutePlanner(path);
+        planner.Observe(frame, "local");
+        Check(planner.PreviewTravel(frame, frame.Actions[0], PreviewScore), "first preview");
+        var next = PreviewMap(currentRow: 1);
+        foreach (var active in new[] { planner, new RoutePlanner(path) })
+        {
+            Check(active.MatchesDisplayPlan("run-one", 0, "local"), "map peek before travel");
+            Check(!active.MatchesDisplayPlan("new-run", 0, "local") && !active.MatchesDisplayPlan("run-one", 1, "local")
+                && !active.MatchesDisplayPlan("run-one", 0, "api"), "run, act and strategy isolated");
+            active.Observe(next, "local");
+            Check(active.DisplayPlan is { IsPreview: true } plan && plan.Route.Contains(new RouteStep(2, 2)), "camp still visible");
+            Check(active.PlanningRequired && active.PlannedTravel(next) == null, "let the advisor reassess the fork");
+        }
+        Check(planner.PreviewTravel(next, next.Actions[0], PreviewScore) && planner.Remaining[0] == new RouteStep(2, 0),
+            "fresh choice overrides the projected camp");
+    }
+    finally { File.Delete(path); }
+});
+Test("SpireAdvisor preview waits for Ancient rewards and rejects an entrance ending early", () =>
+{
+    var frame = Frame();
+    var state = (JsonObject)frame.State;
+    state["currentMapPoint"] = null;
+    var map = state["context"]!["map"]!.AsArray();
+    map[0]!["type"] = "Ancient";
+    var entry = new LegalAction("entry", "Ancient", "travel", map[0]);
+    var pending = frame with { Actions = [entry] };
+    var planner = new RoutePlanner();
+    planner.Observe(pending, "local");
+    Check(!planner.PreviewTravel(pending, entry, PreviewScore) && planner.PlannedTravel(pending) == entry
+        && planner.DisplayPlan == null, "allow immediate entry before evaluating the route");
+    state["currentMapPoint"] = new JsonObject { ["row"] = 0, ["column"] = 0 };
+    map[1]!["children"] = new JsonArray();
+    planner.Observe(frame, "local");
+    Check(!planner.PreviewTravel(frame, frame.Actions[0], PreviewScore) && planner.DisplayPlan == null,
+        "a dead end cannot substitute the other entrance");
+});
 Test("a branching map retains every route and validates the exact chosen path before commit", () =>
 {
     var f = Frame();
@@ -228,6 +318,68 @@ Test("combat and card-choice context retain effects, piles, position and lessons
     context.Commit(prepared);
     var choice = context.Prepare(raw with { Scene = "NSimpleCardSelectScreen" }, route);
     Check(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(choice.FullState)!["game"], game), "card selection retains complete same battle context");
+});
+Test("combat card forms round-trip repeated and modified copies, prompts and legal targets", () =>
+{
+    object Copy(string cardId, int cost, string enchantment) => new
+    {
+        cardId, modelId = "CARD.TEST", name = "挥击", cost, description = "造成 9 点伤害。",
+        enchantment = new { id = enchantment, amount = 3 }, modField = new { counter = 7 }
+    };
+    var hand = new[] { Copy("a",1,"E1"), Copy("b",0,"E1"), Copy("c",1,"E2") };
+    var action = new LegalAction("pick:b", "选择挥击", "select_card", new { card = hand[1], targetId = "enemy-2" });
+    var raw = new DecisionFrame("token","CombatOpening", new { snapshot = new
+    {
+        Hand = hand, DrawPile = new { orderKnown = false, cards = new[] { Copy("d",1,"E1") } },
+        DiscardPile = new[] { Copy("e",1,"E1") }, ExhaustPile = new[] { Copy("f",1,"E1") },
+        Enemies = new[] { new { hp = 18, intent = "attack" } }
+    } }, [action], IsCombatDecision: true);
+    var packed = DecisionContext.CombatTurn(raw);
+    var forms = JsonSerializer.SerializeToNode(packed.StableContext)!["cardForms"]!.AsObject();
+    var snapshot = JsonSerializer.SerializeToNode(packed.State)!["snapshot"]!;
+    Check(forms.Count == 3 && packed.Token == raw.Token, "distinct cost and enchantment forms");
+    JsonObject Restore(JsonNode? item)
+    {
+        var definition = forms[item!["form"]!.ToString()]!.DeepClone().AsObject();
+        definition["cardId"] = item["cardId"]!.DeepClone();
+        return definition;
+    }
+    foreach (string pile in new[] { "Hand", "DiscardPile", "ExhaustPile" })
+        snapshot[pile] = new JsonArray(snapshot[pile]!.AsArray().Select(Restore).ToArray());
+    snapshot["DrawPile"]!["cards"] = new JsonArray(snapshot["DrawPile"]!["cards"]!.AsArray().Select(Restore).ToArray());
+    Check(JsonNode.DeepEquals(snapshot, JsonSerializer.SerializeToNode(raw.State)!["snapshot"]), "all piles and enemy state");
+    var details = JsonSerializer.SerializeToNode(packed.Actions[0].Details)!;
+    details["card"] = Restore(details["card"]);
+    Check(JsonNode.DeepEquals(details, JsonSerializer.SerializeToNode(action.Details)) && packed.Actions[0].Id == action.Id, "actual legal target");
+});
+Test("merchant planning keeps prices, restrictions, native effects and modded columns", () =>
+{
+    var frame = Frame() with { Scene = "NMerchantInventory", PlanProperty = "shopPlan", Actions = [new("shop-plan","购买","shop_plan")] };
+    var item = new JsonObject { ["node"] = 4321, ["offerId"] = "offer:m1:m2:f2", ["cost"] = 95,
+        ["kind"] = "hextech_forge", ["name"] = "锻造", ["isStocked"] = false, ["modelId"] = "RELIC.FORGE",
+        ["entryType"] = "ForgeEntry", ["purchaseActionId"] = null, ["item"] = new JsonObject { ["effect"] = "second tier" } };
+    var state = (JsonObject)frame.State;
+    state["context"] = new JsonObject { ["stock"] = new JsonArray(item) };
+    JsonNode Packed() => JsonSerializer.SerializeToNode(new DecisionContext().Prepare(frame, new RoutePlanner()).FullState)!["game"]!["context"]!;
+    var table = Packed();
+    var restored = table["stockColumns"]!.AsArray().Select((k,i) => (k:k!.ToString(), data:table["stock"]![0]![i]))
+        .ToDictionary(x => x.k, x => x.data);
+    foreach (var entry in item.Where(e => e.Key is not ("node" or "purchaseActionId")))
+        Check(JsonNode.DeepEquals(restored[entry.Key],entry.Value), "shop column " + entry.Key);
+    item["moddedPrice"] = 21;
+    Check(JsonNode.DeepEquals(Packed()["stock"]![0], item), "unknown shop data stays intact");
+});
+Test("chat keeps old and current costs distinct and counts repeated copies", () =>
+{
+    var old = Card();
+    old["cost"] = 2;
+    var raw = new DecisionFrame("chat","PilotChat",new { current = new { deck = new[] { Card(), Card() } },
+        lastDecision = new { state = new { deck = new[] { old, old } } }, question = "费用变了吗？" }, []);
+    var chat = DecisionContext.ChatTurn(raw);
+    var forms = JsonSerializer.SerializeToNode(chat.StableContext)!["cardForms"]!;
+    var state = (JsonObject)chat.State;
+    foreach (var (deck,cost) in new[] { (state["current"]!["deck"]!,1), (state["lastDecision"]!["state"]!["deck"]!,2) })
+        Check(deck.AsArray().Count == 2 && deck.AsArray().All(c => (int)forms[c!["form"]!.ToString()]!["cost"]! == cost), "card count and price");
 });
 Test("HTTP payload reconstructs latest full state and effects across patch, rebase and retry", () =>
 {

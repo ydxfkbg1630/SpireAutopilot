@@ -70,7 +70,12 @@ public partial class AutopilotHost : Node
         token.ThrowIfCancellationRequested();
         decisionContext.StrategyReference = reference;
         decisionContext.RunLessons = config.UseRunExperience ? runExperience.ReadLessons() : "";
-        return PrepareMischief(decisionContext.Prepare(frame, route));
+        // Only an executed action in this room can guide a follow-up such as choosing
+        // the upgrade target. Manual advice and a previous floor are not player actions.
+        var previous = config.LocalNavigation && !config.AdvisorMode && !InParty && journalRun == game.RunIdentity &&
+            journal.Entries.LastOrDefault() is { Source: "SpireAdvisor", Outcome: "已执行", Scene: not ("战斗" or "选择下一站") } step &&
+            step.Floor == CurrentFloor ? step.Action : null;
+        return PrepareMischief(decisionContext.Prepare(frame, route, previous));
     }
 
     public override void _Ready()
@@ -173,10 +178,15 @@ public partial class AutopilotHost : Node
     {
         // Keep planning, request deadlines and UI timers on their original clock.
         clock += delta / Math.Max(1, ownedCombatSpeed);
+        RestoreDefeatControls();
         if (panel.Guiding) return;
         UpdateCombatSpeed();
         RefreshPartySession();
-        if (!exiting) game.UpdateMapRoute(route, RouteStyle);
+        if (!exiting)
+        {
+            game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && !InParty);
+            panel.SetRouteObstacles(game.VisibleRouteAreas());
+        }
         UpdateRunExperience();
         UpdateForecast();
         if (clock >= nextJournalRunCheck)
@@ -204,16 +214,46 @@ public partial class AutopilotHost : Node
         nextPoll = clock + .5;
         _ = TickAsync();
     }
+    private readonly object receiptGate = new();
+    private (string Path, string Secret, JsonObject Data)? queuedReceipt;
+    private bool savingReceipt;
     private void SaveModelContext(JsonObject receipt)
     {
         string path = Path.Combine(OS.GetUserDataDir(), "spire_autopilot_model_context.json");
+        lock (receiptGate)
+        {
+            queuedReceipt = (path, config.ApiKey, receipt);
+            if (savingReceipt) return;
+            savingReceipt = true;
+        }
+        _ = Task.Run(WriteReceipts);
+    }
+
+    private void WriteReceipts()
+    {
+        while (true)
+        {
+            (string Path, string Secret, JsonObject Data) next;
+            lock (receiptGate)
+            {
+                if (queuedReceipt == null) { savingReceipt = false; return; }
+                next = queuedReceipt.Value;
+                queuedReceipt = null;
+            }
+            WriteReceipt(next.Path, next.Secret, next.Data);
+        }
+    }
+
+    private static void WriteReceipt(string path, string secret, JsonObject receipt)
+    {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, Redact(receipt.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+            string text = receipt.ToJsonString();
+            File.WriteAllText(temporary, string.IsNullOrEmpty(secret) ? text : text.Replace(secret, "[密钥已隐藏]", StringComparison.Ordinal));
             File.Move(temporary, path, true);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             GD.PrintErr("[SpireAutopilot] Context receipt: " + error.GetType().Name);
         }
@@ -335,6 +375,7 @@ public partial class AutopilotHost : Node
     private void EnsureJournalRun(string identity)
     {
         if (journalRun == identity) return;
+        StopExplanations();
         journalRun = identity;
         combatEntry = 0;
         game.StopObservingPlayerChoice();
@@ -412,7 +453,9 @@ public partial class AutopilotHost : Node
         }
         if (TryMischiefCombat()) return;
         SolverPresentation.ActivateForExternalSolver();
-        combat.SetAutomaticDeploymentAllowed(localRun && !config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver);
+        bool solverAuto = localRun && !config.AdvisorMode && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver;
+        combat.SetAutomaticDeploymentAllowed(solverAuto);
+        CombatAdvisor.SetPlayInterval?.Invoke(solverAuto ? config.SolverPlayIntervalSeconds : 0);
         if (game.InCombat && !party && !localRun) return;
         if (!config.AutoCombat || !game.InCombat)
         {
@@ -524,11 +567,8 @@ public partial class AutopilotHost : Node
                     _ => combat.Hint
                 };
                 game.ShowCombatHighlight(advised, hint);
-                if (hint?.Target is { IsEnemy: true, IsAlive: true } enemy)
-                {
-                    var item = hint.Card?.Title ?? advised.Split(" → ", 2)[0];
-                    progress = progress with { CurrentAction = item + " → " + enemy.Name, Detail = null };
-                }
+                if (!InParty && config.BattleMethod == CombatMethod.CombatSolver && combat.NextAdviceAction is { } next)
+                    progress = progress with { CurrentAction = next };
             }
             else game.ClearCombatHighlight();
             panel.SetSolverProgress(progress);
@@ -721,6 +761,8 @@ public partial class AutopilotHost : Node
                 : retained == null
                 ? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
+                    ?? (config.LocalNavigation && !InParty && frame.Scene == "NMapScreen" &&
+                        frame.Actions is [{ Kind: "travel" } soleExit] ? soleExit : null)
                     ?? (frame.Scene == "NSimpleCardsViewScreen" ? LocalDecisionPolicy.Choose(frame) : null)
                     ?? (config.LocalMechanicalActions && game.ToyScreen == 0 ? LocalDecisionPolicy.Choose(frame) : null)
                 : null;
@@ -728,6 +770,7 @@ public partial class AutopilotHost : Node
             {
                 savedModelCalls++;
                 bool travel = localAction.Kind == "travel";
+                if (travel && config.LocalNavigation && !InParty) game.PreviewMapRoute(route, frame, localAction);
                 BeginCurrent(config.AdvisorMode ? "顾问" : "领航", travel ? "沿本幕路线前进" : SceneTitle(frame.Scene), frame.Token);
                 panel.SetPetMotion(config.AdvisorMode ? "waiting" : "working");
                 panel.SetDecision(Redact(localAction.Label));
@@ -815,14 +858,15 @@ public partial class AutopilotHost : Node
             {
                 decision = localDecision;
                 action = frame.Actions.Single(item => item.Id == decision.ActionId);
+                if (action.Kind == "travel" && game.PreviewMapRoute(route, frame, action))
+                    game.UpdateMapRoute(route, RouteStyle, true);
                 reason = Redact(decision.Reason);
                 savedModelCalls++;
                 string title = frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene);
                 AddEntry("SpireAdvisor", title, action.Label, reason, outcome, true);
                 retained = new(frame.Token, pendingEntry, action.Id, reason, config, true);
                 retainedDecision = decision;
-                RememberChatDecision(frame, action.Label, reason);
-                _ = ExplainLocalAsync(frame, action, pendingEntry);
+                RememberChatDecision(frame, action.Label, reason, pendingEntry);
             }
             else
             {
@@ -848,7 +892,12 @@ public partial class AutopilotHost : Node
                 RememberChatDecision(fresh, action.Label, reason);
             }
             panel.SetModelChoice(Redact(action.Label), reason);
-            if (config.AdvisorMode)
+            // Set up the preview first so its heading cannot erase a cached answer or
+            // the pending status. F9 can resume an interrupted request for the same entry.
+            var preview = config.AdvisorMode ? null : PreviewCardChoiceAsync(frame.Token, action, reason, cts.Token);
+            if (retained is { Local: true, Reason.Length: 0 } && config.Navigation == NavigationEngine.AdvisorExplained)
+                _ = ExplainLocalAsync(frame, action, pendingEntry);
+            if (preview == null)
             {
                 if (requestFrame != null) CommitNavigation(requestFrame, decision);
                 retryToken = null;
@@ -859,7 +908,9 @@ public partial class AutopilotHost : Node
                 WaitForPlayer(frame, action);
                 return;
             }
-            bool previewed = await PreviewCardChoiceAsync(frame.Token, action, reason, cts.Token);
+            // The choice is final. Its explanation can update this preview or the matching
+            // journal entry later, without delaying execution or replacing a newer choice.
+            bool previewed = await preview;
             cts.Token.ThrowIfCancellationRequested();
             if (!enabled || exiting || requestGeneration != generation) { if (modelDecisionReturned) provider.DiscardLastDecision(); return; }
             if (frame.Scene == "NMapScreen" && retainedDecision is { RoutePlan.Count: > 0 } accepted && game.Capture()?.Token == frame.Token)
@@ -883,6 +934,8 @@ public partial class AutopilotHost : Node
             {
                 panel.SetMonitorState("已执行选牌");
                 panel.SetCurrentMetrics("");
+                if (retained?.Local == true && reason.Length == 0)
+                    panel.SetModelChoice(Redact(action.Label), "");
             }
             else panel.SetModelChoice(Redact(action.Label), reason);
             FinishEntry("已执行");

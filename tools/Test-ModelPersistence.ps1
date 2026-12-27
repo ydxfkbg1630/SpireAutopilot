@@ -32,10 +32,11 @@ $legacy = Join-Path $Fixture 'legacy.json'
 $token = 'test-' + ('abcdefghijklmnopqrstuvwxyz' * 64)
 $env:SPIRE_AUTOPILOT_API_KEY = 'environment-test-value'
 function Assert([bool]$ok, [string]$name) { if (!$ok) { throw $name } }
+$expectedDefault = if ($Workshop) { 0 } else { 1 }
 switch ($Step) {
     'save' {
         $config = [SpireAutopilot.AutopilotConfig]::Load($path)
-        Assert ([int]$config.Navigation -eq 0) 'fresh install defaults to API navigation'
+        Assert ([int]$config.Navigation -eq $expectedDefault) 'fresh install uses this edition''s navigation default'
         $config.Navigation = 2
         $config.Model = 'fixture-model'
         $config.BaseUrl = 'https://example.invalid/v1'
@@ -72,7 +73,7 @@ switch ($Step) {
         $config = [SpireAutopilot.AutopilotConfig]::Load($legacy)
         $expected = if ($Workshop) { $env:SPIRE_AUTOPILOT_API_KEY } else { '' }
         Assert (($config.ApiKey -ceq $expected) -and ($config.Model -ceq 'legacy')) 'previous profile loads with expected credential source'
-        Assert ([int]$config.Navigation -eq 0) 'previous profile defaults to API navigation'
+        Assert ([int]$config.Navigation -eq $expectedDefault) 'previous profile uses this edition''s navigation default'
         $config.Save($legacy)
     }
     'cleared' {

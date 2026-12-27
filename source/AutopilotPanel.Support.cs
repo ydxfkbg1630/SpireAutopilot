@@ -25,11 +25,7 @@ public partial class AutopilotPanel
         helpLayer.AddChild(support);
         support.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         var card = new PanelContainer { MouseFilter=Control.MouseFilterEnum.Stop };
-        var surface = AutopilotTheme.Panel(22);
-        surface.SetCornerRadiusAll(15);
-        surface.ShadowSize = 18;
-        surface.ShadowColor = new("100a1888");
-        card.AddThemeStyleboxOverride("panel", surface);
+        card.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(22));
         support.AddChild(card);
         var layout = new VBoxContainer();
         layout.AddThemeConstantOverride("separation", 11);
@@ -47,6 +43,7 @@ public partial class AutopilotPanel
         news.AddThemeConstantOverride("separation", 10);
         stack.AddChild(news);
         var headline = Wrap(ReleaseNews.Title);
+        headline.AddThemeFontOverride("font", AutopilotTheme.BoldFont);
         headline.AddThemeFontSizeOverride("font_size", 26);
         news.AddChild(headline);
         foreach (var item in ReleaseNews.Items)
@@ -54,7 +51,7 @@ public partial class AutopilotPanel
             var feature = new HBoxContainer();
             feature.AddThemeConstantOverride("separation", 14);
             var heading = new Label { Text = item.Caption, CustomMinimumSize = new(110, 0), SizeFlagsVertical = Control.SizeFlags.ShrinkBegin };
-            heading.AddThemeColorOverride("font_color", new Color("8ce3d6"));
+            heading.AddThemeColorOverride("font_color", AutopilotTheme.Model);
             feature.AddChild(heading);
             feature.AddChild(Wrap(item.Detail));
             news.AddChild(feature);
@@ -92,16 +89,8 @@ public partial class AutopilotPanel
         tutorial.Pressed += () => OpenGuide(false);
         footer.AddChild(tutorial);
         var close = new Button { Text="知道了", Name="SupportClose", SizeFlagsHorizontal=Control.SizeFlags.ExpandFill };
-        close.Pressed += CloseSupport;
-        foreach (var state in new[] { "normal", "hover", "pressed" })
-        {
-            var accent = AutopilotTheme.Panel(9);
-            accent.BgColor = state == "normal" ? new("ffda93") : new("ffe8b6");
-            accent.SetCornerRadiusAll(7);
-            close.AddThemeStyleboxOverride(state, accent);
-            close.AddThemeColorOverride(state == "normal" ? "font_color" : "font_" + state + "_color", AutopilotTheme.Ink);
-        }
-        close.AddThemeColorOverride("font_focus_color", AutopilotTheme.Ink);
+        close.Pressed += () => CloseSupport();
+        AutopilotTheme.Primary(close);
         footer.AddChild(close);
         void FitSupport()
         {
@@ -112,18 +101,28 @@ public partial class AutopilotPanel
             scroll.CustomMinimumSize = new(0, Math.Min(available, Math.Max(1, stack.GetCombinedMinimumSize().Y)));
         }
         support.Resized += FitSupport;
-        support.VisibilityChanged += () => { if (support.Visible) { scroll.ScrollVertical = 0; FitSupport(); } };
+        support.VisibilityChanged += () => { if (support.Visible) FitSupport(); };
         stack.MinimumSizeChanged += FitSupport;
         footer.MinimumSizeChanged += FitSupport;
+        BindSurfaces();
+        supportScroll = scroll;
+        supportClose = close;
         if (!returningPlayer && !preferences.GuideSeen && string.IsNullOrEmpty(preferences.Version))
             OpenGuide(true);
         else if (PendingNews) OpenSupport();
     }
-    private void CloseSupport()
+    private ScrollContainer supportScroll = null!;
+    private Button supportClose = null!;
+
+    private void CloseSupport(bool restore = true)
     {
+        if (!support.Visible) return;
         if (news.Visible && PendingNews)
             SavePreferences(preferences with { Version = FaultReport.Version, GuideSeen = true, NewsId = ReleaseNews.Id });
+        var previous = supportReturn;
+        supportReturn = null;
         support.Hide();
+        if (restore && previous != null) ShowSurface(previous);
     }
     private bool SavePreferences(SupportPreferences settings)
     {
@@ -137,13 +136,14 @@ public partial class AutopilotPanel
     private void OpenSupport(string? fault=null)
     {
         if (Guiding) return;
-        monitor.CloseMenu();
+        if (!support.Visible) supportReturn = CurrentSurface;
+        supportClose.Text = supportReturn == body ? "返回设置" : supportReturn == chatPanel ? "返回对话" : "知道了";
         news.Visible = fault == null;
         supportTitle.Text=(fault ?? "尖塔全程领航   /   更新公告")+"   ·   v"+FaultReport.Version;
         copyReport.Visible=latestReport.Length>0;
         supportStatus.Text=fault==null ? "点击上方号码即可复制" : "请联系作者 QQ 或加入官方群反馈，可复制诊断摘要。";
-        support.MoveToFront();
-        support.Show();
+        supportScroll.ScrollVertical = 0;
+        ShowSurface(support);
     }
     internal void ReportFault(string category, Exception? error=null, string? scene=null)
     {
@@ -154,7 +154,18 @@ public partial class AutopilotPanel
         latestReport=FaultReport.Create(category,error,scene);
         try { File.WriteAllText(Path.Combine(OS.GetUserDataDir(),"spire_last_fault.json"),latestReport); }
         catch (Exception ex) { GD.PrintErr("[SpireAutopilot] Diagnostic: "+ex.GetType().Name); }
-        OpenSupport(category switch { "config"=>"配置保存异常", "combat"=>"战斗接管异常", "connection"=>"连接测试异常", "model"=>"模型请求异常", _=>"领航操作异常" });
+        var heading = category switch { "config"=>"配置保存异常", "combat"=>"战斗接管异常", "connection"=>"连接测试异常", "model"=>"模型请求异常", _=>"领航操作异常" };
+        copyReport.Show();
+        // Keep the active form and its more specific error visible. Diagnostics
+        // remain available through the same support entry after an inline error.
+        if (support.Visible) supportStatus.Text = heading + " · 可复制诊断摘要联系作者";
+        else if (body.Visible && category == "connection")
+        {
+            if (tabs.GetCurrentTabControl() is ScrollContainer page && page.IsAncestorOf(connectionFeedback))
+                page.EnsureControlVisible(connectionFeedback);
+        }
+        else if (!(body.Visible && category == "config") && !(chatPanel.Visible && category == "model" && chatSend.Disabled))
+            OpenSupport(heading);
         if (!preferences.Enabled || now<nextSend) return;
         nextSend=now+60000;
         _=SendReport(latestReport);

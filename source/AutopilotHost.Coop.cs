@@ -111,6 +111,8 @@ public partial class AutopilotHost
             if (pick != null)
             {
                 advisorSince = null;
+                if (spireAdvisor.PartyVerb == "SelectCard" && spireAdvisor.Hint?.Card is { } card)
+                    return GameAdapter.AdvisorCombatCard(frame, card, spireAdvisor.PartySelection);
                 if (spireAdvisor.Hint is { } hint)
                     return frame.Options.FirstOrDefault(option => !option.Selected && option.Hint == hint);
                 string? kind = spireAdvisor.PartyVerb switch

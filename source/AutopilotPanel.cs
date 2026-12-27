@@ -5,12 +5,14 @@ public partial class AutopilotPanel : CanvasLayer
     private CheckBox localBattle = null!;
     private CheckBox deepSeekEconomy = null!;
     internal void SetForecast(string text) => monitor.SetForecast(text);
+    internal void SetRouteObstacles(IReadOnlyList<Rect2>? areas) => monitor.SetRouteObstacles(areas);
     private CheckBox forecastBox=null!;
     private CheckBox autoNextRun = null!, showDeck = null!;
     private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
     private PanelContainer body=null!;
     private Label status=null!,usageDetails=null!;
-    private Button toggle=null!;
+    private Button toggle=null!, saveButton=null!;
+    private Godot.Timer saveFeedback = null!;
     private AutopilotMonitor monitor=null!;
     private TabContainer tabs=null!;
     private VBoxContainer connection=null!;
@@ -25,6 +27,7 @@ public partial class AutopilotPanel : CanvasLayer
     private OptionButton battleMethod = null!;
     private Label battleStatus = null!;
     private OptionButton combatAnimationSpeed = null!;
+    private SpinBox solverPlayInterval = null!;
     private SpinBox recentRounds=null!,petSize=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,workerLimit=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
@@ -46,37 +49,72 @@ public partial class AutopilotPanel : CanvasLayer
         monitor.RunRequested += runToggle;
         monitor.SetMode(config.AdvisorMode);
         AddChild(monitor);
-        body=new PanelContainer{Position=new Vector2(30,105),Size=new Vector2(580,620),Theme=AutopilotTheme.Create(),MouseFilter=Control.MouseFilterEnum.Stop};body.AddThemeStyleboxOverride("panel",AutopilotTheme.Panel(17));AddChild(body);
-        var root=new VBoxContainer();root.AddThemeConstantOverride("separation",10);body.AddChild(root);
+        body = new PanelContainer { Name = "SettingsWindow", Theme = AutopilotTheme.Create(), MouseFilter = Control.MouseFilterEnum.Stop };
+        body.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(20));
+        AddChild(body);
+        var root = new VBoxContainer();
+        root.AddThemeConstantOverride("separation", 10);
+        body.AddChild(root);
         var header = Row(root, "尖塔领航");
-        header.GetChild<Label>(0).AddThemeFontSizeOverride("font_size", 23);
+        BindWindowDrag(header);
+        var title = header.GetChild<Label>(0);
+        title.MouseFilter = Control.MouseFilterEnum.Ignore;
+        title.AddThemeFontSizeOverride("font_size", 25);
+        title.AddThemeFontOverride("font", AutopilotTheme.BoldFont);
+        title.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
+        header.AddThemeConstantOverride("separation", 7);
+        var grip = new Control { CustomMinimumSize = new(34, 34), MouseFilter = Control.MouseFilterEnum.Ignore };
+        grip.Draw += () =>
+        {
+            var middle = (grip.Size / 2).Round();
+            grip.DrawCircle(middle, 13, AutopilotTheme.Abyss);
+            grip.DrawArc(middle, 13, 0, Mathf.Tau, 48, AutopilotTheme.Gold, 1.25f, true);
+            for (int i = 0; i < 8; i++)
+            {
+                var axis = Vector2.Up.Rotated(i * Mathf.Pi / 4);
+                grip.DrawLine(middle + axis * 11, middle + axis * (i % 2 == 0 ? 16 : 13), AutopilotTheme.Gold, 1.4f, true);
+            }
+            Vector2 direction = new(.5f, -.866f);
+            var wing = direction.Orthogonal() * 4;
+            grip.DrawColoredPolygon([middle + direction * 11, middle + wing, middle - wing], AutopilotTheme.Model);
+            grip.DrawColoredPolygon([middle - direction * 11, middle + wing, middle - wing], AutopilotTheme.Rim);
+            grip.DrawCircle(middle, 2.1f, AutopilotTheme.Paper, true, -1, true);
+        };
+        header.AddChild(grip);
+        header.MoveChild(grip, 0);
+        header.MouseEntered += () => title.AddThemeColorOverride("font_color", AutopilotTheme.Model);
+        header.MouseExited += () => title.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
         var replay = new Button { Name = "GuideReplay", Text = "新手教程" };
+        AutopilotTheme.GhostButton(replay);
         replay.Pressed += () => OpenGuide(false);
         header.AddChild(replay);
         var support = new Button { Text = "公告与反馈" };
+        AutopilotTheme.GhostButton(support, AutopilotTheme.Gold);
         support.Pressed += () => OpenSupport();
         header.AddChild(support);
         var close = new Button { Text = "收起", TooltipText = "F8" };
+        AutopilotTheme.GhostButton(close);
         close.Pressed += body.Hide;
         header.AddChild(close);
-        status = Wrap("就绪");
-        var statusArea = new ScrollContainer { Name = "SettingsStatus", HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
-        root.AddChild(statusArea);
-        statusArea.AddChild(status);
-        void FitStatus()
+        status = new Label
         {
-            // Keep short status messages compact and make long diagnostics scrollable.
-            float limit = status.GetLineHeight() * 3 + status.GetThemeConstant("line_spacing") * 2;
-            statusArea.CustomMinimumSize = new(0, Mathf.Clamp(status.GetCombinedMinimumSize().Y, status.GetLineHeight(), limit));
-        }
-        status.MinimumSizeChanged += FitStatus;
-        FitStatus();
+            Name = "SettingsStatus", Text = "", ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis, MaxLinesVisible = 1,
+            MouseFilter = Control.MouseFilterEnum.Pass, VerticalAlignment = VerticalAlignment.Center,
+            CustomMinimumSize = new(0, 24), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        status.AddThemeFontSizeOverride("font_size", 15);
+        status.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
         var actions = new HBoxContainer();
-        root.AddChild(actions);
+        actions.AddThemeConstantOverride("separation", 8);
         toggle = new Button { Text = "开始领航", TooltipText = "F9" };
         toggle.Pressed += runToggle;
         actions.AddChild(toggle);
-        var saveButton = new Button { Text = "保存设置" };
+        saveButton = new Button { Name = "SaveSettings", Text = "保存设置" };
+        AutopilotTheme.Primary(saveButton);
+        saveFeedback = new Godot.Timer { OneShot = true, IgnoreTimeScale = true, WaitTime = 1.8 };
+        saveFeedback.Timeout += () => saveButton.Text = "保存设置";
+        body.AddChild(saveFeedback);
         saveButton.Pressed += () => SaveSettings(ReadConfig());
         actions.AddChild(saveButton);
         var show = new Button { TooltipText = "F10" };
@@ -85,17 +123,23 @@ public partial class AutopilotPanel : CanvasLayer
         UpdatePetButton();
         show.Pressed += ToggleMonitor;
         actions.AddChild(show);
+        AutopilotTheme.GhostButton(toggle);
+        AutopilotTheme.GhostButton(show);
+        saveButton.CustomMinimumSize = new(134, 41);
+        actions.AddChild(status);
         tabs = new TabContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        tabs.TabAlignment = TabBar.AlignmentMode.Center;
         root.AddChild(tabs);
+        root.AddChild(actions);
+        actions.MoveChild(status, 0);
+        actions.MoveChild(saveButton, -1);
         var live = Page("直播");
         var runModeRow = Row(live, "领航模式");
         navigationMode = Select(runModeRow, ["全自动", "顾问 · 手动操作"], config.AdvisorMode ? 1 : 0);
-        var modeNote = Wrap("");
-        modeNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
-        live.AddChild(modeNote);
+        navigationMode.TooltipText = "全自动由领航操作，顾问只给建议。";
         var deck = new LiveDeckDock { Name = "LiveDeckDock", Layer = 111 };
         AddChild(deck);
-        showDeck = Check(live, "实时牌组 · 侧栏显示卡面", config.ShowDeckPanel);
+        showDeck = Check(live, "侧栏显示牌组", config.ShowDeckPanel);
         void DisplayDeck(bool open)
         {
             monitor.SetDeckOpen(open);
@@ -106,35 +150,32 @@ public partial class AutopilotPanel : CanvasLayer
         {
             DisplayDeck(open);
             try { initial.SaveDeckPreference(open); }
-            catch (Exception ex) { status.Text = "牌组设置保存失败：" + ex.Message; ReportFault("config", ex); }
+            catch (Exception ex) { ShowStatus("牌组设置保存失败：" + ex.Message); ReportFault("config", ex); }
         };
         monitor.DeckRequested += () => showDeck.ButtonPressed = !showDeck.ButtonPressed;
         deck.CloseRequested += () => showDeck.ButtonPressed = false;
         autoNextRun = Check(live, "自动开始下一局", config.AutoNextRun);
-        var nextRunNote = Wrap("通过游戏菜单续局，沿用单人模式、角色与难度。轮换恐惧跟随游戏选出下一位角色。按 F9 可中止。");
-        nextRunNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
-        live.AddChild(nextRunNote);
+        autoNextRun.TooltipText = "沿用单人模式、角色和难度。轮换恐惧跟随游戏选人，按 F9 可中止。";
         void ModeChanged()
         {
             bool advisor = navigationMode.Selected == 1;
-            modeNote.Text = advisor ? "领航给出建议并高亮目标，所有操作由你完成。" : "领航自动规划路线、处理房间并执行战斗。";
             autoCombat.Text = advisor ? "提供战斗建议" : "自动战斗";
         }
-        Section(live, "大肥鱼 · 点击打开菜单，拖动调整位置");
+        Section(live, "大肥鱼");
         petSize = Number(live, "大肥鱼大小", AutopilotConfig.MinPetPercent, AutopilotConfig.MaxPetPercent, 5, config.PetSizePercent);
         petSize.Suffix = "%";
         recentRounds = Number(live, "最近建议（轮）", 1, AutopilotConfig.MaxRecentDecisions, 1, config.RecentDecisionCount);
         var formatRow = Row(live, "显示内容");
-        decisionFormat = Select(formatRow, ["决策与理由摘要", "仅显示决策"], config.ShowDecisionReasons ? 0 : 1);
+        decisionFormat = Select(formatRow, ["决策与理由", "仅显示决策"], config.ShowDecisionReasons ? 0 : 1);
         monitor.SetOptions(config.RecentDecisionCount, config.ShowDecisionReasons, config.PetSizePercent);
         petSize.ValueChanged += _ => ApplyDisplayPreferences();
         recentRounds.ValueChanged += _ => ApplyDisplayPreferences();
         decisionFormat.ItemSelected += _ => ApplyDisplayPreferences();
         cardPreview = Number(live, "选牌预览（秒）", 0, 10, .5, config.CardChoicePreviewSeconds);
         broadcast = Check(live, "打开设置时显示直播页", config.BroadcastMode);
-        Section(live, "游戏操作");
+        Section(live, "战斗与操作");
         autoCombat = Check(live, "自动战斗", config.AutoCombat);
-        battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver（内置）", "我的 API 模型", "SpireAdvisor"],
+        battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver", "我的 API 模型", "SpireAdvisor"],
             Math.Clamp((int)config.BattleMethod, 0, 2));
         battleStatus = Wrap("");
         battleStatus.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
@@ -142,26 +183,22 @@ public partial class AutopilotPanel : CanvasLayer
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
         combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
-        var speedNote = Wrap("动画加速仅限单人。联机只需你安装领航，队友可用原版。领航只替你出牌和投票，队友行动后会重新核对计划。");
-        speedNote.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
-        live.AddChild(speedNote);
+        solverPlayInterval = Number(live, "出牌间隔（秒，0 沿用原速）", 0, 10, .05, config.SolverPlayIntervalSeconds);
+        solverPlayInterval.TooltipText = "单人全自动出牌时，每两步之间的停留时间。";
+        combatAnimationSpeed.TooltipText = "仅用于单人战斗。";
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
-        localActions = Check(live, "本地处理普通奖励与继续操作", config.LocalMechanicalActions);
-        delay = Number(live, "动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
+        localActions = Check(live, "自动领取普通奖励并继续", config.LocalMechanicalActions);
+        delay = Number(live, "局外动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
         navigationMode.ItemSelected += _ => ModeChanged();
         ModeChanged();
         Section(live, "策略偏好");
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
         var models=Page("模型");
-        localBattle = Check(models, "仅战斗辅助 · 地图、事件、商店和奖励由我操作", config.LocalBattleOnly);
-        var localHint = Wrap("连接模型后，可启用路线规划、选牌、商店和对话。测试成功后点击「保存设置」。");
-        localHint.AddThemeColorOverride("font_color", AutopilotTheme.Model);
-        models.AddChild(localHint);
-        localHint.Visible = config.LocalBattleOnly;
+        localBattle = Check(models, "仅战斗辅助，局外由我操作", config.LocalBattleOnly);
+        localBattle.TooltipText = "地图、选牌、商店和事件由你操作。";
         localBattle.Toggled += active =>
         {
-            localHint.Visible = active;
             if (active && battleMethod.Selected == (int)CombatMethod.ApiModel)
             {
                 battleMethod.Select((int)CombatMethod.CombatSolver);
@@ -169,11 +206,32 @@ public partial class AutopilotPanel : CanvasLayer
             }
         };
         battleMethod.ItemSelected += id => { if (id == (long)CombatMethod.ApiModel) localBattle.ButtonPressed = false; };
-        model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
+        model = Field(models, "模型名称", config.Model, "服务商提供的模型 ID");
+        thinking = Select(Row(models, "思考模式"), ["跟随服务默认", "启用思考", "快速决策"],
+            config.ThinkingEnabled is null ? 0 : config.ThinkingEnabled.Value ? 1 : 2);
         deepSeekEconomy = Check(models, "DeepSeek 官方接口省费模式", config.DeepSeekEconomy);
-        deepSeekEconomy.TooltipText = "启用思考时，局外使用轻量思考，计划纠错与 API 战斗使用深度思考。选择快速决策后，全部场景关闭思考。";
-        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,(OperatingSystem.IsMacOS() ? "API Key · macOS 钥匙串加密保存" : "API Key · Windows 账户加密保存"),config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};
+        thinking.TooltipText = "快速决策会为各类请求关闭思考。要求推理的模型会使用服务支持的最低档位。";
+        deepSeekEconomy.TooltipText = "快速决策优先。启用思考时，局外使用轻量思考，计划纠错与 API 战斗使用深度思考。";
+        connectionToggle = new Button { Text = "展开连接设置", Alignment = HorizontalAlignment.Left };
+        AutopilotTheme.GhostButton(connectionToggle, AutopilotTheme.Model);
+        models.AddChild(connectionToggle);
+        connection = new VBoxContainer();
+        models.AddChild(connection);
+        url = Field(connection, "接口地址", config.BaseUrl, "https://api.openai.com/v1");
+        key = Field(connection, OperatingSystem.IsMacOS() ? "API Key · macOS 钥匙串加密保存" :
+            OperatingSystem.IsAndroid() ? "API Key" : "API Key · Windows 账户加密保存", config.ApiKey, "sk-…");
+        key.Secret = true;
+        mode = Select(Row(connection, "协议"), ["Responses", "Chat Completions"], config.ApiMode == "Responses" ? 0 : 1);
+        claudeCode = Check(connection, "通过本机 Claude Code 连接", config.UseClaudeCode);
+        connection.Hide();
+        connectionToggle.Pressed += () =>
+        {
+            connection.Visible = !connection.Visible;
+            connectionToggle.Text = connection.Visible ? "收起连接设置" : "展开连接设置";
+        };
         testButton = new Button { Text = "测试连接与兼容性", TooltipText = "用模拟路线检测指令、JSON 和多步决策。RapidAPI 的 Flash 线路遇到上游 502 时会额外测试备选线路，点击采用后可保存。按服务商规则计费。" };
+        testButton.CustomMinimumSize = new(178, 38);
+        testButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
         testButton.Pressed += async () => await test();
         models.AddChild(testButton);
         connectionFeedback = Wrap(config.CredentialNotice ?? "");
@@ -202,20 +260,25 @@ public partial class AutopilotPanel : CanvasLayer
         thinking.ItemSelected += _ => ConnectionChanged();
         claudeCode.Toggled += _ => ConnectionChanged();
 
-        models.AddChild(new HSeparator());models.AddChild(new Label{Text="经验总结"});reflectAfterRun=Check(models,"每局更新经验总结",config.ReflectAfterRun);useRunExperience=Check(models,"决策时参考经验",config.UseRunExperience);models.AddChild(Wrap("每局结束后在后台更新同一份经验总结，记录路线、事件、商店、奖励和构筑。"));var experienceFolder=new Button{Text="打开经验目录"};experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
+        Section(models, "爬塔经验");
+        reflectAfterRun = Check(models, "每局结束后更新总结", config.ReflectAfterRun);
+        reflectAfterRun.TooltipText = "后台更新同一份总结，记录路线、事件、购物和构筑。";
+        useRunExperience = Check(models, "决策时参考经验", config.UseRunExperience);
+        var experienceFolder = new Button { Text = "打开经验目录", Alignment = HorizontalAlignment.Left };
+        AutopilotTheme.GhostButton(experienceFolder, AutopilotTheme.Model);
+        experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
         var guides = Page("策略");
         BuildNavigationSettings(guides, config);
-        forecastBox = Check(guides,"大肥鱼显示当前胜率预测",config.ShowForecast);
-        guides.AddChild(Wrap("SpireAdvisor 每次作出战斗或局外选择时，会同步刷新预测。"));
+        forecastBox = Check(guides,"显示通关胜率预测",config.ShowForecast);
         guideBox = Check(guides,"参考高进阶构筑与路线统计",config.UseStrategyGuide);
-        guides.AddChild(Wrap("Spire Codex 单人 A10 · 按角色比较卡牌、遗物与事件选项，参考 v0.115.0 和高胜率玩家数据。SpireNet 补充跳牌、构筑与路线统计。"));
+        guideBox.TooltipText = "按角色参考单人 A10 的选牌、遗物、事件与路线统计。";
         searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
-        guides.AddChild(Wrap("向 Spire Codex 查询候选物品，模型也可点名补查持有物品。仅发送物品 ID，结果缓存 36 小时。"));
+        Note(guides, "向 Spire Codex 发送物品 ID，战绩缓存 36 小时。");
 
-        guides.AddChild(new HSeparator());
-        trickBox = Check(guides,"调皮模式 · 单人自动领航",config.MischiefMode);
-        guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。辅助局单独标记，复盘只提炼选牌协同和路线取舍。"));
-        var advanced=Page("高级");persistentSession=Check(advanced,"持续会话（复用历史前缀）",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"扩展场景使用原生按钮语义",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);timeout.ValueChanged += _ => ConnectionChanged();sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);advanced.AddChild(new HSeparator());advanced.AddChild(new Label{Text="本次请求详情"});usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
+        guides.AddChild(AutopilotTheme.Divider());
+        trickBox = Check(guides,"调皮模式（单人全自动）",config.MischiefMode);
+        Note(guides, "每幕可各回血、补金、救场一次。辅助局单独记录。");
+        var advanced=Page("高级");persistentSession=Check(advanced,"复用模型会话",config.PersistentSession);jsonMode=Check(advanced,"要求标准 JSON 决策",config.UseJsonMode);fallback=Check(advanced,"识别其他模组的游戏按钮",config.AllowNativeUiFallback);lightweightDiagnostics=Check(advanced,"精简求解器日志",config.LightweightSolverDiagnostics);workerLimit=Number(advanced,"求解器线程上限（0 跟随原设）",0,16,1,config.SolverWorkerLimit);timeout=Number(advanced,"模型请求超时（秒）",5,300,1,config.RequestTimeoutSeconds);timeout.ValueChanged += _ => ConnectionChanged();sessionTurns=Number(advanced,"会话轮数上限",2,32,1,config.SessionMaxTurns);sessionKilobytes=Number(advanced,"会话输入预算（KiB）",16,512,16,config.SessionMaxInputBytes/1024d);sessionRatio=Number(advanced,"历史长度 / 当前完整局面",1.25,4,.25,config.SessionMaxHistoryRatio);Section(advanced,"最近一次请求");usageDetails=Wrap("等待请求");advanced.AddChild(usageDetails);
         var inspectContext=new Button{Text="查看本次模型上下文"};inspectContext.Pressed+=()=>{string path=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_model_context.json");if(System.IO.File.Exists(path))OS.ShellOpen(path);else SetStatus("下次模型请求后可查看上下文",false);};advanced.AddChild(inspectContext);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
@@ -231,7 +294,7 @@ public partial class AutopilotPanel : CanvasLayer
             margin.AddThemeConstantOverride("margin_bottom", 8);
             scroll.AddChild(margin);
             var content = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            content.AddThemeConstantOverride("separation", 10);
+            content.AddThemeConstantOverride("separation", 6);
             margin.AddChild(content);
             return content;
         }
@@ -279,7 +342,7 @@ public partial class AutopilotPanel : CanvasLayer
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
         localBattle.ButtonPressed = saved.LocalBattleOnly;
-        navigationPicker.Select((int)saved.Navigation);
+        SelectNavigation(saved.Navigation);
         RefreshNavigationSettings();
         if (Guiding)
         {
@@ -329,11 +392,27 @@ public partial class AutopilotPanel : CanvasLayer
             key.GrabFocus();
             return;
         }
-        try { save(value); }
+        if (solverParameters.HasPending && !solverParameters.CommitPending())
+        {
+            saveFeedback.Stop();
+            saveButton.Text = "保存设置";
+            tabs.CurrentTab = tabs.GetTabCount() - 1;
+            ((ScrollContainer)tabs.GetCurrentTabControl()).ScrollVertical = 0;
+            ShowStatus("请检查求解器参数");
+            return;
+        }
+        try
+        {
+            save(value);
+            saveButton.Text = "已保存";
+            saveFeedback.Start();
+        }
         catch (Exception ex)
         {
+            saveFeedback.Stop();
+            saveButton.Text = "保存设置";
             SetConnectionFeedback("保存设置时出错：" + ex.Message);
-            status.Text = connectionFeedback.Text;
+            ShowStatus(connectionFeedback.Text);
             ReportFault("config", ex);
         }
     }
@@ -344,7 +423,7 @@ public partial class AutopilotPanel : CanvasLayer
         bool reasons = decisionFormat.Selected == 0;
         monitor.SetOptions(count, reasons, (int)petSize.Value);
         try { initial.SaveDisplayPreferences(count, reasons, (int)petSize.Value); }
-        catch (Exception ex) { status.Text = "直播设置保存失败：" + ex.Message; ReportFault("config", ex); }
+        catch (Exception ex) { ShowStatus("直播设置保存失败：" + ex.Message); ReportFault("config", ex); }
     }
     private static HBoxContainer Row(VBoxContainer parent, string title)
     {
@@ -355,39 +434,124 @@ public partial class AutopilotPanel : CanvasLayer
     }
     private static void Section(VBoxContainer parent, string title)
     {
-        parent.AddChild(new HSeparator());
-        var caption = Wrap(title);
-        caption.AddThemeColorOverride("font_color", AutopilotTheme.Model);
-        caption.AddThemeFontSizeOverride("font_size", 15);
-        parent.AddChild(caption);
+        parent.AddChild(AutopilotTheme.SectionHeader(title));
+    }
+    private static void Note(VBoxContainer parent, string text)
+    {
+        var inset = new MarginContainer();
+        inset.AddThemeConstantOverride("margin_left", 34);
+        parent.AddChild(inset);
+        var note = Wrap(text);
+        note.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+        note.AddThemeFontSizeOverride("font_size", 15);
+        inset.AddChild(note);
     }
     private static OptionButton Select(HBoxContainer row, string[] options, int selected)
     {
-        var selector = new OptionButton { CustomMinimumSize = new(174, 35) };
+        var selector = new OptionButton { CustomMinimumSize = new(218, 38), FitToLongestItem = false };
         foreach (string option in options) selector.AddItem(option);
         selector.Select(selected);
         row.AddChild(selector);
+        BindRow(row, selector);
         return selector;
     }
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(Wrap(title));var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
-    private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed,AutowrapMode=TextServer.AutowrapMode.WordSmart};parent.AddChild(box);return box;}
-    private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=Row(parent,title);var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
-    public AutopilotConfig ReadConfig()=>new(){LocalBattleOnly=localBattle.ButtonPressed,BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,AutoNextRun=autoNextRun.ButtonPressed,ShowDeckPanel=showDeck.ButtonPressed,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,PetSizePercent=(int)petSize.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,CombatAnimationSpeed=combatAnimationSpeed.Selected+1,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,Navigation=SelectedNavigation,MischiefMode=trickBox.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,DeepSeekEconomy=deepSeekEconomy.ButtonPressed,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    private static CheckBox Check(VBoxContainer parent,string title,bool pressed)
+    {
+        var box = new CheckBox { Text = title, ButtonPressed = pressed, AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new(0, 38),
+            MouseDefaultCursorShape = Control.CursorShape.PointingHand };
+        parent.AddChild(box);
+        return box;
+    }
+    private static SpinBox Number(VBoxContainer parent, string title, double min, double max, double step, double value)
+    {
+        var row = Row(parent, title);
+        var number = new SpinBox { MinValue = min, MaxValue = max, Step = step, Value = value, CustomMinimumSize = new(218,38) };
+        row.AddChild(number);
+        BindRow(row, number);
+        return number;
+    }
+
+    internal static void BindRow(HBoxContainer row, Control input)
+    {
+        var label = row.GetChild<Label>(0);
+        label.MouseFilter = Control.MouseFilterEnum.Ignore;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.AddThemeStyleboxOverride("normal", new StyleBoxEmpty { ContentMarginLeft = 6 });
+        row.CustomMinimumSize = new(0, 38);
+        row.MouseFilter = Control.MouseFilterEnum.Pass;
+        bool Enabled() => input is OptionButton { Disabled: false } or SpinBox { Editable: true } or LineEdit { Editable: true };
+        bool hover = false;
+        Vector2? press = null;
+        var background = AutopilotTheme.RowHover();
+        row.Draw += () => { if (hover && Enabled()) row.DrawStyleBox(background, new Rect2(Vector2.Zero, row.Size)); };
+        row.MouseEntered += () =>
+        {
+            hover = true;
+            row.TooltipText = input.TooltipText;
+            row.MouseDefaultCursorShape = Enabled() ? Control.CursorShape.PointingHand : Control.CursorShape.Arrow;
+            row.QueueRedraw();
+        };
+        row.MouseExited += () => { hover = false; press = null; row.QueueRedraw(); };
+        row.GuiInput += ev =>
+        {
+            if (ev is InputEventMouseMotion move && press is Vector2 p && p.DistanceSquaredTo(move.Position) > 64) press = null;
+            if (ev is not InputEventMouseButton { ButtonIndex: MouseButton.Left } click || !Enabled()) return;
+            if (click.Pressed) { press = click.Canceled ? null : click.Position; return; }
+            var down = press;
+            press = null;
+            if (click.Canceled || down == null || down.Value.DistanceSquaredTo(click.Position) > 64 ||
+                !new Rect2(Vector2.Zero, row.Size).HasPoint(click.Position)) return;
+            if (input is OptionButton option)
+            {
+                option.GrabFocus();
+                option.ShowPopup();
+            }
+            else
+            {
+                var edit = input is SpinBox number ? number.GetLineEdit() : (LineEdit)input;
+                edit.GrabFocus();
+                edit.SelectAll();
+            }
+            row.AcceptEvent();
+        };
+    }
+    public AutopilotConfig ReadConfig()=>new(){LocalBattleOnly=localBattle.ButtonPressed,BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,AutoNextRun=autoNextRun.ButtonPressed,ShowDeckPanel=showDeck.ButtonPressed,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,PetSizePercent=(int)petSize.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,CombatAnimationSpeed=combatAnimationSpeed.Selected+1,SolverPlayIntervalSeconds=solverPlayInterval.Value,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,Navigation=SelectedNavigation,MischiefMode=trickBox.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,DeepSeekEconomy=deepSeekEconomy.ButtonPressed,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
     internal Func<string>? ReadSpireAdvisorStatus { get; set; }
     internal void RefreshBattleStatus() => SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
     private void SetBattleStatus(string status)
     {
         var hint = battleMethod.Selected switch
         {
-            1 => "按回合规划出牌，默认优先整局通关。此模式可能大幅增加 API 用量和费用。",
-            2 => string.IsNullOrEmpty(status) ? "使用内置 SpireAdvisor，在本机运行。" : status,
-            _ => "使用领航内置的战斗求解器。"
+            1 => "按回合调用模型，可能大幅增加 API 费用。",
+            2 when status != "SpireAdvisor 推理服务已连接" => status,
+            _ => ""
         };
         if (battleStatus.Text != hint) battleStatus.Text = hint;
+        battleStatus.Visible = !string.IsNullOrWhiteSpace(hint);
     }
     public void ToggleVisible(){if(body.Visible)body.Hide();else ShowPanel();}
-    public void ShowPanel(){monitor.CloseMenu();if(broadcast.ButtonPressed)tabs.CurrentTab=0;connection.Hide();connectionToggle.Text="展开连接设置";key.Secret=true;RefreshBattleStatus();FitSettings();body.Show();}
-    public void SetStatus(string text,bool running){if(status.Text!=text){status.Text=text;status.GetParent<ScrollContainer>().ScrollVertical=0;}monitor.SetRunning(running);string label=running?"暂停领航":"开始领航";if(toggle.Text!=label)toggle.Text=label;}
+    public void ShowPanel()
+    {
+        if (Guiding) return;
+        if (broadcast.ButtonPressed) tabs.CurrentTab = 0;
+        OpenSettingsSurface();
+    }
+    private void ShowStatus(string text)
+    {
+        if (status.TooltipText == text) return;
+        status.TooltipText = text;
+        status.Text = text is "顾问模式 · 等你操作" or "就绪" ? "" : text.ReplaceLineEndings(" ");
+    }
+
+    public void SetStatus(string text, bool running)
+    {
+        ShowStatus(text);
+        monitor.SetRunning(running);
+        string label = running ? "暂停领航" : "开始领航";
+        if (toggle.Text != label) toggle.Text = label;
+    }
     public void SetMonitorState(string text)=>monitor.SetPhase(text);
     public void SetPetMotion(string motion)=>monitor.SetPetMotion(motion);
     public void SetDecision(string text)=>monitor.SetCurrentDetails(text);
@@ -400,17 +564,5 @@ public partial class AutopilotPanel : CanvasLayer
     public void SetModelChoice(string action, string reason) => monitor.SetModelChoice(action, reason);
     public void SetPaused(string message, bool cancelled) => monitor.SetPaused(message, cancelled);
     public void ToggleMonitor()=>monitor.ToggleMonitor();public void ShowMonitor()=>monitor.ShowMonitor();
-    private void FitSettings()
-    {
-        var viewport = GetViewport().GetVisibleRect().Size;
-        if (viewport.X <= 0 || viewport.Y <= 0) return;
-        var available = (viewport - new Vector2(24, 24)).Max(Vector2.One);
-        // Reflow pages at normal window sizes. Scale only below the width of the action bar.
-        var scale = Math.Min(1f, Math.Min(available.X / 416f, available.Y / 364f));
-        body.Scale = Vector2.One * scale;
-        body.Size = (available / scale).Min(new Vector2(612, 662)).Floor();
-        var room = viewport - body.Size * scale;
-        body.Position = new Vector2(Mathf.Clamp(room.X - 12, 12, 30), Mathf.Clamp(room.Y - 12, 12, 105));
-    }
     public override void _ExitTree(){if(body!=null&&GetViewport() is {} viewport){viewport.SizeChanged-=FitSettings;viewport.SizeChanged-=FitChat;}}
 }

@@ -62,6 +62,8 @@ public sealed partial class GameAdapter
 
     internal sealed record MerchantThrow(int slot, int heldCount, bool fakeMerchant, string consequence, object? potion);
     private string? inspectedShopVisit;
+    internal bool ReturningFromShop => CurrentShop == null && inspectedShopVisit != null
+        && inspectedShopVisit == ShopVisit && AtMerchantEntrance;
 
     private bool CaptureMerchantChoice(Node scene, Player player)
     {

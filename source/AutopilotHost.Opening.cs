@@ -6,6 +6,15 @@ namespace SpireAutopilot;
 
 public partial class GameAdapter
 {
+    internal void ShowOpeningHighlight(ApiCombatOption option)
+    {
+        // Hand and pile selectors use logical ids rather than a Godot holder id.
+        var action = option.Legal;
+        if (action.Kind == "select_card" && option.Hint?.Card is { } card)
+            action = action with { Details = new ShopCardChoice(card.Id.Entry, false, ShopObjectKey(card)) };
+        ShowAdviceHighlight(action);
+    }
+
     internal DecisionFrame OpeningRequest(ApiCombatFrame frame, LegalAction[] candidates)
     {
         var player = LocalCombatPlayer(frame.Battle) ?? throw new InvalidOperationException("等待本机角色同步。");
@@ -54,6 +63,7 @@ public partial class AutopilotHost
         public long AwaitSelectionUntilMs;
         public bool Finished;
         public bool Manual;
+        public int? AdviceStamp;
     }
 
     private Opening? opening;
@@ -75,7 +85,7 @@ public partial class AutopilotHost
     {
         if (opening is not { } active) return false;
         bool waiting = active.Pending != null;
-        panel.BeginCurrent(waiting ? "模型" : "执行", active.Phase, active.Key);
+        panel.BeginCurrent(waiting ? "模型" : config.AdvisorMode ? "顾问" : "执行", active.Phase, active.Key);
         if (waiting) panel.SetCurrentDetails(active.Label);
         else panel.SetModelChoice(active.Label, active.Reason);
         panel.SetCurrentMetrics(waiting && active.Timer.ElapsedMilliseconds >= 100 ? $"已等待 {active.Timer.Elapsed.TotalSeconds:F1} 秒" : "");
@@ -111,7 +121,7 @@ public partial class AutopilotHost
                 opening.Request = request;
                 opening.Label = $"正在比较 {candidates.Length} 个开局选项";
                 Record($"OPENING_MODEL_START choices={candidates.Length} min={frame.MinSelect} max={frame.MaxSelect}");
-                opening.Pending = battleProvider.DecideAsync(config, request, opening.Cancel.Token);
+                opening.Pending = battleProvider.DecideAsync(config, DecisionContext.CombatTurn(request), opening.Cancel.Token);
                 return true;
             }
         }
@@ -123,7 +133,7 @@ public partial class AutopilotHost
             current.Timer.ElapsedMilliseconds < current.AwaitSelectionUntilMs) return true;
         try
         {
-            if (frame.Selected != current.InitialCount + current.Submitted)
+            if (!config.AdvisorMode && frame.Selected != current.InitialCount + current.Submitted)
                 throw new InvalidOperationException("玩家已调整开局选牌。");
             if (current.Pending is { } completed)
             {
@@ -138,6 +148,18 @@ public partial class AutopilotHost
                 RememberChatDecision(current.Request!, current.Label, current.Reason);
                 Record($"OPENING_MODEL_READY picks={picks.Length} elapsedMs={current.Timer.ElapsedMilliseconds}");
             }
+            if (config.AdvisorMode)
+            {
+                int stamp = frame.ChoiceStamp();
+                if (current.AdviceStamp == stamp) return true;
+                current.AdviceStamp = stamp;
+                var suggestion = OpeningAdvice(frame, current.Picks, current.InitialCount);
+                current.Phase = "开局选牌建议";
+                current.Label = suggestion?.Legal.Label ?? "按当前选择继续";
+                if (suggestion == null) game.ClearAdviceHighlight();
+                else game.ShowOpeningHighlight(suggestion);
+                return true;
+            }
             var next = current.Picks.TryPeek(out var pickNext)
                 ? frame.Options.FirstOrDefault(o => o.Legal.Id == pickNext.Legal.Id && o.CardId == pickNext.CardId
                     && o.Legal.Label == pickNext.Legal.Label && !o.Selected)
@@ -148,13 +170,6 @@ public partial class AutopilotHost
                 return true;
             }
             if (current.Request == null) current.Label = next.Legal.Label;
-            if (config.AdvisorMode)
-            {
-                current.Phase = "开局选牌建议";
-                current.Finished = true;
-                game.ShowAdviceHighlight(next.Legal);
-                return true;
-            }
             current.Phase = "确认开局选牌";
             if (current.Picks.Count > 0) current.Picks.Dequeue();
             if (next.Legal.Kind == "select_card")
@@ -170,12 +185,32 @@ public partial class AutopilotHost
         {
             current.Manual = true;
             current.Phase = "请手动完成开局选择";
-            current.Label = "选好后由求解器继续出牌";
+            current.Label = config.AdvisorMode ? "选好后继续提供建议" : "选好后由求解器继续出牌";
             current.Reason = "";
             panel.ReportFault("combat", error, "CombatOpening");
             Record("OPENING_MANUAL " + error.GetType().Name);
         }
         return true;
+    }
+
+    // Keep the original order intact: undoing a pick restores its place in the advice.
+    // Some native prompts hide selected holders, others keep them with Selected=true.
+    private static ApiCombatOption? OpeningAdvice(ApiCombatFrame frame, Queue<ApiCombatOption> picks, int initialCount)
+    {
+        int desired = Math.Clamp(initialCount + picks.Count(p => p.Legal.Kind == "select_card"),
+            frame.MinSelect, Math.Max(frame.MinSelect, frame.MaxSelect));
+        foreach (var pick in picks)
+        {
+            if (pick.Legal.Kind == "select_card" && frame.Selected >= desired) continue;
+            if (pick.Legal.Kind is "alternative" or "confirm" && frame.Selected < frame.MinSelect) continue;
+            var live = frame.Options.FirstOrDefault(o => !o.Selected && o.Legal.Kind == pick.Legal.Kind &&
+                (pick.CardId != null ? o.CardId == pick.CardId : o.Legal.Id == pick.Legal.Id));
+            if (live != null) return live;
+        }
+        if (frame.Selected >= frame.MinSelect)
+            return frame.Options.FirstOrDefault(o => o.Legal.Kind == "confirm")
+                ?? frame.Options.FirstOrDefault(o => o.Legal.Kind == "alternative" && frame.Selected == 0);
+        return GameAdapter.RecommendForcedChoice(frame)?.Option;
     }
 
     private static ApiCombatOption[] ParseOpeningPicks(ApiCombatFrame frame, ModelDecision decision)
