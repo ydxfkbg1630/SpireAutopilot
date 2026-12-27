@@ -376,7 +376,7 @@ public sealed partial class GameAdapter
         return scene;
     }
 
-    private object CaptureCards(Node scene, Player? player = null)
+    private object CaptureCards(Node scene, Player? player = null, bool localCombatChoice = false)
     {
         object? completion = Member(scene, "_completionSource");
         if (Member(completion, "Task") is Task { IsCompleted: true }
@@ -418,8 +418,11 @@ public sealed partial class GameAdapter
                 var card = holder.CardModel!;
                 bool isSelected = selected.Contains(card);
                 Add(holder, (isSelected ? "取消选择：" : "选择卡牌：") + card.Title, "select_card",
-                    new ShopCardChoice(SnapshotCard(card), isSelected, ShopObjectKey(card)), () =>
+                    new ShopCardChoice(localCombatChoice ? card.Id.Entry : SnapshotCard(card), isSelected, ShopObjectKey(card)), () =>
                 {
+                    if (!LiveVisible(holder) || holder.CardModel != card || !holder.Hitbox.IsEnabled ||
+                        Member(holder, "_isClickable") is false)
+                        throw new InvalidOperationException("卡牌位置已更新，重新评估。");
                     if (scene is NCardGridSelectionScreen && grid != null) grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
                     else holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 });
@@ -437,7 +440,7 @@ public sealed partial class GameAdapter
                     {
                         bool isSelected = selected.Contains(card);
                         string key = ShopObjectKey(card);
-                        var details = new ShopCardChoice(SnapshotCard(card), isSelected, key);
+                        var details = new ShopCardChoice(localCombatChoice ? card.Id.Entry : SnapshotCard(card), isSelected, key);
                         string id = $"select_card:{grid.GetInstanceId()}:{key}";
                         actions.Add(new LegalAction(id, (isSelected ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", details));
                         dispatch[id] = () => pick.Invoke(scene, [card]);
@@ -452,6 +455,7 @@ public sealed partial class GameAdapter
             else if (type == "NBackButton")
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
+        if (localCombatChoice) return scene.GetType().Name;
         if (player != null && (scene is NDeckUpgradeSelectScreen ||
             (scene is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NSimpleCardSelectScreen &&
              Member(prefs, "MaxSelect") is int max && max > 1)))

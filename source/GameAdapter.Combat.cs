@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Godot;
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -36,14 +37,16 @@ internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? Choi
 {
     // A frame is captured anew on the game thread. Discard estimates with it.
     internal readonly Dictionary<Creature, int> IncomingByTarget = new();
+    internal string? PromptKey { get; init; }
     internal int ChoiceStamp()
     {
         var hash = new HashCode();
         hash.Add(ChoiceKey);
+        hash.Add(PromptKey);
         hash.Add(Selected);
         hash.Add(MinSelect);
         hash.Add(MaxSelect);
-        foreach (var option in Options.Where(o => o.Legal.Kind is "select_card" or "select_bundle"))
+        foreach (var option in Options)
         {
             hash.Add(option.Legal.Id);
             hash.Add(option.Selected);
@@ -73,7 +76,12 @@ public sealed partial class GameAdapter
     internal IEnumerable<string> ApiCombatHandIds(ApiCombatFrame frame) =>
         LocalCombatPlayer(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
 
-    internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null)
+    // Native prompts can suspend the enemy move and turn setup just as they can suspend a played card.
+    internal ApiCombatFrame? CaptureForcedChoice() => CaptureCombatFrame(null, choiceOnly: true);
+
+    internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null) => CaptureCombatFrame(waitingKey, choiceOnly: false);
+
+    private ApiCombatFrame? CaptureCombatFrame(string? waitingKey, bool choiceOnly)
     {
         apiCombatDispatch.Clear();
         var manager = CombatManager.Instance;
@@ -83,20 +91,20 @@ public sealed partial class GameAdapter
             || run.IsChangingRooms || LocalCombatPlayer(combat) is not { PlayerCombatState: { } state } player
             || player.Creature.IsDead || run.ActionQueueSet.WasReset) return null;
         bool coop = CoopRun.IsMultiplayer(combat.RunState);
-        if (!coop && combat.CurrentSide != CombatSide.Player) return null;
 
         var screen = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
         string? screenType = screen?.GetType().Name;
         var nativeAction = run.ActionExecutor.CurrentlyRunningAction;
         // A choice can hold the current native action open. Read it before testing executor readiness.
         if (screen is ICardSelectionScreen or NCardGridSelectionScreen or NCardRewardSelectionScreen or NChooseABundleSelectionScreen)
-            return LiveVisible(screen) ? CaptureApiCombatGrid(combat, state.TurnNumber, screen, waitingKey) : null;
+            return LiveVisible(screen) ? CaptureApiCombatGrid(combat, state.TurnNumber, screen, waitingKey, choiceOnly) : null;
         if (screenType is null or "NCombatRoom" || screen is NPlayerHand)
         {
             if (NPlayerHand.Instance is { IsInCardSelection: true } hand && LiveVisible(hand))
-                return CaptureApiCombatHand(combat, state.TurnNumber, hand, nativeAction, waitingKey);
+                return CaptureApiCombatHand(combat, state.TurnNumber, hand, nativeAction, waitingKey, choiceOnly);
         }
         else return null;
+        if (choiceOnly) return null;
 
         // In multiplayer the executor can be idle while a remote player's queue is
         // suspended for a choice. Only a local prompt or pending local action blocks us.
@@ -209,7 +217,7 @@ public sealed partial class GameAdapter
     private readonly ConditionalWeakTable<object, Dictionary<CardModel, string>> pileActionIds = new();
 
     private ApiCombatFrame? CaptureCombatPile(CombatState combat, int turn, NCombatPileCardSelectScreen screen,
-        object completion, string? waitingKey)
+        object completion, string? waitingKey, bool choiceOnly)
     {
         string session = ShopObjectKey(completion);
         string key = $"pile:{screen.GetInstanceId()}:{session}";
@@ -234,7 +242,7 @@ public sealed partial class GameAdapter
             // The API plan grammar accepts select_card:<number>. Allocate once per prompt,
             // so consecutive draws of the same card cannot consume one another's actions.
             if (!ids.TryGetValue(card, out var id)) ids[card] = id = "select_card:" + ++nextApiCombatId;
-            var details = new ShopCardChoice(ApiCombatCard(card, card.Pile?.Type ?? PileType.Draw), chosen, ShopObjectKey(card));
+            var details = new ShopCardChoice(choiceOnly ? card.Id.Entry : ApiCombatCard(card, card.Pile?.Type ?? PileType.Draw), chosen, ShopObjectKey(card));
             options.Add(new(new(id, (chosen ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", details),
                 ApiCombatId(card), card.Type.ToString(), Selected: chosen) { Hint = new(null, card) });
             apiCombatDispatch.Add(id, () =>
@@ -253,25 +261,25 @@ public sealed partial class GameAdapter
             options.Add(new(new(id, "确认已选卡牌", "confirm")));
             apiCombatDispatch.Add(id, () => Click(confirm));
         }
-        return new(combat, turn, key, new
+        return new(combat, turn, key, choiceOnly ? null : new
         {
             selectionScreen = screen.GetType().Name, selectionInstance = screen.GetInstanceId(), selectionSession = session,
             prompt = Text(prefs.Prompt), minSelect = min, maxSelect = max, manualConfirmation = prefs.RequireManualConfirmation,
             selected = selected.Select(c => ApiCombatCard(c, c.Pile?.Type ?? PileType.Draw)).ToArray()
-        }, selected.Count, min, max, options);
+        }, selected.Count, min, max, options) { PromptKey = prefs.Prompt?.LocEntryKey };
     }
 
-    private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey)
+    private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey, bool choiceOnly)
     {
         object? completion = Member(screen, "_completionSource");
         if (screen is NCombatPileCardSelectScreen pile && completion != null)
-            return CaptureCombatPile(combat, turn, pile, completion, waitingKey);
+            return CaptureCombatPile(combat, turn, pile, completion, waitingKey, choiceOnly);
         string key = "grid:" + screen.GetInstanceId() + ":" + (completion == null ? 0 : RuntimeHelpers.GetHashCode(completion));
-        if (key == waitingKey) return null;
+        if (key == waitingKey || Member(Member(screen, "_peekButton"), "IsPeeking") is true) return null;
         dispatch.Clear();
         actions.Clear();
         selectionWaiting = false;
-        object details = CaptureCards(screen);
+        object details = CaptureCards(screen, localCombatChoice: choiceOnly);
         if (selectionWaiting || actions.Count == 0 || Member(completion, "Task") is Task { IsCompleted: true }) return null;
         var selected = Items(Member(screen, "_selectedCards")).OfType<CardModel>().ToArray();
         var holders = Walk(screen).OfType<NCardHolder>().Where(LiveVisible).ToDictionary(h => h.GetInstanceId());
@@ -283,18 +291,28 @@ public sealed partial class GameAdapter
             {
                 string cardId = ApiCombatId(card);
                 bool isSelected = selected.Contains(card);
-                options.Add(new(action with { Details = new { card = ApiCombatCard(card, card.Pile?.Type ?? PileType.Hand), selected = isSelected } },
+                options.Add(new(choiceOnly ? action : action with { Details = new { card = ApiCombatCard(card, card.Pile?.Type ?? PileType.Hand), selected = isSelected } },
                     cardId, card.Type.ToString(), Selected: isSelected) { Hint = new(null, card) });
             }
             else options.Add(new(action));
-            apiCombatDispatch.Add(action.Id, dispatch[action.Id]);
+            var click = dispatch[action.Id];
+            apiCombatDispatch.Add(action.Id, () =>
+            {
+                if (!LiveVisible(screen) || !ReferenceEquals(screen, ActiveScreenContext.Instance.GetCurrentScreen()) ||
+                    !ReferenceEquals(completion, Member(screen, "_completionSource")) ||
+                    Member(completion, "Task") is Task { IsCompleted: true } || Member(screen, "_screenComplete") is true ||
+                    Member(Member(screen, "_peekButton"), "IsPeeking") is true)
+                    throw new InvalidOperationException("战斗选牌已更新，重新评估。");
+                click();
+            });
         }
         object? prefs = Member(screen, "_prefs");
-        return new(combat, turn, key, details, selected.Length, Member(prefs, "MinSelect") as int? ?? 1,
-            Member(prefs, "MaxSelect") as int? ?? 1, options);
+        int min = Member(prefs, "MinSelect") as int? ?? (Member(screen, "_canSkip") is true ? 0 : 1);
+        return new(combat, turn, key, details, selected.Length, min, Member(prefs, "MaxSelect") as int? ?? 1, options)
+        { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey };
     }
 
-    private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source, string? waitingKey)
+    private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source, string? waitingKey, bool choiceOnly)
     {
         object? completion = Member(hand, "_selectionCompletionSource");
         if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true
@@ -308,17 +326,22 @@ public sealed partial class GameAdapter
         var options = new List<ApiCombatOption>();
         var liveHand = LocalCombatPlayer(combat)?.PlayerCombatState?.Hand;
         if (liveHand == null) return null;
+        bool IsCurrent() => LiveVisible(hand) && hand.IsInCardSelection && hand.PeekButton?.IsPeeking != true &&
+            !(NOverlayStack.Instance?.ScreenCount > 0) && ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")) &&
+            Member(completion, "Task") is Task { IsCompleted: false } &&
+            Items(Member(hand, "_selectedCards")).OfType<CardModel>().SequenceEqual(selected);
         foreach (var holder in hand.ActiveHolders.Where(LiveVisible))
         {
             if (holder.CardModel is not { } card || !holder.Hitbox.IsEnabled || Member(holder, "_isClickable") is false
                 || !liveHand.Cards.Contains(card) || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
             string id = "select_card:" + holder.GetInstanceId();
-            options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", new { card = ApiCombatCard(card, PileType.Hand) }),
+            object details = choiceOnly ? new ShopCardChoice(card.Id.Entry, false, ShopObjectKey(card)) : new { card = ApiCombatCard(card, PileType.Hand) };
+            options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", details),
                 ApiCombatId(card), card.Type.ToString()) { Hint = new(null, card) });
             apiCombatDispatch.Add(id, () =>
             {
-                if (!hand.IsInCardSelection || holder.CardNode == null || NOverlayStack.Instance?.ScreenCount > 0 ||
-                    !ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")))
+                if (!IsCurrent() || !LiveVisible(holder) || holder.CardNode == null || holder.CardModel != card ||
+                    !holder.Hitbox.IsEnabled || !liveHand.Cards.Contains(card) || selectionFilter?.Invoke(card) == false)
                     throw new InvalidOperationException("等待手牌选择就绪。");
                 holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 if (ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")) &&
@@ -330,19 +353,23 @@ public sealed partial class GameAdapter
         if (Member(hand, "_selectModeConfirmButton") is NClickableControl confirm && Enabled(confirm))
         {
             options.Add(new(new("confirm", "确认手牌选择", "confirm")));
-            apiCombatDispatch.Add("confirm", () => Click(confirm));
+            apiCombatDispatch.Add("confirm", () =>
+            {
+                if (!IsCurrent()) throw new InvalidOperationException("待确认的手牌已更新。");
+                Click(confirm);
+            });
         }
         if (options.Count == 0) return null;
         int min = Member(prefs, "MinSelect") as int? ?? 1;
         int max = Member(prefs, "MaxSelect") as int? ?? 1;
-        return new(combat, turn, key, new
+        return new(combat, turn, key, choiceOnly ? null : new
         {
             screen = "HandCardSelect", source = source?.GetType().Name,
             sourceCard = source is PlayCardAction play && play.NetCombatCard.ToCardModelOrNull() is { } played
                 ? ApiCombatCard(played, PileType.Play) : null,
             mode = hand.CurrentMode.ToString(), prompt = Text(Member(prefs, "Prompt")), minSelect = min, maxSelect = max,
             selected = selected.Select(card => ApiCombatCard(card, PileType.Hand)).ToArray()
-        }, selected.Length, min, max, options);
+        }, selected.Length, min, max, options) { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey };
     }
 
     private string ApiCombatId(CardModel card) => apiCombatCardIds.GetValue(card, _ => "c" + ++nextApiCombatId);

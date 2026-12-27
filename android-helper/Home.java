@@ -38,7 +38,7 @@ public final class Home extends Activity {
         ScrollView view=new ScrollView(this);view.setBackgroundColor(NAVY);view.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24),dp(30),dp(24),dp(28));view.addView(root);setContentView(view);
-        text(root,"尖塔全程领航    /    0.5.44",14,MINT,0,true);
+        text(root,"尖塔全程领航    /    0.5.45",14,MINT,0,true);
         text(root,"领航推理助手",30,WHITE,8,true);
         text(root,"SpireAdvisor  ·  手机本地运行",15,MUTED,4,false);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(18),dp(20),dp(20));

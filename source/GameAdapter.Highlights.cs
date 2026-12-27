@@ -68,11 +68,14 @@ public sealed partial class GameAdapter
             {
                 if (!Matches(holder)) holder = Walk(screen).OfType<NCardHolder>().FirstOrDefault(Matches);
                 return holder?.Hitbox;
-            });
+            }, point: InCombat);
             return;
         }
         var control = node switch
         {
+            null when recommendation.Id == "confirm" && NPlayerHand.Instance is { IsInCardSelection: true } hand
+                => Member(hand, "_selectModeConfirmButton") as Control,
+            NCardHolder cardHolder => cardHolder.Hitbox,
             NMerchantSlot slot => slot.Hitbox,
             NCardBundle bundle => bundle.Hitbox,
             _ => node as Control
