@@ -14,7 +14,6 @@ public partial class AutopilotHost
     {
         foreach (var cts in explanations.ToArray()) cts.Cancel();
         localWaitToken = null;
-        exitedLocalShop = null;
     }
 
     private void WaitForLocalChoice(DecisionFrame frame)
