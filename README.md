@@ -1,22 +1,31 @@
 <div align="center">
   <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
-  <p></p>
+  <p>
   <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53"><img alt="发行版本 0.5.53" src="docs/images/release.svg"></a>
   <a href="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml"><img alt="自动测试" src="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="代码许可 Apache 2.0" src="docs/images/license.svg"></a>
-  <p><strong>跟着大肥鱼的提示自己打，或让它接手整局。</strong><br>为《杀戮尖塔 2》规划路线、挑选奖励、逛商店和出牌。支持单人和多人联机。</p>
+  </p>
+  <p><strong>让桌宠「大肥鱼」带你爬一局，或跟着提示亲手打。</strong><br>《杀戮尖塔 2》单人和联机模组。选路、挑牌、逛店、出牌用药，随时可以接手。</p>
   <p><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748"><strong>Steam 订阅</strong></a> · <a href="docs/GUIDE.md"><strong>图文教程</strong></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://github.com/ydxfkbg1630/SpireAutopilot/issues">反馈</a></p>
 </div>
 
 ## 下载 v0.5.53
 
-适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版内置 **CombatSolver**，只想算牌可以直接玩。想让 **SpireAdvisor** 在本机选牌、走图或打牌，选完整版。点击文件大小下载，点击平台名称查看安装步骤。
+适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版自带 **CombatSolver**，本机算牌，接入自己的 API 后还能走图选牌。完整版另含 **SpireAdvisor**，默认由本机先选，API 补充理由。使用模型服务按提供商规则计费。[纯本地设置](docs/GUIDE.md#engines)
 
-| 平台 | 轻量版 | 完整版 |
+| 安装教程 | 轻量版下载 | 完整版下载 |
 | :--- | :--- | :--- |
 | [**Windows**](docs/GUIDE.md#windows) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Windows.zip) |
 | [**Android**](docs/GUIDE.md#android) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-Workshop.zip) | [610 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-PlayerPower.zip) |
 | [**macOS**](docs/GUIDE.md#macos) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS.zip) |
+
+## 跟着顾问打一场
+
+这回合有 3 费。金色箭头指着 2 费的「痛击」，红框圈住蛮兽。先挂易伤，剩 1 费补「打击」。想求稳，改出「防御」也行，顾问会顺着你打出的牌接着算。
+
+[![铁甲战士对阵蛮兽，金色箭头指向痛击，红框标出目标](docs/images/combat.jpg)](docs/images/combat.jpg)
+
+**单人顾问可以跨回合沿用 CombatSolver 的路线。** 跟着建议出牌，抽牌和局面也符合预期，换回合就能接着看下一步。图中这场战斗打了 5 回合、15 步，只搜索了 1 次。换牌、换目标、局面发生意外变化或路线用完时，顾问会重新规划。
 
 > **第一次玩，建议先试一场顾问。** 在新手教程选「手动顾问 → 仅战斗辅助」。进入战斗就能看到推荐手牌和目标。想看它自己打，点大肥鱼切到全自动。
 
@@ -25,20 +34,12 @@
 
 1. 从上表下载 **Windows 完整版**。停用工坊版或取消订阅，退出游戏。
 2. 在 Steam 库右键游戏，选「管理 → 浏览本地文件」。把旧的手动安装目录移到游戏外备份。
-3. 解压 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏的 `mods`。打开 `mods/SpireAutopilot/`，可以直接看到 `SpireAutopilot.dll` 和 `advisor` 文件夹。
-4. 启动游戏，只启用本地这一份领航。按 **F8 → 策略 → 局外决策**，看到四个选项就装对了。两版的连接设置分开保存，首次切换请在「模型」页确认。
+3. 解压 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏的 `mods`。打开 `mods/SpireAutopilot/`，可以直接看到 `SpireAutopilot.dll`、`SpireAutopilot.json` 和 `advisor` 文件夹。
+4. 启用本地这一份领航，按游戏提示重启。按 **F8 → 直播 → 战斗方式**，能选到 **SpireAdvisor** 就装对了。两版的连接设置分开保存，首次切换请在「模型」页确认。
 
 [查看目录树和首次设置](docs/GUIDE.md#windows)
 
 </details>
-
-## 跟着顾问打一场
-
-这一手有 3 点能量。金色箭头指向 2 费的「痛击」，红框圈住蛮兽。先挂上易伤，剩下 1 费还能再出一张「打击」。想换成「防御」也可以，顾问会从你打出的那张牌接着算。
-
-[![铁甲战士对阵蛮兽，金色箭头指向痛击，红框标出目标](docs/images/combat.jpg)](docs/images/combat.jpg)
-
-**v0.5.53 的单人顾问会记住整场路线。** 用 CombatSolver 跟着建议打，换回合就接着看下一步。这场实测打了 5 回合、15 步，求解器只搜索了 1 次。改打别的牌、改换目标、局面偏离预期或路线走完时，才会重新规划。
 
 | 地图与本局记录 | 完整版的局外决策 |
 | :---: | :---: |
