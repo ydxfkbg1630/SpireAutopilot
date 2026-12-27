@@ -11,14 +11,14 @@ $archive = (Resolve-Path -LiteralPath $AdvisorArchive).Path
 $weights = (Resolve-Path -LiteralPath $AdvisorWeights).Path
 $runtimeAssets = (Resolve-Path -LiteralPath $AdvisorRuntimeAssets).Path
 $expectedArchive = '535f0d13cb6ba81ae1c970c23f01cdf7ad34c0d748e78d99faf06423a000e9c9'
-$modelDigests = @{
-    'DEFECT-s48d12-h15-v104813-ema.pt' = '7ccd0b179b1835032d69410c169a5781e6501cc06481e1cb747172b28cf1225f'
-    'FOOL-s44fr4-h15-v255133-ema.pt' = '579f2cad5bc2076ba39a35d7050fe924ad33d67e2e74370f56037322ac9d52c0'
-    'IRONCLAD-s49r4-h18-v97070-ema.pt' = 'c79ee4cafc1fa5939378eabb4855670184c4fb885fea640bbd6e367475a60222'
-    'NECROBINDER-s50r4-h12-v107696-ema.pt' = 'db5b4ef330d0ef63f8ec53ec2eb7ad482ee8f5698b85a9b84c4bf5827fd02b6b'
-    'REGENT-s58r4-h15-v64618-ema.pt' = 'd8a02d6ed8370731739ac248924414367459fa8af1c27417aafcd4839eafd2b7'
-    'SILENT-s59r4-h18-v244774-ema.pt' = 'a9637cc156e593df3516bb838cb0419f587d638efc31b201f68efeeb9175c96c'
+$modelDigests = @{}
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'AdvisorWeights.json') | ConvertFrom-Json
+foreach ($entry in $manifest.models) {
+    if ($entry.file -notmatch '^(DEFECT|FOOL|IRONCLAD|NECROBINDER|REGENT|SILENT)-[a-z0-9-]+\.pt$') { throw 'Unexpected checkpoint name' }
+    $modelDigests.Add($entry.file, $entry.sha256)
 }
+$roles = @($modelDigests.Keys | ForEach-Object { $_.Split('-')[0] } | Sort-Object -Unique)
+if ($modelDigests.Count -ne 6 -or $roles.Count -ne 6) { throw 'Expected one checkpoint per character' }
 
 function Assert-Digest([string]$Path, [string]$Expected) {
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) {
@@ -44,10 +44,12 @@ foreach ($name in $modelDigests.Keys) {
     Copy-Item -LiteralPath (Join-Path $weights $name) -Destination $models
 }
 @'
-SpireAdvisor v1.9.0 and SpireNet v2.2 Standard EMA checkpoints
+SpireAdvisor v1.9.0 and SpireNet v2.2 EMA checkpoints, including Defect S61 and Ironclad D2 by xjdxx123.
 Copyright (c) 2026 YuuLuo. MIT license, see LICENSE.
 https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0
 https://github.com/YuuLuo/spirenet/releases/tag/v2.2
+https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0
+https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939
 '@ | Set-Content -LiteralPath (Join-Path $advisor 'NOTICE.txt') -Encoding utf8
 '{"start_visible":false,"highlight_enabled":false,"show_topbar_winrate":false}' |
     Set-Content -LiteralPath (Join-Path $advisor 'SpireAdvisor.config.json') -Encoding ascii

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -76,6 +77,7 @@ internal sealed partial class SpireAdvisorBridge
         if (!hasBundle) return;
         try
         {
+            RetireSupersededWeights();
             embedded = new EmbeddedLoadContext().LoadFromAssemblyPath(BundleAssembly);
             TryBind(embedded);
             var config = RequireType(embedded, "SpireAdvisor.Config");
@@ -87,6 +89,37 @@ internal sealed partial class SpireAdvisorBridge
         {
             compatibilityIssue = "SpireAdvisor 初始化遇到问题，请重新安装领航";
             GD.PushWarning("[SpireAutopilot] Embedded SpireAdvisor: " + e.GetBaseException().Message);
+        }
+    }
+
+    // Overlay installs can leave the previous Standard checkpoints in the search path.
+    // Only remove our exact previous bytes after verifying the replacement in the same bundle.
+    private static void RetireSupersededWeights()
+    {
+        string models = Path.Combine(BundleDirectory, "models");
+        Retire("IRONCLAD-s49r4-h18-v97070-ema.pt", "c79ee4cafc1fa5939378eabb4855670184c4fb885fea640bbd6e367475a60222",
+            "IRONCLAD-dread-D2-u5939-ema.pt", "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008");
+        Retire("DEFECT-s48d12-h15-v104813-ema.pt", "7ccd0b179b1835032d69410c169a5781e6501cc06481e1cb747172b28cf1225f",
+            "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt", "521d1fea4de05f7aa11b772c41573315b589684e33007386f96b0dddf5c6604e");
+
+        void Retire(string oldName, string oldDigest, string newName, string newDigest)
+        {
+            string oldFile = Path.Combine(models, oldName), newFile = Path.Combine(models, newName);
+            if (!File.Exists(oldFile) || !File.Exists(newFile)) return;
+            try
+            {
+                if (new DirectoryInfo(BundleDirectory).LinkTarget != null || new DirectoryInfo(models).LinkTarget != null ||
+                    new FileInfo(oldFile).LinkTarget != null || new FileInfo(newFile).LinkTarget != null) return;
+                using var current = File.OpenRead(newFile);
+                if (!Convert.ToHexStringLower(SHA256.HashData(current)).Equals(newDigest, StringComparison.Ordinal)) return;
+                using (var previous = File.OpenRead(oldFile))
+                    if (!Convert.ToHexStringLower(SHA256.HashData(previous)).Equals(oldDigest, StringComparison.Ordinal)) return;
+                File.Delete(oldFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                GD.PushWarning($"[SpireAutopilot] Weight migration skipped for {oldName}: {ex.GetType().Name}");
+            }
         }
     }
 

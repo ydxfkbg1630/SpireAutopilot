@@ -25,16 +25,34 @@
 
 **0.5.43 适配 Windows 公开测试版 v0.115.0，支持海克斯大乱斗 0.11.0 和单端联机。** 只有使用领航的玩家需要安装领航。和朋友一起玩海克斯时，全队都要启用相同版本的海克斯大乱斗。
 
-**从旧版手动升级**，任选下方一份 ZIP，整体替换旧的 `SpireAutopilot` 文件夹。两版都内置 CombatSolver，想用 SpireAdvisor 请下载玩家动力完整版。
+**Windows 手动升级**时，整体替换旧的 `SpireAutopilot` 文件夹。四个版本都内置 CombatSolver，想用 SpireAdvisor 请选择对应平台的完整版。
 
-| 安装包 | 单人战斗 | 联机战斗 |
+| 安装包 | 战斗引擎 | 安装方式 |
 | --- | --- | --- |
-| [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Workshop.zip) | CombatSolver、API 模型 | CombatSolver、API 模型 |
-| [完整版 ZIP · 同玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Windows.zip) | 另含 SpireAdvisor | 另含 SpireAdvisor 本地推理 |
+| [Windows 工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Workshop.zip) | CombatSolver、API 模型 | 解压到游戏的 mods 目录 |
+| [Windows 完整版 · 玩家动力](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Windows.zip) | 另含 SpireAdvisor 本地推理 | 解压到游戏的 mods 目录 |
+| [安卓轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Android-Workshop.zip) | CombatSolver、API 模型 | 直接导入启动器 |
+| [安卓完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.43/SpireAutopilot-0.5.43-Android-PlayerPower.zip) | 另含 SpireAdvisor 与推理助手 | 先解压外层包，再导入内部 ZIP |
 
-完整版打包了六名角色（含愚者）的 SpireAdvisor 权重和 CPU 推理环境。
+### 完整版的六份权重
 
-## 和朋友一起玩
+Windows 和安卓使用同一套 SpireAdvisor 权重。每名角色只占一份，普通和恐惧模式共用。选择以恐惧 A10 为优先，普通模式的表现会随角色和局面变化。
+
+| 角色 | 权重 | 发布来源 |
+| --- | --- | --- |
+| 铁甲战士 | D2 u5939 | [xjdxx123 的恐惧微调](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939) |
+| 故障机器人 | S61 v91619 | [SpireAdvisor 恐惧专项](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0) |
+| 亡灵契约师、静默猎手、储君、愚者 | v107696、v244774、v64618、v255133 | [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) |
+
+[权重下载地址与 SHA-256](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.43/tools/AdvisorWeights.json) · [安卓完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.43) · [安卓轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.43)
+
+### 安卓安装
+
+使用支持 DLL 模组的启动器，导入轻量版 ZIP 或完整版里的 Android-Full.zip，启用领航。轻点大肥鱼打开菜单，隐藏后点左侧「领航」打开设置。默认 CombatSolver 可以直接使用。
+
+想用 SpireAdvisor 时，在 Android 8.0 及以上 ARM64 手机上安装同包的「领航推理助手」，另留 1.3 GB 空间。升级时先停止旧版推理并覆盖安装助手。点「启动推理」，等到「推理已就绪」后进入游戏。在大肥鱼菜单的「设置 → 直播 → 战斗方式」里选择 SpireAdvisor，保存并保持助手在后台运行。
+
+## Windows 联机
 
 1. 将 0.5.43 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
 2. 任意一方都可以建房。朋友使用原版时，领航端也请停用额外添加角色、卡牌或改变玩法的模组。已安装 0.5.38 的队友可以停用旧版或升级到单端版，改动后重启游戏。
@@ -46,13 +64,13 @@
 
 适配参考 [CombatSolverHextechAdapter](https://github.com/chensiwu666-sketch/CombatSolverHextechAdapter) 与 [HextechSolverCompat](https://github.com/tianyilt/HextechSolverCompat)。
 
-## 安装与首次设置
+## Windows 安装与首次设置
 
-1. **安装一个版本。** 使用 Steam 时，订阅「尖塔全程领航」这一项即可。手动安装时，任选上表一个 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods`。安装后的主文件路径是 `mods/SpireAutopilot/SpireAutopilot.dll`。从工坊订阅切换到手动安装时，先停用订阅版，再启用本地版。
+1. **安装一个版本。** 使用 Steam 时，订阅「尖塔全程领航」这一项即可。手动安装时，任选上表一个 Windows ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods`。安装后的主文件路径是 `mods/SpireAutopilot/SpireAutopilot.dll`。从工坊订阅切换到手动安装时，先停用订阅版，再启用本地版。
 2. **选择辅助范围。** 首次启动跟随教程选择全自动领航或手动顾问，再选择仅战斗辅助或全程领航。随时可在 **F8 → 新手教程** 重选。使用全程领航时，也可以按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
 3. **开始单人游戏或加入联机房间。** 点击大肥鱼切换模式或查看最近建议。按 F9 暂停或继续，按 F10 显示或隐藏大肥鱼。
 
-**从 0.5.36–0.5.41 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
+**从 0.5.36–0.5.42 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
 
 地图、事件等局外决策、AI 对话、CombatSolver 开局模型选牌和「我的 API 模型」战斗按服务商规则计费。接口地址支持服务根地址和完整接口地址。
 
@@ -90,6 +108,8 @@
 
 ## 0.5.43 更新
 
+- Windows 和安卓完整版各含六份权重。旧版覆盖升级会校验并清理已替换的内置权重，保留手动修改的文件。
+- 安卓轻量版可直接导入启动器，完整版附带可覆盖安装的 ARM64 推理助手。
 - 修复 CombatSolver 在战斗开始时扫描到扩展关键词，导致第一回合卡住的问题。即使相关卡牌只在公共卡池里，也能正常进入战斗。
 - 求解器保留原版关键词和卡池顺序。扩展关键词的特殊效果由游戏和对应模组结算，模拟结果可能与实际效果有差异。
 - 在 Godot 日志搜索 `CUSTOM_KEYWORD` 可以查看卡牌 ID 和关键词编号。同一组合每次启动只记录一次。

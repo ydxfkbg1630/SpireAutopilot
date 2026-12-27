@@ -1,0 +1,43 @@
+{
+  "advisor": "https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0",
+  "spirenet": "https://github.com/YuuLuo/spirenet/releases/tag/v2.2",
+  "checked": "2026-12-27",
+  "models": [
+    {
+      "file": "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt",
+      "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.0/DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt",
+      "sha256": "521d1fea4de05f7aa11b772c41573315b589684e33007386f96b0dddf5c6604e",
+      "bytes": 81310952
+    },
+    {
+      "file": "FOOL-s44fr4-h15-v255133-ema.pt",
+      "url": "https://github.com/YuuLuo/spirenet/releases/download/v2.2/FOOL-s44fr4-h15-v255133-ema.pt",
+      "sha256": "579f2cad5bc2076ba39a35d7050fe924ad33d67e2e74370f56037322ac9d52c0",
+      "bytes": 81809003
+    },
+    {
+      "file": "IRONCLAD-dread-D2-u5939-ema.pt",
+      "url": "https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/download/ironclad-dread-u5939/IRONCLAD-dread-D2-u5939-ema.pt",
+      "sha256": "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008",
+      "bytes": 81829723
+    },
+    {
+      "file": "NECROBINDER-s50r4-h12-v107696-ema.pt",
+      "url": "https://github.com/YuuLuo/spirenet/releases/download/v2.2/NECROBINDER-s50r4-h12-v107696-ema.pt",
+      "sha256": "db5b4ef330d0ef63f8ec53ec2eb7ad482ee8f5698b85a9b84c4bf5827fd02b6b",
+      "bytes": 81693321
+    },
+    {
+      "file": "REGENT-s58r4-h15-v64618-ema.pt",
+      "url": "https://github.com/YuuLuo/spirenet/releases/download/v2.2/REGENT-s58r4-h15-v64618-ema.pt",
+      "sha256": "d8a02d6ed8370731739ac248924414367459fa8af1c27417aafcd4839eafd2b7",
+      "bytes": 81504409
+    },
+    {
+      "file": "SILENT-s59r4-h18-v244774-ema.pt",
+      "url": "https://github.com/YuuLuo/spirenet/releases/download/v2.2/SILENT-s59r4-h18-v244774-ema.pt",
+      "sha256": "a9637cc156e593df3516bb838cb0419f587d638efc31b201f68efeeb9175c96c",
+      "bytes": 81661535
+    }
+  ]
+}

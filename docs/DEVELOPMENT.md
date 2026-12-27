@@ -58,7 +58,7 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 完整版源码位于 `main`，每个新版的工坊源码保存在 `workshop/<版本>` 分支。两个分支各自运行 `tools/Build-Workshop.ps1`。工坊分支传入游戏目录、求解器项目和输出目录，生成与 Steam 上传内容相同的文件。下列命令适用于完整版分支。
 
-完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、SpireNet 2.2 的六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 和 SpireNet 从各自官方 Release 获取，Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
+完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 从原项目 Release 获取。按 [AdvisorWeights.json](../tools/AdvisorWeights.json) 中的下载地址与文件名准备六份权重，每个角色一份。Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
 
 ```powershell
 ./tools/Build-Workshop.ps1 `
@@ -78,7 +78,7 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 py -3 tools/Package-Release.py --full ./artifacts/full/content --workshop ./artifacts/workshop/content --output ./artifacts/release
 ```
 
-脚本核对版本和渠道文件，生成带同一 `SpireAutopilot/` 安装目录的两个 ZIP。GitHub 的同一版本标签下同时发布这两个附件，玩家动力使用其中的完整版。推送标签后，在仓库根目录执行以下命令，`$notes` 指向本次发布说明。
+脚本核对版本和渠道文件，生成带同一 `SpireAutopilot/` 安装目录的两个 ZIP。GitHub 在同一版本下提供 Windows 和安卓各两份安装包，Windows 玩家动力使用 Windows.zip。推送标签后，在仓库根目录执行以下命令，`$notes` 指向本次发布说明。
 
 ```powershell
 $version = (Get-Content -Raw SpireAutopilot.json | ConvertFrom-Json).version

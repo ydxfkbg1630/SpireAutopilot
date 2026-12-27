@@ -48,6 +48,18 @@ def stage_version(content: Path, *, full: bool) -> str:
         required.add("advisor")
         if not (content / "advisor" / "SpireAdvisor.dll").is_file():
             raise ValueError(f"Missing bundled SpireAdvisor in {content}")
+        records = json.loads(Path(__file__).with_name("AdvisorWeights.json").read_bytes())["models"]
+        expected = {entry["file"]: entry["sha256"] for entry in records}
+        roles = {name.split("-", 1)[0] for name in expected}
+        if len(records) != 6 or roles != {"DEFECT", "FOOL", "IRONCLAD", "NECROBINDER", "REGENT", "SILENT"}:
+            raise ValueError("Expected one SpireAdvisor weight per character")
+        models = content / "advisor" / "models"
+        actual = {}
+        for file in content.rglob("*.pt"):
+            with file.open("rb") as src:
+                actual[file.relative_to(models).as_posix()] = hashlib.file_digest(src, "sha256").hexdigest()
+        if actual != expected:
+            raise ValueError("Bundled weights differ from AdvisorWeights.json")
     actual = {entry.name for entry in content.iterdir()}
     if actual != required:
         raise ValueError(f"Unexpected staging layout at {content}: {sorted(actual ^ required)}")
