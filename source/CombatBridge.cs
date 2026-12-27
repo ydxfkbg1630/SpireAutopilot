@@ -25,6 +25,10 @@ public sealed partial class CombatBridge
     public event Action<string>? PlayerCombatAction;
     private CombatAdvisor? _advisor;
     internal CombatHint? Hint => _advisor?.Hint;
+    // The native deployment and its turn-start worker each own a choice driver.
+    // FullAutoEnabled alone also covers idle periods with no driver to accept the prompt.
+    internal bool OwnsChoice => SolverProgressCapture.HasSetupOwner ||
+        BindController() && ReadBoolean("IsDeploying");
 
     // Set before combat starts as well, so native turn-start choices follow the selected mode.
     public void SetAutomaticDeploymentAllowed(bool allowed) => CombatAdvisor.AutomaticDeploymentAllowed = allowed;

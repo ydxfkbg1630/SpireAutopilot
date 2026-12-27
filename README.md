@@ -4,17 +4,19 @@
 
 尖塔全程领航支持《杀戮尖塔 2》单人游戏和多人联机。模型结合牌组、遗物、生命和地图，规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。你可以交给领航自动操作，也可以让它高亮建议，自己出牌。
 
-[0.5.44 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.44) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.44) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.44) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
+[0.5.45 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.45) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.45) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.45) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
 
-## 下载 0.5.44
+## 下载 0.5.45
+
+顾问现在会在「暴政」消耗手牌和知识恶魔选择诅咒时标出推荐目标。想让领航继续操作，点大肥鱼切换到「全自动」。F9 只暂停或恢复当前模式。
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。三个平台的轻量版和完整版均内置 CombatSolver。想让 SpireAdvisor 在本机选牌或出牌，请下载对应平台的**完整版**。
 
 | 平台 | 轻量版 · CombatSolver + API | 完整版 · 另含 SpireAdvisor |
 | --- | --- | --- |
-| Windows | [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-Workshop.zip) | [玩家动力完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-Windows.zip) |
-| Android | [直接导入启动器](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-Android-Workshop.zip) | [模组与 ARM64 推理助手](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-Android-PlayerPower.zip) |
-| macOS | [轻量版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-macOS-Light.zip) | [Apple Silicon 与 Intel 通用包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.44/SpireAutopilot-0.5.44-macOS.zip) |
+| Windows | [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Workshop.zip) | [玩家动力完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Windows.zip) |
+| Android | [直接导入启动器](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Android-Workshop.zip) | [模组与 ARM64 推理助手](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Android-PlayerPower.zip) |
+| macOS | [轻量版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-macOS-Light.zip) | [Apple Silicon 与 Intel 通用包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-macOS.zip) |
 
 ## 选牌交给谁
 
@@ -58,7 +60,7 @@ Windows、安卓和 macOS 使用同一套 SpireAdvisor 权重。每名角色只�
 | 故障机器人 | S61 v91619 | [SpireAdvisor 恐惧专项](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0) |
 | 亡灵契约师、静默猎手、储君、愚者 | v107696、v244774、v64618、v255133 | [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) |
 
-[权重下载地址与 SHA-256](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.44/tools/AdvisorWeights.json) · [安卓完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.44) · [安卓轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.44)
+[权重下载地址与 SHA-256](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.45/tools/AdvisorWeights.json) · [安卓完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.45) · [安卓轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.45)
 
 ### macOS 安装
 
@@ -66,7 +68,7 @@ Windows、安卓和 macOS 使用同一套 SpireAdvisor 权重。每名角色只�
 
 完整版包含两套 CPU 推理环境，启动时按电脑架构选用。若要使用本地选牌，在「策略」页选择 SpireAdvisor。首次发布的 Mac 版建议先在单人模式体验。
 
-[macOS 完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.44) · [macOS 轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.44)
+[macOS 完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.45) · [macOS 轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.45)
 
 ### 安卓安装
 
@@ -76,7 +78,7 @@ Windows、安卓和 macOS 使用同一套 SpireAdvisor 权重。每名角色只�
 
 ## Windows 联机
 
-1. 将 0.5.44 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
+1. 将 0.5.45 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
 2. 任意一方都可以建房。朋友使用原版时，领航端也请停用额外添加角色、卡牌或改变玩法的模组。已安装 0.5.38 的队友可以停用旧版或升级到单端版，改动后重启游戏。
 3. 领航只控制本机角色。地图和共享事件各投一票，宝箱按分配结果领取，火堆可以治疗队友。队友出牌后，领航会重新核对目标和可用动作。
 
