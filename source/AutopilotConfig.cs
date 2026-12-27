@@ -9,6 +9,8 @@ using System.Text.Json.Serialization;
 
 namespace SpireAutopilot;
 
+public enum NavigationEngine { Api, AdvisorExplained, AdvisorEconomy, AdvisorOnly }
+
 public sealed class AutopilotConfig
 {
     public string BaseUrl { get; set; } = "https://api.openai.com/v1";
@@ -21,6 +23,20 @@ public sealed class AutopilotConfig
     public bool UseClaudeCode { get; set; }
 #endif
     public bool LocalBattleOnly { get; set; }
+    private NavigationEngine navigation;
+    public NavigationEngine Navigation
+    {
+        get => navigation;
+#if SPIRE_AUTOPILOT_WORKSHOP
+        set => navigation = NavigationEngine.Api;
+#else
+        set => navigation = Enum.IsDefined(value) ? value : NavigationEngine.Api;
+#endif
+    }
+    internal bool LocalNavigation => Navigation != NavigationEngine.Api && !LocalBattleOnly;
+    internal bool AllowsNavigationApi => !LocalBattleOnly && Navigation != NavigationEngine.AdvisorOnly;
+    internal bool HasModelAccess => !LocalBattleOnly && !string.IsNullOrWhiteSpace(Model) &&
+        Uri.TryCreate(BaseUrl, UriKind.Absolute, out var endpoint) && (endpoint.IsLoopback || UseClaudeCode || !string.IsNullOrWhiteSpace(ApiKey));
     public bool PersistentSession { get; set; } = true;
     public bool DeepSeekEconomy { get; set; } = true;
     public int SessionMaxTurns { get; set; } = 12;
@@ -123,7 +139,6 @@ public sealed class AutopilotConfig
     public bool ShowForecast { get; set; } = true;
     public bool UseStrategyGuide { get; set; } = true;
     public bool SearchStrategy { get; set; } = true;
-    public bool UseAdvisorStrategy { get; set; } = true;
     public bool MischiefMode { get; set; }
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }

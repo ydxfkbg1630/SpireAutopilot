@@ -58,7 +58,6 @@ internal static class StrategyGuide
         else if (config.UseStrategyGuide && frame.Scene == "NMapScreen") parts.Add(RouteGuide.Describe(key, state));
         var queries = lookup != null && (owned.Contains(lookup) || offers.Contains(lookup)) ? offers.Take(3).Append(lookup).Distinct().ToArray() : offers;
         var online = config.SearchStrategy && queries.Length>0 ? StrategySearch.LookupAsync(queries, Path.Combine(OS.GetUserDataDir(),"spire_autopilot_strategy"),token) : Task.FromResult("");
-        if (config.UseAdvisorStrategy) parts.Add(await SpireAdvisorStrategy.SuggestAsync(frame, token));
         parts.Add(await online);
         return string.Join("\n", parts.Where(x=>!string.IsNullOrWhiteSpace(x)));
     }

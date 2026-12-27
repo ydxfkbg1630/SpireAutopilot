@@ -38,7 +38,7 @@ public final class Home extends Activity {
         ScrollView view=new ScrollView(this);view.setBackgroundColor(NAVY);view.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24),dp(30),dp(24),dp(28));view.addView(root);setContentView(view);
-        text(root,"尖塔全程领航    /    0.5.43",14,MINT,0,true);
+        text(root,"尖塔全程领航    /    0.5.44",14,MINT,0,true);
         text(root,"领航推理助手",30,WHITE,8,true);
         text(root,"SpireAdvisor  ·  手机本地运行",15,MUTED,4,false);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(18),dp(20),dp(20));
@@ -53,8 +53,8 @@ public final class Home extends Activity {
         });
         launch=button("打开游戏启动器",INK,WHITE,v->launchGame());
         text(root,"首次使用",18,GOLD,26,true);
-        text(root,"1    在启动器中导入完整版模组 ZIP。\n2    点「启动推理」，等到显示「推理已就绪」。\n3    进入游戏，点大肥鱼 → 设置 → 直播，在「战斗方式」选择 SpireAdvisor 并保存。",15,WHITE,9,false);
-        text(root,"六名角色各有一份本地权重，普通和恐惧模式共用。地图、事件和选牌所需的模型服务在游戏内配置。",14,MUTED,17,false);
+        text(root,"1    在启动器中导入安卓完整版模组 ZIP。\n2    点「启动推理」，等到显示「推理已就绪」。\n3    进入游戏，点大肥鱼 → 设置，选择要交给 SpireAdvisor 的部分并保存。",15,WHITE,9,false);
+        text(root,"局外选牌   在「策略 → 局外决策」选择 SpireAdvisor 优先或仅用本地建议。\n战斗出牌   在「直播 → 战斗方式」选择 SpireAdvisor。\n两项独立设置。使用 API 补充决策或理由时，请在「模型」页配置接口。",14,MUTED,17,false);
         log=text(root,"",13,MUTED,17,false);log.setTextIsSelectable(true);
         refresh();
     }

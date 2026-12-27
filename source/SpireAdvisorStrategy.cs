@@ -7,11 +7,11 @@ namespace SpireAutopilot;
 
 internal static class SpireAdvisorStrategy
 {
-    internal static Task<string> SuggestAsync(DecisionFrame frame, CancellationToken token) =>
+    internal static Task<ModelDecision?> ChooseAsync(DecisionFrame frame, CancellationToken cancellationToken) =>
 #if SPIRE_AUTOPILOT_WORKSHOP
-        Task.FromResult("");
+        Task.FromResult<ModelDecision?>(null);
 #else
-        SpireAdvisorBridge.ReadStrategyAsync(frame, token);
+        SpireAdvisorBridge.ChooseStrategyAsync(frame, cancellationToken);
 #endif
 }
 
@@ -22,29 +22,60 @@ internal sealed partial class SpireAdvisorBridge
     // and the standalone advisor retain their usual input, presentation and execution guards.
     [ThreadStatic] private static bool ReadingStrategy;
     private static bool strategyWarning;
+    private static long reconnectAfter;
 
-    internal static async Task<string> ReadStrategyAsync(DecisionFrame frame, CancellationToken token)
+    // Read and map native references synchronously, before another Step reuses the scanner's lists.
+    // The host independently re-captures and validates the frame token before executing the action.
+    internal static async Task<ModelDecision?> ChooseStrategyAsync(DecisionFrame frame, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (frame.IsCombatDecision || frame.Actions.Count == 0 || embedded == null || binding is not { } api ||
-            SynchronizationContext.Current == null || frame.Scene is "ConnectionTest" or "PilotChat" or "RunReflection") return "";
+            SynchronizationContext.Current == null || frame.Scene is "ConnectionTest" or "PilotChat" or "RunReflection") return null;
         try
         {
             var run = RunManager.Instance.DebugOnlyGetState();
-            if (run?.Players.Count != 1 || CombatManager.Instance.IsInProgress) return "";
+            if (run?.Players.Count != 1 || CombatManager.Instance.IsInProgress || compatibilityIssue != null) return null;
+            var screen = GameAdapter.AdvisorScreen(frame);
+            if (screen == null) return null;
             if (!started) new SpireAdvisorBridge().Prepare();
-            if (api.Loop.GetValue(null) is not { } loop) return "";
-            api.CheckReconnect.Invoke(loop, null);
-            api.PollControl.Invoke(loop, null);
-            if (!api.IsConnected(loop)) return "";
             var elapsed = Stopwatch.StartNew();
-            object? serial = null;
-            while (elapsed.ElapsedMilliseconds < 600)
+            bool Active() => !CombatManager.Instance.IsInProgress && ReferenceEquals(run, RunManager.Instance.DebugOnlyGetState())
+                && !RunManager.Instance.IsChangingRooms && !RunManager.Instance.IsPaused
+                && ReferenceEquals(screen, GameAdapter.AdvisorScreen(frame));
+            object? loop;
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (CombatManager.Instance.IsInProgress || !ReferenceEquals(run, RunManager.Instance.DebugOnlyGetState()) ||
-                    RunManager.Instance.IsChangingRooms || RunManager.Instance.IsPaused || !api.IsConnected(loop) ||
-                    (serial != null && !Equals(serial, api.Serial.GetValue(loop)))) return "";
+                if (!Active() || compatibilityIssue != null) return null;
+                loop = api.Loop.GetValue(null);
+                if (loop != null)
+                {
+                    // The embedded loop has no OnFrame. Drive the handshake here even if
+                    // the player uses another combat engine or starts the helper mid-run.
+                    api.CheckReconnect.Invoke(loop, null);
+                    api.PollControl.Invoke(loop, null);
+                    if (api.IsConnected(loop)) break;
+                }
+                if (Environment.TickCount64 < reconnectAfter) return null;
+                if (api.Server.GetValue(null) is { } server &&
+                    api.ServerState.GetValue(server)?.ToString() is "NoPython" or "InstallFailed" or "Failed" or "NoServerFiles")
+                    return null;
+                if (elapsed.ElapsedMilliseconds >= 6000)
+                {
+                    // A disconnected mobile helper should not add a cold-start delay to every decision.
+                    reconnectAfter = Environment.TickCount64 + 30000;
+                    return null;
+                }
+                await Task.Delay(50, token);
+            }
+            reconnectAfter = 0;
+            elapsed.Restart();
+            object? serial = null;
+            while (elapsed.ElapsedMilliseconds < 5000)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Active() || !ReferenceEquals(loop, api.Loop.GetValue(null)) || !api.IsConnected(loop) ||
+                    (serial != null && !Equals(serial, api.Serial.GetValue(loop)))) return null;
                 api.CheckReconnect.Invoke(loop, null);
                 api.PollControl.Invoke(loop, null);
                 api.PollReply.Invoke(loop, null);
@@ -58,41 +89,37 @@ internal sealed partial class SpireAdvisorBridge
                     finally { ReadingStrategy = false; }
                     serial = api.Serial.GetValue(loop);
                 }
-                if (api.LastScan.GetValue(loop) is not { } scan || api.ScanState.GetValue(scan)?.ToString() != "Ask" ||
-                    api.ScanDecision.GetValue(scan) is not { } decision || api.Kind.GetValue(decision)?.ToString() is not { } kind ||
-                    !Matches(frame.Scene, kind) || api.ServerError.GetValue(loop) is string { Length: > 0 }) return "";
-                if (api.AskReply.GetValue(loop) is JsonObject reply && reply["actions"] is JsonArray ranks &&
-                    api.Actions.GetValue(decision) is System.Collections.IList actions)
+                if (api.LastScan.GetValue(loop) is not { } scan) return null;
+                if (Equals(api.ScanState.GetValue(scan), api.Busy) && elapsed.ElapsedMilliseconds < 450)
                 {
-                    if ((bool)api.ModelSwitching.GetValue(loop)! || (bool)api.CharacterMismatch.Invoke(loop, null)!) return "";
+                    serial = null;
+                    await Task.Delay(40, token);
+                    continue;
+                }
+                if (api.ScanState.GetValue(scan)?.ToString() is not ("Ask" or "Auto") ||
+                    api.ScanDecision.GetValue(scan) is not { } decision || api.Kind.GetValue(decision)?.ToString() is not { } kind ||
+                    !Matches(frame.Scene, kind) || api.Actions.GetValue(decision) is not System.Collections.IList actions ||
+                    api.ServerError.GetValue(loop) is string { Length: > 0 }) return null;
+                ModelDecision? MapRow(int row)
+                {
+                    if ((uint)row >= (uint)actions.Count || actions[row] is not { } action ||
+                        api.Source.GetValue(action) is not { } source || api.Verb.GetValue(action)?.ToString() is not { } verb)
+                        return null;
+                    int aux = verb == "CrystalClick" ? (int)Field(action.GetType(), "Aux").GetValue(action)! : 0;
+                    var target = GameAdapter.AdvisorAction(frame, screen, kind, verb, api.RefObject.GetValue(source),
+                        (int)api.RefIndex.GetValue(source)!, aux);
+                    return target == null ? null : new ModelDecision(target.Id, "");
+                }
+                if (api.ScanState.GetValue(scan)?.ToString() == "Auto")
+                    return MapRow((int)api.AutoIndex.GetValue(scan)!);
+                if (api.AskReply.GetValue(loop) is JsonObject reply && reply["actions"] is JsonArray ranks)
+                {
+                    if ((bool)api.ModelSwitching.GetValue(loop)! || (bool)api.CharacterMismatch.Invoke(loop, null)!) return null;
                     RememberForecast(api, loop, reply);
-                    var hints = new List<string>();
-                    foreach (var rank in ranks)
-                    {
-                        if (rank?["row"] is not JsonValue rv || !rv.TryGetValue(out int row) || (uint)row >= (uint)actions.Count ||
-                            actions[row] is not { } action || api.Verb.GetValue(action)?.ToString() is "UsePotion" or "DiscardPotion") continue;
-                        string label;
-                        if (kind == "Map")
-                        {
-                            if (api.Source.GetValue(action) is not { } source || api.RefObject.GetValue(source) is not MegaCrit.Sts2.Core.Map.MapPoint point ||
-                                RouteGuide.FirstAction(frame, point.coord.row, point.coord.col) is not { } id) continue;
-                            label = $"firstActionId={id} [{point.coord.row},{point.coord.col}] {point.PointType}";
-                        }
-                        else
-                        {
-                            if (api.Label.Invoke(null, [decision, row]) is not string name || string.IsNullOrWhiteSpace(name)) continue;
-                            label = name.ReplaceLineEndings(" ").Trim();
-                            if (label.Length > 64) label = label[..64];
-                        }
-                        if (rank["prob"] is JsonValue pv && pv.TryGetValue(out double p) && p is >= 0 and <= 1)
-                        {
-                            if (p < .005) continue;
-                            label += $" {p * 100:0.#}%";
-                        }
-                        hints.Add(label);
-                        if (hints.Count >= 2) break;
-                    }
-                    return hints.Count == 0 ? "" : kind == "Map" ? "SpireAdvisor 首步权重（仅对应候选路线入口，整幕收益另评）：" + string.Join("；", hints) : "SpireAdvisor 单步策略权重（按当前合法选项和整局规划取舍）：" + string.Join("；", hints);
+                    // Never substitute a lower rank: it might skip a reward while the top card is unavailable.
+                    if (ranks.Count == 0 || ranks[0]?["row"] is not JsonValue value || !value.TryGetValue(out int best))
+                        return null;
+                    return MapRow(best);
                 }
                 await Task.Delay(15, token);
             }
@@ -103,7 +130,7 @@ internal sealed partial class SpireAdvisorBridge
             if (!strategyWarning) Godot.GD.PushWarning("[SpireAutopilot] SpireAdvisor strategy: " + error.GetBaseException().GetType().Name);
             strategyWarning = true;
         }
-        return "";
+        return null;
     }
 
     private static bool Matches(string scene, string kind) => kind switch
@@ -115,7 +142,7 @@ internal sealed partial class SpireAdvisorBridge
         "Treasure" => scene is "NTreasureRoom" or "NChooseARelicSelection",
         "Map" => scene == "NMapScreen",
         "Event" => scene == "NEventRoom",
-        "Shop" => scene is "NMerchantRoom" or "NEventRoom" or "NMerchantInventory",
+        "Shop" => scene is "NMerchantRoom" or "NEventRoom" or "NMerchantInventory" or "NFakeMerchant",
         "Rest" => scene == "NRestSiteRoom",
         "Crystal" => scene == "NCrystalSphereScreen",
         _ => false

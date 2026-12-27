@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.ydxfkbg1630.spirepilot" android:versionCode="54301" android:versionName="0.5.43">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.ydxfkbg1630.spirepilot" android:versionCode="54401" android:versionName="0.5.44">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

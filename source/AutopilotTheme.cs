@@ -22,7 +22,7 @@ internal static class AutopilotTheme
 #if SPIRE_AUTOPILOT_ANDROID
         var theme = new Theme { DefaultFont = new SystemFont { FontNames = new[] { "Noto Sans CJK SC", "Noto Sans SC", "Roboto", "Microsoft YaHei UI", "sans-serif" } }, DefaultFontSize = 18 };
 #else
-        var theme = new Theme { DefaultFont = new SystemFont { FontNames = new[] { "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI" } }, DefaultFontSize = 17 };
+        var theme = new Theme { DefaultFont = new SystemFont { FontNames = new[] { "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Segoe UI" } }, DefaultFontSize = 17 };
 #endif
         theme.SetColor("font_color", "Label", Paper); theme.SetColor("font_color", "Button", Paper); theme.SetColor("font_color", "CheckBox", Paper);
         theme.SetStylebox("normal", "Button", ButtonStyle(Slate)); theme.SetStylebox("hover", "Button", ButtonStyle(new Color("#413747"))); theme.SetStylebox("pressed", "Button", ButtonStyle(new Color("#51422f")));
