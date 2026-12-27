@@ -20,6 +20,9 @@ public partial class AutopilotPanel
         try { if (File.Exists(SupportPath)) preferences = JsonSerializer.Deserialize<SupportPreferences>(File.ReadAllText(SupportPath)) ?? preferences; }
         catch (Exception ex) { GD.PrintErr("[SpireAutopilot] Support: " + ex.GetType().Name); }
         support = new CenterContainer { Name="Support", Theme=AutopilotTheme.Create(), Visible=false, MouseFilter=Control.MouseFilterEnum.Ignore };
+#if SPIRE_AUTOPILOT_ANDROID
+        support.Theme.DefaultFontSize = 21;
+#endif
         helpLayer = new CanvasLayer { Name = "PilotHelp", Layer = 116 };
         AddChild(helpLayer);
         helpLayer.AddChild(support);
@@ -107,7 +110,11 @@ public partial class AutopilotPanel
         {
             var area = support.Size;
             if (area.X <= 0 || area.Y <= 0) return;
+#if SPIRE_AUTOPILOT_ANDROID
+            card.CustomMinimumSize = new(Math.Min(956, Math.Max(1, area.X - 24)), 0);
+#else
             card.CustomMinimumSize = new(Math.Min(788, Math.Max(1, area.X - 24)), 0);
+#endif
             var available = Math.Max(1, area.Y - 24 - 46 - 11 - footer.GetCombinedMinimumSize().Y);
             scroll.CustomMinimumSize = new(0, Math.Min(available, Math.Max(1, stack.GetCombinedMinimumSize().Y)));
         }

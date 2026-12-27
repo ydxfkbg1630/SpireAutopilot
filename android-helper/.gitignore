@@ -1,0 +1,6 @@
+out/
+inputs/
+*.apk
+*.jks
+*.keystore
+*.pt

@@ -21,8 +21,8 @@ public partial class AutopilotPanel
         chatPanel.Hide();
         if (testButton.Disabled) SetConnectionFeedback("可重新测试连接。");
         GuideOpened?.Invoke(first);
-        monitor.Hide();
         guide = new PilotGuide { Name = "FirstRun" };
+        monitor.Hide();
         helpLayer.AddChild(guide);
         guide.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         guide.Start(initial, first, CheckGuideConnection, candidate =>
@@ -242,7 +242,7 @@ internal sealed partial class PilotGuide : ColorRect
         ready = Into(pages, new VBoxContainer(), 14);
         summary = Copy(ready, "", 18, Sea);
         var keys = Into(ready, new HBoxContainer(), 10);
-        foreach (var (key, text) in new[] { ("F8", "设置与教程"), ("F9", "暂停或恢复"), ("F10", "显示或隐藏大肥鱼") })
+        foreach (var (key, text) in new[] { ("轻点大肥鱼", "设置、暂停和开始"), ("拖动大肥鱼", "调整位置"), ("左侧「领航」", "隐藏后打开设置") })
         {
             var tile = Into(keys, new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill });
             tile.AddThemeStyleboxOverride("panel", Box(new("302d40"), Rim, 10, 12));
@@ -270,7 +270,7 @@ internal sealed partial class PilotGuide : ColorRect
         void Fit()
         {
             if (Size.X <= 0 || Size.Y <= 0) return;
-            float scale = Math.Min(1f, Math.Min((Size.X - 16) / 706f, (Size.Y - 16) / 600f));
+            float scale = Math.Min(1.38f, Math.Min((Size.X - 16) / 706f, (Size.Y - 16) / 600f));
             scale = Math.Max(.1f, scale);
             center.Scale = Vector2.One * scale;
             center.Size = Size / scale;
@@ -335,13 +335,13 @@ internal sealed partial class PilotGuide : ColorRect
             lead.Text = (local, advisor) switch
             {
                 (true, true) => "你走地图、选奖励。进入战斗后，我标出推荐的牌和目标。",
-                (true, false) => "你走地图、选奖励，战斗交给我。按 F9 随时接手。",
+                (true, false) => "你走地图、选奖励，战斗交给我。点大肥鱼可随时接手。",
                 (false, true) => "从规划路线到战斗出牌，我给建议，每一步都由你操作。",
-                (false, false) => "路线、选牌、购物和战斗都交给我。按 F9 随时接手。"
+                (false, false) => "路线、选牌、购物和战斗都交给我。点大肥鱼可随时接手。"
             };
             summary.Text = (advisor ? "手动顾问" : "全自动领航") + "   /   " +
                 (local ? Local : verified!.Model) + "   /   " + Engine();
-            if (!original.AutoCombat) lead.Text = "沿用你在 F8 里设置的手动战斗。想开启出牌辅助，可在「直播」页勾选战斗选项。";
+            if (!original.AutoCombat) lead.Text = "当前采用手动战斗。想开启出牌辅助，可在「直播」页勾选战斗选项。";
             next.Text = "保存并完成";
             Note("回到游戏后，选择角色开始爬塔，或继续已有对局。");
         }
@@ -374,7 +374,7 @@ internal sealed partial class PilotGuide : ColorRect
         advisor = manualPlay;
         automatic.ButtonPressed = !advisor;
         manual.ButtonPressed = advisor;
-        Note(advisor ? "跟着高亮看建议，最后一手由你决定。" : "想临时接手？按 F9 暂停，再按一次就能恢复。");
+        Note(advisor ? "跟着高亮看建议，最后一手由你决定。" : "轻点大肥鱼，选「暂停」接手，选「开始」恢复。");
     }
 
     private void SelectService(bool offlineOnly)
@@ -391,18 +391,18 @@ internal sealed partial class PilotGuide : ColorRect
         runScope.Text = advisor
             ? "战斗、走图、选牌和购物都给建议。\n你亲自操作，需连接模型。"
             : "战斗、走图、选牌和购物都交给我。\n需连接模型，按服务商规则计费。";
-        localNote.Text = $"当前战斗引擎为 {Engine()}，可在 F8 → 直播 → 战斗方式中更换。";
+        localNote.Text = $"当前战斗引擎为 {Engine()}，可在「设置 → 直播 → 战斗方式」中更换。";
         lead.Text = local ? "你来选路线、处理事件、逛商店和拿奖励。\n保存后每局都沿用这个选择，随时可以切换。" :
             "请填入服务商提供的接口地址、模型名称和 API Key。\n协议按服务商说明选择，再点「测试连接」。";
         if (!original.AutoCombat)
         {
-            battleScope.Text = "战斗辅助当前已关闭。\n可在 F8 → 直播中开启。";
+            battleScope.Text = "战斗辅助当前已关闭。\n可在「设置 → 直播」中开启。";
             runScope.Text = advisor ? "为路线、事件和奖励提供建议。\n需连接模型，战斗由你操作。" :
                 "自动走图、选牌和购物。\n需连接模型，战斗由你操作。";
         }
         if (local)
         {
-            Note("随时可按 F8 → 新手教程，选择「全程领航」并连接模型。");
+            Note("随时可点「设置 → 新手教程」，选择「全程领航」并连接模型。");
             next.Text = "下一步";
         }
         else if (verified != null) Passed();

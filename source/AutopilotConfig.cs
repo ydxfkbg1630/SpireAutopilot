@@ -1,4 +1,6 @@
+#if !SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
 using System.Runtime.InteropServices;
+#endif
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +15,11 @@ public sealed class AutopilotConfig
     [JsonIgnore] public string ApiKey { get; set; } = "";
     public string Model { get; set; } = "";
     public string ApiMode { get; set; } = "Responses";
+#if SPIRE_AUTOPILOT_WORKSHOP || SPIRE_AUTOPILOT_ANDROID
+    public bool UseClaudeCode { get => false; set { } }
+#else
     public bool UseClaudeCode { get; set; }
+#endif
     public bool LocalBattleOnly { get; set; }
     public bool PersistentSession { get; set; } = true;
     public bool DeepSeekEconomy { get; set; } = true;
@@ -21,6 +27,7 @@ public sealed class AutopilotConfig
     public int SessionMaxInputBytes { get; set; } = 102400;
     public double SessionMaxHistoryRatio { get; set; } = 2.5;
     public bool LocalMechanicalActions { get; set; } = true;
+    public int ReleaseDefaultsVersion { get; set; }
     private const string PreviousDefaultStrategy = "优先生存并完成整局，根据当前牌组、生命、遗物与地图规划路线。";
     internal const string FormerDefaultStrategy = "农神实战风格（参考菜农来辣）。围绕现有卡牌和遗物搭建能稳定启动的联动。路线兼顾近期战力、承伤和资源回报。牌组先补当前缺口，再强化核心，通过删牌和跳过奖励保持过牌效率。金币、药水和血量用于改善下一段路线。休息与锻造看当前血线、下一战压力和升级收益。战斗先算确定斩杀和净承伤，再安排前置增益、回费、过牌与输出。已有稳定防御时，用富余资源加快循环。局内建议先给选择，再说明最关键的当局依据。";
     internal const string Initial036Strategy = """
@@ -102,7 +109,16 @@ public sealed class AutopilotConfig
         get => combatAnimationSpeed;
         set => combatAnimationSpeed = Math.Clamp(value, 1, 4);
     }
-    public CombatMethod BattleMethod { get; set; } = CombatMethod.SpireAdvisor;
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private CombatMethod battleMethod = CombatMethod.CombatSolver;
+    public CombatMethod BattleMethod
+    {
+        get => battleMethod;
+        set => battleMethod = value == CombatMethod.ApiModel ? value : CombatMethod.CombatSolver;
+    }
+#else
+    public CombatMethod BattleMethod { get; set; } = CombatMethod.CombatSolver;
+#endif
     public bool ReflectAfterRun { get; set; } = true;
     public bool ShowForecast { get; set; } = true;
     public bool UseStrategyGuide { get; set; } = true;
@@ -135,7 +151,6 @@ public sealed class AutopilotConfig
     public bool AllowNativeUiFallback { get; set; } = true;
     public double? Temperature { get; set; }
     public bool UseJsonMode { get; set; } = true;
-    public int ReleaseDefaultsVersion { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ThinkingEnabled { get; set; }
 
@@ -193,18 +208,27 @@ public sealed class AutopilotConfig
         if (IsPreviousStrategy(config.Strategy))
             config.Strategy = DefaultStrategy;
         config.sourcePath = path;
-        if (stored == null) return config;
         var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(protectedKey))
         {
-            try { config.ApiKey = WindowsSecret.Unprotect(protectedKey); }
-            catch (Exception ex) when (ex is CryptographicException or FormatException or PlatformNotSupportedException)
+            try
+            {
+#if SPIRE_AUTOPILOT_ANDROID
+                config.ApiKey = AndroidCredential.Unprotect(protectedKey, path, config.BaseUrl);
+#elif SPIRE_AUTOPILOT_WORKSHOP
+                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+                config.ApiKey = WorkshopCredential.Unprotect(protectedKey);
+#else
+                config.ApiKey = WindowsSecret.Unprotect(protectedKey);
+#endif
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or PlatformNotSupportedException or IOException or UnauthorizedAccessException)
             {
                 config.unreadableCredential = protectedKey;
                 config.CredentialNotice = "模型设置已载入。请在当前账户重新填写 API Key 并保存。";
             }
         }
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
         else if (protectedKey is null) config.ApiKey = ReadEnvironmentKey();
 #endif
         return config;
@@ -214,11 +238,31 @@ public sealed class AutopilotConfig
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
         if (ApiKey.Length == 0) root["ApiKeyProtected"] = unreadableCredential ?? "";
+#if SPIRE_AUTOPILOT_ANDROID
+        else root["ApiKeyProtected"] = AndroidCredential.Protect(ApiKey, path, BaseUrl);
+#elif SPIRE_AUTOPILOT_WORKSHOP
+        else if (ApiKey == ReadEnvironmentKey()) root.Remove("ApiKeyProtected");
+        else if (OperatingSystem.IsWindows()) root["ApiKeyProtected"] = WorkshopCredential.Protect(ApiKey);
+        else throw new PlatformNotSupportedException("请将 API Key 设置为 SPIRE_AUTOPILOT_API_KEY 环境变量后启动游戏。");
+#else
         else root["ApiKeyProtected"] = WindowsSecret.Protect(ApiKey);
+#endif
         Write(path, root);
         if (ApiKey.Length > 0) { unreadableCredential = null; CredentialNotice = null; }
         sourcePath = path;
     }
+
+#if SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
+    private static string ReadEnvironmentKey()
+    {
+        const string variable = "SPIRE_AUTOPILOT_API_KEY";
+        var key = Environment.GetEnvironmentVariable(variable)?.Trim();
+        if (string.IsNullOrEmpty(key) && OperatingSystem.IsWindows())
+            key = Environment.GetEnvironmentVariable(variable, EnvironmentVariableTarget.User)?.Trim();
+        return key ?? "";
+    }
+
+#endif
 
     internal void SaveDeckPreference(bool visible)
     {
@@ -235,7 +279,13 @@ public sealed class AutopilotConfig
         RecentDecisionCount = count;
         ShowDecisionReasons = reasons;
         PetSizePercent = petPercent;
-        if (sourcePath != null) Save(sourcePath);
+        if (sourcePath == null) return;
+        if (!File.Exists(sourcePath)) { Save(sourcePath); return; }
+        var root = JsonNode.Parse(File.ReadAllText(sourcePath))!.AsObject();
+        root[nameof(RecentDecisionCount)] = RecentDecisionCount;
+        root[nameof(ShowDecisionReasons)] = reasons;
+        root[nameof(PetSizePercent)] = PetSizePercent;
+        Write(sourcePath, root);
     }
 
     private static void Write(string path, JsonObject root)
@@ -252,9 +302,10 @@ public sealed class AutopilotConfig
     }
 }
 
-// DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
 public enum CombatMethod { CombatSolver, ApiModel, SpireAdvisor }
 
+#if !SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
+// DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
 internal static class WindowsSecret
 {
     [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Length; public IntPtr Data; }
@@ -303,3 +354,4 @@ internal static class WindowsSecret
         }
     }
 }
+#endif

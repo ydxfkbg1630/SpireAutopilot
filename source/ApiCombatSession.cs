@@ -124,7 +124,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (!localPlan && string.IsNullOrWhiteSpace(config.Model))
         {
-            Progress = new("waiting", "在 F8 配置战斗模型");
+            Progress = new("waiting", "在「设置 → 模型」配置战斗模型");
             return;
         }
         if (manualInput)

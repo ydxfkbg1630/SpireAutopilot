@@ -170,7 +170,11 @@ internal static class SolverSettingsAccess
         ["DeploymentInterActionDelaySeconds"] = ("出牌动作间隔（秒）", "战斗与执行", "求解器执行动作之间的等待。"),
         ["PerformancePreset"] = ("性能与搜索预设", "搜索性能", "选择预设会通过原生接口同步时间、宽度、节点和分支。"),
         ["MaxCombatSolveSeconds"] = ("战斗最大求解时长（秒）", "搜索性能", "新版求解器的整场搜索时长上限，范围 1–600 秒。"),
+#if SPIRE_AUTOPILOT_WORKSHOP
+        ["SearchMaxDegreeOfParallelism"] = ("最大工作线程", "搜索性能", "控制每次战斗搜索并行使用的线程数，范围 1–16。"),
+#else
         ["SearchMaxDegreeOfParallelism"] = ("最大工作线程", "搜索性能", "范围 1–16；领航高级页的手动线程上限也参与限制。"),
+#endif
         ["SearchTimeLimitSeconds"] = ("搜索软时间预算（秒）", "搜索性能", "范围 0.1–600；原子计算及收尾可能超出软预算。"),
         ["SearchBeamWidth"] = ("搜索束宽", "搜索性能", "每层保留的候选宽度；范围 1–512。"),
         ["SearchPotionFreeBeamWidth"] = ("无药路线束宽", "搜索性能", "兼容字段，实际统一搜索宽度由当前求解器决定。"),

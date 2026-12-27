@@ -1,10 +1,6 @@
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
-using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
@@ -22,9 +18,35 @@ internal sealed partial class SpireAdvisorBridge
 {
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     private static readonly Harmony Patcher = new("SpireAutopilot.SpireAdvisor");
-    private static readonly string BundleDirectory = Path.Combine(
-        Path.GetDirectoryName(typeof(SpireAdvisorBridge).Assembly.Location)!, "advisor");
-    private static readonly string BundleAssembly = Path.Combine(BundleDirectory, "SpireAdvisor.dll");
+    private static string BundleAssembly="";
+    private static string UnpackAdvisor()
+    {
+        // Some mobile launchers load the mod from bytes. The embedded policy and vocabulary
+        // must resolve together even when Assembly.Location is empty.
+        var assembly = typeof(SpireAdvisorBridge).Assembly;
+        string root = OS.GetName() == "Android"
+            ? AndroidCredential.Storage(OS.GetUserDataDir() + "/spire_autopilot_workshop.json")
+            : Path.Combine(OS.GetUserDataDir(), "SpireAutopilot");
+        var dir = Path.Combine(root, "advisor-1.9.0");
+        using var input = assembly.GetManifestResourceStream("SpireAutopilot.Advisor.zip")!;
+        using var archive = new System.IO.Compression.ZipArchive(input);
+        foreach (var item in archive.Entries)
+        {
+            if (item.FullName.Split('/').Any(x => x is "" or "." or "..") ||
+                item.FullName.Contains((char)92) || Path.IsPathRooted(item.FullName)) throw new InvalidDataException();
+            string file = Path.Combine(dir, item.FullName);
+            using var raw = item.Open();
+            var bytes = new byte[checked((int)item.Length)];
+            raw.ReadExactly(bytes);
+            if (File.Exists(file) && new FileInfo(file).Length == bytes.Length &&
+                File.ReadAllBytes(file).AsSpan().SequenceEqual(bytes)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            string tmp = file + ".new";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, file, true);
+        }
+        return Path.GetFullPath(Path.Combine(dir, "SpireAdvisor.dll"));
+    }
     private static readonly HashSet<Assembly> SuppressedStandalone = [];
     private static Binding? binding;
     private static Assembly? embedded;
@@ -48,18 +70,10 @@ internal sealed partial class SpireAdvisorBridge
         {
             if (compatibilityIssue != null) return compatibilityIssue;
             if (binding == null) return "请重新安装完整的领航安装包";
+            if (!started) return "请启动「领航推理助手」，保存战斗方式后自动连接。";
             if (binding.Loop.GetValue(null) is not { } loop) return "SpireAdvisor 正在初始化";
             if (binding.IsConnected(loop)) return "SpireAdvisor 推理服务已连接";
-            object? server = binding.Server.GetValue(null);
-            if (server == null) return "等待 SpireAdvisor 推理服务";
-            return binding.ServerState.GetValue(server)?.ToString() switch
-            {
-                "WaitingForModels" => "角色权重正在准备",
-                "NoPython" or "InstallFailed" or "Failed" or "NoServerFiles" => "SpireAdvisor 服务启动遇到问题，请查看其服务日志",
-                "InstallingPython" or "CreatingVenv" or "InstallingDeps" => "SpireAdvisor 正在准备推理环境",
-                "Idle" => "SpireAdvisor 已加载，等待推理服务启动",
-                _ => "等待 SpireAdvisor 推理服务连接"
-            };
+            return "请打开「领航推理助手」并启动推理，返回游戏后自动连接。";
         }
     }
 
@@ -69,6 +83,13 @@ internal sealed partial class SpireAdvisorBridge
         installed = true;
         // The game loads each mod assembly before invoking its initializer. Cover both load
         // orders so a startup banner or deferred HUD cannot reach a rendered frame.
+        try { BundleAssembly = UnpackAdvisor(); }
+        catch (Exception ex)
+        {
+            GD.PushWarning("[SpireAutopilot] Advisor runtime: " + ex.GetBaseException().Message);
+            compatibilityIssue = "请为启动器预留空间，重启后领航会重新准备本地推理组件。";
+            return;
+        }
         bool hasBundle = File.Exists(BundleAssembly);
         foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             HandleStandalone(assembly, hasBundle);
@@ -77,49 +98,16 @@ internal sealed partial class SpireAdvisorBridge
         if (!hasBundle) return;
         try
         {
-            RetireSupersededWeights();
             embedded = new EmbeddedLoadContext().LoadFromAssemblyPath(BundleAssembly);
             TryBind(embedded);
             var config = RequireType(embedded, "SpireAdvisor.Config");
             Patcher.Patch(Method(config, "Load"), postfix: Hook(nameof(ConfigureEmbedded)));
-            var server = RequireType(embedded, "SpireAdvisor.Net.ManagedServer");
-            Patcher.Patch(Method(server, "BuildStartInfo"), postfix: Hook(nameof(ConfigureWorkerEnvironment)));
+
         }
         catch (Exception e)
         {
             compatibilityIssue = "SpireAdvisor 初始化遇到问题，请重新安装领航";
             GD.PushWarning("[SpireAutopilot] Embedded SpireAdvisor: " + e.GetBaseException().Message);
-        }
-    }
-
-    // Overlay installs can leave the previous Standard checkpoints in the search path.
-    // Only remove our exact previous bytes after verifying the replacement in the same bundle.
-    private static void RetireSupersededWeights()
-    {
-        string models = Path.Combine(BundleDirectory, "models");
-        Retire("IRONCLAD-s49r4-h18-v97070-ema.pt", "c79ee4cafc1fa5939378eabb4855670184c4fb885fea640bbd6e367475a60222",
-            "IRONCLAD-dread-D2-u5939-ema.pt", "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008");
-        Retire("DEFECT-s48d12-h15-v104813-ema.pt", "7ccd0b179b1835032d69410c169a5781e6501cc06481e1cb747172b28cf1225f",
-            "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt", "521d1fea4de05f7aa11b772c41573315b589684e33007386f96b0dddf5c6604e");
-
-        void Retire(string oldName, string oldDigest, string newName, string newDigest)
-        {
-            string oldFile = Path.Combine(models, oldName), newFile = Path.Combine(models, newName);
-            if (!File.Exists(oldFile) || !File.Exists(newFile)) return;
-            try
-            {
-                if (new DirectoryInfo(BundleDirectory).LinkTarget != null || new DirectoryInfo(models).LinkTarget != null ||
-                    new FileInfo(oldFile).LinkTarget != null || new FileInfo(newFile).LinkTarget != null) return;
-                using var current = File.OpenRead(newFile);
-                if (!Convert.ToHexStringLower(SHA256.HashData(current)).Equals(newDigest, StringComparison.Ordinal)) return;
-                using (var previous = File.OpenRead(oldFile))
-                    if (!Convert.ToHexStringLower(SHA256.HashData(previous)).Equals(oldDigest, StringComparison.Ordinal)) return;
-                File.Delete(oldFile);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                GD.PushWarning($"[SpireAutopilot] Weight migration skipped for {oldName}: {ex.GetType().Name}");
-            }
         }
     }
 
@@ -133,7 +121,7 @@ internal sealed partial class SpireAdvisorBridge
         {
             if (string.IsNullOrWhiteSpace(existingLogDirectory))
             {
-                string local = System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
+                string local = OS.GetUserDataDir();
                 System.Environment.SetEnvironmentVariable(logVariable, Path.Combine(local, "SpireAutopilot", "SpireAdvisor"));
             }
             Method(RequireType(embedded, "SpireAdvisor.Entry"), "Init").Invoke(null, null);
@@ -193,26 +181,10 @@ internal sealed partial class SpireAdvisorBridge
     private static void ConfigureEmbedded(object __result)
     {
         var type = __result.GetType();
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
         Property(type, "ServerHost").SetValue(__result, "127.0.0.1");
-        Property(type, "ServerPort").SetValue(__result, ((IPEndPoint)listener.LocalEndpoint).Port);
-        Property(type, "AutoManageServer").SetValue(__result, true);
-        Property(type, "ServerDevice").SetValue(__result, "cpu");
+        Property(type, "ServerPort").SetValue(__result, 47800);
+        Property(type, "AutoManageServer").SetValue(__result, false);
         Property(type, "SelectedModel").SetValue(__result, "auto");
-        Property(type, "ModelsDir").SetValue(__result, Path.Combine(BundleDirectory, "models"));
-        string python = Path.Combine(BundleDirectory, "runtime", "python.exe");
-        if (File.Exists(python)) Property(type, "ServerPython").SetValue(__result, python);
-    }
-
-    private static void ConfigureWorkerEnvironment(ProcessStartInfo? __result)
-    {
-        if (__result == null) return;
-        __result.Environment["OMP_NUM_THREADS"] = "2";
-        __result.Environment["MKL_NUM_THREADS"] = "2";
-        __result.Environment.Remove("SPIREADVISOR_PYTHON");
-        __result.Environment.Remove("PYTHONHOME");
-        __result.Environment.Remove("PYTHONPATH");
     }
 
     // Keep the official assembly distinct from any older standalone installation while

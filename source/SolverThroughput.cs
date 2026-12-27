@@ -14,7 +14,9 @@ internal static class SolverThroughput
 
     internal static void Install(Harmony patcher, Assembly solver)
     {
+#if !SPIRE_AUTOPILOT_WORKSHOP
         SolverMemoryGuard.Install(patcher, solver);
+#endif
         var executor = solver.GetType("CombatSolver.CombatBeamSolver+ParallelExpansionExecutor", true)!;
         var constructor = executor.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Single(c => c.GetParameters().Length == 2 && c.GetParameters()[1].ParameterType == typeof(int));

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
+#if !SPIRE_AUTOPILOT_WORKSHOP
 using System.Reflection.Emit;
+#endif
 using System.Text.Json;
 using Godot;
 using HarmonyLib;
@@ -30,13 +32,17 @@ public static class SolverPresentation
     private static string? profilePath;
     private static double lastWrite;
     private static int workerLimit;
+#if !SPIRE_AUTOPILOT_WORKSHOP
     private static MethodInfo? cloneSettings;
     private static PropertyInfo? snapshotWorkers;
+#endif
+#if !SPIRE_AUTOPILOT_WORKSHOP
     private static bool workerLimitReported;
-    private static int? originalWorkers;
-    private static int? effectiveWorkers;
-    private static int? actualCaptureOriginalWorkers;
-    private static int? actualCaptureEffectiveWorkers;
+#endif
+    private static int? originalWorkers = null;
+    private static int? effectiveWorkers = null;
+    private static int? actualCaptureOriginalWorkers = null;
+    private static int? actualCaptureEffectiveWorkers = null;
     private static volatile bool maxSpeed = true;
 
     /// <summary>Effective search-worker ceiling during pilot ownership; zero follows user settings.</summary>
@@ -48,7 +54,9 @@ public static class SolverPresentation
             if (value is < 0 or > 16) throw new ArgumentOutOfRangeException(nameof(value), "Solver worker limit must be 0 through 16.");
             if (workerLimit == value) return;
             workerLimit = value;
+#if !SPIRE_AUTOPILOT_WORKSHOP
             workerLimitReported = false;
+#endif
         }
     }
 
@@ -67,14 +75,18 @@ public static class SolverPresentation
         InstallVisibility(controller);
         if (!bound) Bind(controller);
         active = true;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (!UsesHotKernel(controller.Assembly)) SolverThroughput.AnnounceOnce();
+#endif
     }
 
     public static void Restore()
     {
         active = false;
         lastFrame = 0;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         workerLimitReported = false;
+#endif
         WriteProfile();
     }
 
@@ -131,13 +143,17 @@ public static class SolverPresentation
     {
         searching = controller.GetProperty("IsSearching", Members)!.GetMethod!.CreateDelegate<Func<bool>>();
         deploying = controller.GetProperty("IsDeploying", Members)!.GetMethod!.CreateDelegate<Func<bool>>();
+#if !SPIRE_AUTOPILOT_WORKSHOP
         BindWorkerCeiling(controller.Assembly);
+#endif
         SolverProgressCapture.Install(Patcher, controller.Assembly);
         // HotKernel operates on managed snapshots and owns its worker pacing and memory policy.
         // The old engine's GC, yield and live-model animation hooks target symbols it removed.
         if (!UsesHotKernel(controller.Assembly))
         {
+#if !SPIRE_AUTOPILOT_WORKSHOP
             SolverThroughput.Install(Patcher, controller.Assembly);
+#endif
             int isolatedSkins = SimulationVisualIsolation.Install(Patcher, controller.Assembly);
             GD.Print($"[SpireAutopilot] SIMULATION_VISUAL_ISOLATION skin_hooks={isolatedSkins} scope=prediction_and_worker_threads");
         }
@@ -155,6 +171,7 @@ public static class SolverPresentation
         bound = true;
     }
 
+#if !SPIRE_AUTOPILOT_WORKSHOP
     private static void BindWorkerCeiling(Assembly solver)
     {
         var settings = solver.GetType("CombatSolver.SolverSettings", true)!;
@@ -215,6 +232,7 @@ public static class SolverPresentation
         actualCaptureOriginalWorkers = original;
         actualCaptureEffectiveWorkers = (int)snapshotWorkers.GetValue(__result)!;
     }
+#endif
 
     private static bool IsOwnedCombat()
         => active && CombatManager.Instance.IsInProgress

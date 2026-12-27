@@ -33,7 +33,10 @@ internal sealed partial class SpireAdvisorBridge
             var run = RunManager.Instance.DebugOnlyGetState();
             if (run?.Players.Count != 1 || CombatManager.Instance.IsInProgress) return "";
             if (!started) new SpireAdvisorBridge().Prepare();
-            if (api.Loop.GetValue(null) is not { } loop || !api.IsConnected(loop)) return "";
+            if (api.Loop.GetValue(null) is not { } loop) return "";
+            api.CheckReconnect.Invoke(loop, null);
+            api.PollControl.Invoke(loop, null);
+            if (!api.IsConnected(loop)) return "";
             var elapsed = Stopwatch.StartNew();
             object? serial = null;
             while (elapsed.ElapsedMilliseconds < 600)

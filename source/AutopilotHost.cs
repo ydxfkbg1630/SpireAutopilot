@@ -21,7 +21,9 @@ public partial class AutopilotHost : Node
     private string? lastJournalError;
     private double nextJournalWrite;
     private readonly CombatBridge combat = new();
+#if !SPIRE_AUTOPILOT_WORKSHOP
     private readonly SpireAdvisorBridge spireAdvisor = new();
+#endif
     private readonly GameAdapter game = new();
     private readonly ProviderClient battleProvider = new();
     private ApiCombatSession apiCombat = null!;
@@ -55,7 +57,11 @@ public partial class AutopilotHost : Node
     private double lastActionTime;
     private string? retryToken;
     private int retryCount;
-    private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot.json");
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot_workshop.json");
+#else
+    private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot_workshop.json");
+#endif
     private (string? Run, string? Id) requestedStudy;
     private void CommitNavigation(DecisionFrame request, ModelDecision? decision)
     {
@@ -115,12 +121,16 @@ public partial class AutopilotHost : Node
             resumeAfterGuide = false;
         };
         panel.Initialize(config, SaveConfig, Toggle, TestConnection, returningPlayer);
-        panel.ConnectionEdited += CancelConnectionTest;
         panel.ModeRequested += SwitchMode;
+        panel.ConnectionEdited += CancelConnectionTest;
         panel.ChatAsked += AskChatAsync;
         panel.ChatCleared += ClearChat;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         panel.ReadSpireAdvisorStatus = () => spireAdvisor.Status;
+#endif
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
+#endif
         panel.RefreshBattleStatus();
         combat.SetAutomaticDeploymentAllowed(false);
         combat.PlayerCombatAction += RecordPlayerCombatAction;
@@ -128,7 +138,7 @@ public partial class AutopilotHost : Node
 #if SPIRE_AUTOPILOT_DIAGNOSTICS
         isolatedProbe = !string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("SPIRE_AUTOPILOT_PROBE"));
 #endif
-        panel.SetStatus("准备就绪 · F9 开始领航", false);
+        panel.SetStatus("准备就绪 · 点「开始领航」", false);
         if (!panel.Guiding && (config.AutoCombat || config.AdvisorMode))
             CallDeferred(nameof(EnableDefault));
 #if SPIRE_AUTOPILOT_DIAGNOSTICS
@@ -251,14 +261,16 @@ public partial class AutopilotHost : Node
         }
         OnReflectionSettingsChanged(config, value);
         config = value;
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor) spireAdvisor.Prepare();
+#endif
         if (!keepChat) ClearChat();
         advisedToken = null;
         if (resume && !panel.Guiding) EnableDefault();
     }
     private void Toggle()
     {
-        if (enabled) { Pause("已暂停，可手动操作；F9 继续。"); return; }
+        if (enabled) { Pause("已暂停，点大肥鱼菜单里的「开始」继续。"); return; }
         // F9 resumes the last applied configuration. Edits stay in the F8 form until Save.
         if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel)
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
@@ -296,7 +308,9 @@ public partial class AutopilotHost : Node
         game.StopObservingPlayerChoice();
         solverBattle = null;
         combat.PauseOwnedAutomation();
+#if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
+#endif
         apiCombat.Pause();
         ClearOpening();
         combatAdviceKey = null;
@@ -410,7 +424,15 @@ public partial class AutopilotHost : Node
         if (!config.AutoCombat || !game.InCombat)
         {
             ClearOpening();
-            if (solverBattle != null) { game.ClearCombatHighlight(); combat.PauseOwnedAutomation(); spireAdvisor.Reset(); apiCombat.Reset(); }
+            if (solverBattle != null)
+            {
+                game.ClearCombatHighlight();
+                combat.PauseOwnedAutomation();
+#if !SPIRE_AUTOPILOT_WORKSHOP
+                spireAdvisor.Reset();
+#endif
+                apiCombat.Reset();
+            }
             solverBattle = null;
             combatAdviceKey = null;
             combatEntry = 0;
@@ -440,6 +462,7 @@ public partial class AutopilotHost : Node
             apiCombat.Tick(config);
             return;
         }
+#if !SPIRE_AUTOPILOT_WORKSHOP
         if (config.BattleMethod == CombatMethod.SpireAdvisor)
         {
             var suggestion = spireAdvisor.Update();
@@ -459,6 +482,7 @@ public partial class AutopilotHost : Node
             }
             return;
         }
+#endif
         if (config.AdvisorMode)
         {
             var advice = combat.UpdateAdvice();
@@ -492,7 +516,9 @@ public partial class AutopilotHost : Node
             var progress = InParty ? partyProgress : config.BattleMethod switch
             {
                 CombatMethod.ApiModel => apiCombat.Progress,
+#if !SPIRE_AUTOPILOT_WORKSHOP
                 CombatMethod.SpireAdvisor => spireAdvisor.Progress,
+#endif
                 _ => combat.GetProgress()
             };
             if (progress.Phase is "SpireAdvisor 推理服务返回错误" or "当前动作需要玩家处理" ||
@@ -624,7 +650,7 @@ public partial class AutopilotHost : Node
             {
                 SetStatus("仅战斗辅助 · 地图、事件、商店和奖励由你操作。");
                 BeginCurrent("领航", "仅战斗辅助", "local-battle");
-                panel.SetDecision("由你探索地图 · F8 可连接模型");
+                panel.SetDecision("由你探索地图 · 点「设置」连接模型");
                 return;
             }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
@@ -638,7 +664,9 @@ public partial class AutopilotHost : Node
                     : InParty ? partyProgress.Phase : config.BattleMethod switch
                     {
                         CombatMethod.ApiModel => apiCombat.Progress.Phase,
+#if !SPIRE_AUTOPILOT_WORKSHOP
                         CombatMethod.SpireAdvisor => spireAdvisor.Progress.Phase,
+#endif
                         _ => opening?.Phase ?? combat.Status
                     });
                 return;
@@ -662,7 +690,7 @@ public partial class AutopilotHost : Node
             if (retained != null && retained.Token != frame.Token) { retained = null; retainedDecision = null; }
             if (lastActionToken == frame.Token)
             {
-                if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
+                if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，点「开始」重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
                 return;
             }
             if (game.ToyScreen != 0)
@@ -726,7 +754,7 @@ public partial class AutopilotHost : Node
             }
             if (!modelConfigured)
             {
-                SetStatus("按 F8 配置模型以启用地图、事件与奖励决策。");
+                SetStatus("在「设置 → 模型」配置地图、事件与奖励决策。");
                 return;
             }
             if (config.AdvisorMode) WatchPendingAdvice(frame, requestToken, cts);
@@ -844,7 +872,7 @@ public partial class AutopilotHost : Node
             if (modelDecisionReturned) provider.DiscardLastDecision();
             if (!exiting && enabled && requestGeneration == generation)
             {
-                Pause("请求超时或取消，F9 重新尝试。");
+                Pause("请求超时或取消，点「开始」重试。");
                 panel.ReportFault("model", ex, requestScene);
             }
         }
@@ -874,7 +902,7 @@ public partial class AutopilotHost : Node
             }
             else
             {
-                Pause(ModelFailureStage(ex) + "：" + ex.Message + " F9 重试。");
+                Pause(ModelFailureStage(ex) + "：" + ex.Message + " 点「开始」重试。");
                 panel.ReportFault("model", ex, requestScene);
             }
         }
@@ -917,7 +945,7 @@ public partial class AutopilotHost : Node
             cancellation.ThrowIfCancellationRequested();
             double remaining = seconds - (Time.GetTicksMsec() - started) / 1000d;
             if (remaining <= 0) return true;
-            panel.SetCurrentMetrics($"{Math.Ceiling(remaining * 10) / 10:F1} 秒后执行  ·  F9 暂停");
+            panel.SetCurrentMetrics($"{Math.Ceiling(remaining * 10) / 10:F1} 秒后执行  ·  点大肥鱼可暂停");
             await ToSignal(tree.CreateTimer(Math.Min(.1, remaining), ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
         }
     }
@@ -1013,7 +1041,9 @@ public partial class AutopilotHost : Node
         journal?.Flush();
         ClearChat();
         chatProvider.Dispose();
+#if !SPIRE_AUTOPILOT_WORKSHOP
         spireAdvisor.Reset();
+#endif
         apiCombat.Dispose();
         battleProvider.Dispose();
         generation++;

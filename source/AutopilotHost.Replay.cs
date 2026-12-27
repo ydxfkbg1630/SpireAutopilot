@@ -28,7 +28,7 @@ public partial class AutopilotHost
         if (button is { IsEnabled: true } && button.IsVisibleInTree())
         {
             button.ForceClick();
-            SetStatus("本局结算中 · F9 暂停续局");
+            SetStatus("本局结算中 · 点大肥鱼可暂停续局");
             return true;
         }
 
@@ -39,7 +39,7 @@ public partial class AutopilotHost
         var selection = new NativeReplayMenu.Selection(state.GameMode, state.AscensionLevel, player.Character.Id,
             rotating, state.IsCustomGame, state.IsCustomGame ? state.Modifiers.ToArray() : null);
         var progress = SaveManager.Instance.Progress;
-        SetStatus($"即将开始下一局 · {(rotating ? "轮换恐惧 · " : "")}A{state.AscensionLevel} · F9 暂停");
+        SetStatus($"即将开始下一局 · {(rotating ? "轮换恐惧 · " : "")}A{state.AscensionLevel} · 点大肥鱼可暂停");
         await ToSignal(GetTree().CreateTimer(2, ignoreTimeScale: true), SceneTreeTimer.SignalName.Timeout);
         if (!Active() || manager.IsAbandoned || GetTree().Paused || manager.DebugOnlyGetState() != state ||
             !ActiveScreenContext.Instance.IsCurrent(screen) || !GodotObject.IsInstanceValid(menuButton) ||

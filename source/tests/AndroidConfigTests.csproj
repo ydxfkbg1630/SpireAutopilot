@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><EnableDefaultCompileItems>false</EnableDefaultCompileItems><DefineConstants>SPIRE_AUTOPILOT_ANDROID;ANDROID_STORAGE_TEST</DefineConstants></PropertyGroup>
+<ItemGroup><Compile Include="../AutopilotConfig.cs;../AndroidCredential.cs;AndroidConfigTests.cs" /><EmbeddedResource Include="../../DefaultAutopilotConfig.json" LogicalName="SpireAutopilot.Defaults.json" /></ItemGroup></Project>

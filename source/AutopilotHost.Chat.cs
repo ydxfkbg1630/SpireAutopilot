@@ -67,7 +67,7 @@ public partial class AutopilotHost
             if (ChatContext.AnswerNative(question, current) is { } fact)
                 return RememberChatAnswer(question, fact);
             if (!ProviderConfigured)
-                return new("请在 F8 → 模型设置中保存接口与模型。", true);
+                return new("请在「设置 → 模型」中保存接口与模型。", true);
             // Keep dialogue separate from the automatic decision ledger and context patches.
             var actions = new List<LegalAction> { new("reply", "只回答问题", "conversation") };
             var state = new

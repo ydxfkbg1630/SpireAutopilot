@@ -46,6 +46,10 @@ public sealed partial class ProviderClient : IDisposable
     public ProviderClient(HttpClient http) : this(http, false) { }
     private ProviderClient(HttpClient http, bool ownsClient) { _http = http; _ownsClient = ownsClient; }
 
+    internal static bool IsBalanceError(string message) =>
+        new[] { "预扣费额度", "余额不足", "额度不足", "insufficient balance", "credit balance", "insufficient_quota" }
+            .Any(term => message.Contains(term, StringComparison.OrdinalIgnoreCase));
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> Formats = new();
     private static string FormatKey(AutopilotConfig c) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { c.BaseUrl, c.Model, c.ApiMode, c.ApiKey }))));
@@ -157,9 +161,13 @@ public sealed partial class ProviderClient : IDisposable
         if (!responses && !string.Equals(config.ApiMode, "ChatCompletions", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("API 模式应为 ChatCompletions 或 Responses。");
         var endpoint = BuildEndpoint(config.BaseUrl, responses);
+#if SPIRE_AUTOPILOT_WORKSHOP || SPIRE_AUTOPILOT_ANDROID
+        const bool claudeCode = false;
+#else
         bool claudeCode = config.UseClaudeCode;
         if (claudeCode && (!responses || !config.Model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Claude Code 连接需要选择 Responses 协议并填写 Claude 模型 ID。");
+#endif
         bool reflection = frame.Scene == "RunReflection";
         bool persistent = config.PersistentSession && !reflection;
         bool officialOpenAi = responses && !claudeCode && endpoint.Host.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
@@ -280,9 +288,13 @@ public sealed partial class ProviderClient : IDisposable
         try
         {
             var requestTimer = Stopwatch.StartNew();
-            using var response = claudeCode
+            using var response =
+#if !SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_ANDROID
+                claudeCode
                 ? await ClaudeCodeTransport.SendAsync(endpoint, config, body, frame.Scene, timeout.Token).ConfigureAwait(false)
-                : await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                :
+#endif
+                await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             receivedStatus = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
@@ -292,7 +304,7 @@ public sealed partial class ProviderClient : IDisposable
                     throw new FormatUnsupported(strict ? "json" : "plain");
                 if (hint == "format_unsupported") hint = null;
                 if (hint == "upstream_error" && status == 502 && IsRapidFlash(config, endpoint))
-                    throw new ProviderTransientException($"中转上游服务异常（HTTP {status}），请稍后重试或在 F8 测试连接。", status,
+                    throw new ProviderTransientException($"中转上游服务异常（HTTP {status}），请稍后重试或在「设置 → 模型」测试连接。", status,
                         response.Headers.RetryAfter?.Delta?.TotalSeconds) { IsUpstreamError = true };
                 if (hint == "upstream_error") hint = null;
                 if (hint != null) throw new ProviderConfigurationException(hint, status);
@@ -514,7 +526,7 @@ public sealed partial class ProviderClient : IDisposable
                 parameter = Read(info, "param");
                 message = Read(info, "message") + " " + Read(root, "error") + " " + Read(root, "detail");
             }
-            if (code is "provider_balance" or "insufficient_quota" || ClaudeCodeTransport.IsBalanceError(message))
+            if (code is "provider_balance" or "insufficient_quota" || IsBalanceError(message))
                 return "模型账户额度不足：请补充余额或更换具备额度的凭据。";
             var detail = (parameter + " " + code + " " + message).ToLowerInvariant();
             if (new[] { "json_schema", "json_object", "response_format", "text.format", "structured output" }.Any(detail.Contains)

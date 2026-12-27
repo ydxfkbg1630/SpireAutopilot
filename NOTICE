@@ -4,8 +4,8 @@ Copyright 2026 SpireAutopilot contributors
 Original SpireAutopilot source code is licensed under the Apache License,
 Version 2.0. The bundled CombatSolver assembly retains its MIT license.
 See CombatSolver.LICENSE and CombatSolver.NOTICE.md in the distribution.
-The bundled SpireAdvisor and SpireNet components retain their MIT licenses.
-Their notices are included in the advisor directory.
+The Android full edition bundles SpireAdvisor and a separate local inference helper.
+See advisor/LICENSE and advisor/NOTICE.txt for credits.
 Game and other mod assemblies retain their respective terms and licenses.
 
 Slay the Spire 2 is a game by Mega Crit. CombatSolver, RitsuLib,
@@ -19,4 +19,4 @@ International (CC BY-NC-SA 4.0), https://creativecommons.org/licenses/by-nc-sa/4
 DSH Pet animations: PC2005-cloud, https://github.com/PC2005-cloud/dsh-pet.
 Original character “溟月”: 上善无形. DeepSeek whale maid design: ZipZipPipe.
 SpireAutopilot cropped and resampled the transparent clips into sprite sheets.
-See assets/dsh-pet/CREDITS.txt for the artwork sources and original declaration.
+See the embedded dsh-pet credits for the artwork sources and original declaration.
