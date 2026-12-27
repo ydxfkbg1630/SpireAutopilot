@@ -42,6 +42,15 @@ internal sealed class RunDecisionJournal(string path)
         return nextId;
     }
 
+    public bool SetExplanation(long id, string reason)
+    {
+        int index = entries.FindLastIndex(e => e.Id == id && e.Source == "SpireAdvisor");
+        if (index < 0) return false;
+        entries[index] = entries[index] with { Reason = reason };
+        Dirty = true;
+        return true;
+    }
+
     public void SetOutcome(long id, string outcome)
     {
         int index = entries.FindLastIndex(e => e.Id == id);

@@ -1,4 +1,5 @@
 {
+  "Navigation": 0,
   "BaseUrl": "https://api.deepseek.com",
   "Model": "deepseek-flash",
   "ApiMode": "Responses",
@@ -20,7 +21,6 @@
   "ShowForecast": true,
   "UseStrategyGuide": true,
   "SearchStrategy": true,
-  "UseAdvisorStrategy": true,
   "MischiefMode": false,
   "UseRunExperience": true,
   "SolverWorkerLimit": 0,

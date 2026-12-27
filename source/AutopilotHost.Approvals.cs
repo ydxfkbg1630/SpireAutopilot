@@ -16,7 +16,8 @@ public partial class AutopilotHost
 
     private string AdviceKey(DecisionFrame frame)
     {
-        if (frame.Scene == GameAdapter.HexScreen) return frame.Token;
+        if (frame.Scene == GameAdapter.HexScreen || config.LocalNavigation && (game.CurrentShop != null || game.CurrentUpgrade != null))
+            return frame.Token;
         if (game.CurrentShop is { } shop) return "shop:" + shop.visit;
         if (frame.Actions.FirstOrDefault()?.Details is GameAdapter.MerchantThrow offer)
             return $"merchant:{game.ShopVisit}:{offer.slot}:{offer.heldCount}";
@@ -83,6 +84,7 @@ public partial class AutopilotHost
             retainedDecision = null;
             game.ClearAdviceHighlight();
             FinishEntry("玩家选择：" + actual.Label);
+            if (actual.Kind == "close_shop" && config.LocalNavigation) exitedLocalShop = game.ShopVisit;
             if (actual.Id != recommendation.Id)
             {
                 // A different choice changes the game, not the map or the meaning of existing card refs.
