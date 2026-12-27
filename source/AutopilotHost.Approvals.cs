@@ -84,7 +84,7 @@ public partial class AutopilotHost
             retainedDecision = null;
             game.ClearAdviceHighlight();
             FinishEntry("玩家选择：" + actual.Label);
-            if (actual.Kind == "close_shop" && config.LocalNavigation) exitedLocalShop = game.ShopVisit;
+            if (actual.Kind == "close_shop") exitedLocalShop = game.ShopVisit;
             if (actual.Id != recommendation.Id)
             {
                 // A different choice changes the game, not the map or the meaning of existing card refs.

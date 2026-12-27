@@ -227,12 +227,15 @@ public partial class AutopilotHost : Node
     private void SwitchMode(bool advisor)
     {
         if (exiting || config.AdvisorMode == advisor) return;
+        var handoff = !advisor ? CaptureShopHandoff() : null;
         Pause("正在切换领航模式");
         config.AdvisorMode = advisor;
+        shopHandoff = handoff;
         panel.SetAdvisorMode(advisor);
         try { config.Save(ConfigPath); }
         catch (Exception error) { panel.ReportFault("config", error); }
         EnableDefault();
+        Record("领航模式 → " + (advisor ? "手动顾问 · 由你操作" : "全自动 · 接续当前场景"));
     }
 
     private void SaveConfig(AutopilotConfig value)
@@ -286,6 +289,8 @@ public partial class AutopilotHost : Node
         generation++;
         bool cancelled = modelThinking;
         pending?.Cancel();
+        ClearForcedChoice();
+        shopHandoff = null;
         StopExplanations();
         ResetAdvice();
         CancelApprovedShop();
@@ -390,6 +395,7 @@ public partial class AutopilotHost : Node
                 Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback);
         if (game.ChoosingHex)
         {
+            ClearForcedChoice();
             combat.SetAutomaticDeploymentAllowed(false);
             if (solverBattle != null)
             {
@@ -410,6 +416,7 @@ public partial class AutopilotHost : Node
         if (game.InCombat && !party && !localRun) return;
         if (!config.AutoCombat || !game.InCombat)
         {
+            ClearForcedChoice();
             ClearOpening();
             if (solverBattle != null) { game.ClearCombatHighlight(); combat.PauseOwnedAutomation(); spireAdvisor.Reset(); apiCombat.Reset(); }
             solverBattle = null;
@@ -422,6 +429,7 @@ public partial class AutopilotHost : Node
         string identity = battle == null ? "" : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(battle).ToString();
         if (solverBattle != identity)
         {
+            ClearForcedChoice();
             ClearOpening();
             solverBattle = identity;
             GD.Print("[SpireAutopilot] COMBAT_OWNER solver=" + config.BattleMethod + " mode=" + (config.AdvisorMode ? "advisor" : "automatic"));
@@ -436,6 +444,7 @@ public partial class AutopilotHost : Node
             if (TickOpening(battle!)) return;
         }
         else ClearOpening();
+        if (battle != null && TickForcedChoice(battle)) return;
         if (config.BattleMethod == CombatMethod.ApiModel)
         {
             apiCombat.Tick(config);
@@ -484,6 +493,11 @@ public partial class AutopilotHost : Node
             modelThinking = false;
             presentationOwner = "战斗";
             if (ShowOpening()) return;
+            if (forcedProgress != null)
+            {
+                panel.SetSolverProgress(forcedProgress);
+                return;
+            }
             if (!config.AutoCombat)
             {
                 BeginCurrent("战斗", "手动战斗", "manual-combat");
@@ -543,7 +557,7 @@ public partial class AutopilotHost : Node
         "NRewardsScreen" => "选择战斗奖励",
         "NCardRewardSelectionScreen" => "选择新卡牌",
         "NRestSiteRoom" => "选择休息安排",
-        "NStandardMerchantRoom" or "NMerchantInventory" => "评估商店商品",
+        "NStandardMerchantRoom" or "NMerchantInventory" or "NFakeMerchantInventory" or "NFakeMerchant" => "评估商店商品",
         "NDeckUpgradeSelectScreen" => "选择升级卡牌",
         "NDeckCardSelectScreen" or "NSimpleCardSelectScreen" or "NCombatPileCardSelectScreen" or "HandCardSelect" => "评估当前选牌",
         "NTreasureRoom" => "领取宝箱奖励",
@@ -640,7 +654,7 @@ public partial class AutopilotHost : Node
                     {
                         CombatMethod.ApiModel => apiCombat.Progress.Phase,
                         CombatMethod.SpireAdvisor => spireAdvisor.Progress.Phase,
-                        _ => opening?.Phase ?? combat.Status
+                        _ => opening?.Phase ?? forcedProgress?.Phase ?? combat.Status
                     });
                 return;
             }
@@ -692,11 +706,13 @@ public partial class AutopilotHost : Node
             if (!hex)
             {
                 if (TryMischiefRoom(frame)) return;
+                if (!config.AdvisorMode) RestoreShopHandoff(frame);
                 if (!config.AdvisorMode && AdvanceApprovedShop(frame)) return;
                 if (!config.AdvisorMode && AdvanceApprovedUpgrade(frame)) return;
             }
             route.Observe(frame, RouteStyle);
-            if (exitedLocalShop != null && (game.ShopVisit != exitedLocalShop || frame.Scene == "NMapScreen"))
+            if (exitedLocalShop != null && (game.ShopVisit != exitedLocalShop || frame.Scene == "NMapScreen" ||
+                game.CurrentShop is { blocked: false } && clock - lastActionTime > 1))
                 exitedLocalShop = null;
             bool leavingShop = exitedLocalShop != null && game.AtMerchantEntrance;
             LegalAction? localAction = leavingShop ? frame.Actions.FirstOrDefault(a => a.Kind == "continue")
@@ -861,7 +877,7 @@ public partial class AutopilotHost : Node
                 nextPoll = clock + .3;
                 return;
             }
-            if (action.Kind == "close_shop" && retained?.Local == true) exitedLocalShop = game.ShopVisit;
+            if (action.Kind == "close_shop") exitedLocalShop = game.ShopVisit;
             reason = retained?.Reason ?? reason;
             if (previewed)
             {

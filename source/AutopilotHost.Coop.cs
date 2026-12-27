@@ -28,6 +28,8 @@ public partial class AutopilotHost
         partySession = next;
         generation++;
         pending?.Cancel();
+        ClearForcedChoice();
+        shopHandoff = null;
         ClearOpening();
         if (!sameSeat)
         {

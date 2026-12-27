@@ -142,7 +142,8 @@ internal sealed partial class SpireAdvisorBridge
         "Treasure" => scene is "NTreasureRoom" or "NChooseARelicSelection",
         "Map" => scene == "NMapScreen",
         "Event" => scene == "NEventRoom",
-        "Shop" => scene is "NMerchantRoom" or "NEventRoom" or "NMerchantInventory" or "NFakeMerchant",
+        "Shop" => scene is "NMerchantRoom" or "NStandardMerchantRoom" or "NEventRoom" or
+            "NMerchantInventory" or "NFakeMerchant" or "NFakeMerchantInventory",
         "Rest" => scene == "NRestSiteRoom",
         "Crystal" => scene == "NCrystalSphereScreen",
         _ => false

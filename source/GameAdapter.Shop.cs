@@ -63,9 +63,27 @@ public sealed partial class GameAdapter
     internal sealed record MerchantThrow(int slot, int heldCount, bool fakeMerchant, string consequence, object? potion);
     private string? inspectedShopVisit;
 
+    private bool CaptureMerchantChoice(Node scene, Player player)
+    {
+        // A reskin can hide the stock button while leaving the native room and
+        // inventory active. Keep the native enable/death guards and close callback.
+        bool hiddenButton = scene is NStandardMerchantRoom room &&
+            room.MerchantButton is { } button && GodotObject.IsInstanceValid(button) &&
+            button.IsInsideTree() && !button.IsQueuedForDeletion() && !button.IsVisibleInTree() &&
+            button.IsEnabled && !button.IsLocalPlayerDead && !player.Creature.IsDead &&
+            room.Inventory is { IsOpen: false } inventory && inventory.IsNodeReady() &&
+            !inventory.IsQueuedForDeletion() && Member(inventory, "_isInputBlocked") is not true &&
+            Enabled(room.ProceedButton);
+        if (CaptureMerchantPotion(scene, player, hiddenButton)) return true;
+        if (hiddenButton && scene is NStandardMerchantRoom standard)
+            Add(standard.MerchantButton, "查看商店商品", "open_shop", null, standard.OpenInventory);
+        // The normal room capture also adds its proceed action after shopping.
+        return false;
+    }
+
     // Only the entrance can be targeted. The native action removes the potion before the
     // fake merchant finishes speaking, so keep the proceed button out of that transition.
-    private bool CaptureMerchantChoice(Node scene, Player player)
+    private bool CaptureMerchantPotion(Node scene, Player player, bool hiddenButton)
     {
         var manager = RunManager.Instance;
         if (manager.ActionExecutor.CurrentlyRunningAction is UsePotionAction)
@@ -94,7 +112,7 @@ public sealed partial class GameAdapter
             manager.IsPotionUseLocked || !potion.PassesCustomUsabilityCheck) return false;
         var (merchant, screen) = FoulPotion.GetFoulPotionMerchantTarget(currentRoom);
         if (merchant == null || screen != scene) return false;
-        if (!Enabled(merchant))
+        if (!Enabled(merchant) && !hiddenButton)
         {
             Status = "等待商人就绪";
             return true;
