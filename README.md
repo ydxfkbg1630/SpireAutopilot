@@ -1,200 +1,104 @@
-![尖塔全程领航](assets/banner.png)
+<div align="center">
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
+  <p></p>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53"><img alt="发行版本 0.5.53" src="docs/images/release.svg"></a>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml"><img alt="自动测试" src="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="代码许可 Apache 2.0" src="docs/images/license.svg"></a>
+  <p><strong>跟着大肥鱼的提示自己打，或让它接手整局。</strong><br>为《杀戮尖塔 2》规划路线、挑选奖励、逛商店和出牌。支持单人和多人联机。</p>
+  <p><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748"><strong>Steam 订阅</strong></a> · <a href="docs/GUIDE.md"><strong>图文教程</strong></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://github.com/ydxfkbg1630/SpireAutopilot/issues">反馈</a></p>
+</div>
 
-# 尖塔全程领航 · SpireAutopilot
+## 下载 v0.5.53
 
-尖塔全程领航支持《杀戮尖塔 2》单人游戏和多人联机。模型结合牌组、遗物、生命和地图，规划路线、挑选奖励、处理事件、逛商店并安排休息与升级。你可以交给领航自动操作，也可以让它高亮建议，自己出牌。
+适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版内置 **CombatSolver**，只想算牌可以直接玩。想让 **SpireAdvisor** 在本机选牌、走图或打牌，选完整版。点击文件大小下载，点击平台名称查看安装步骤。
 
-[0.5.45 下载](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.45) · [工坊版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.45) · [完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.45) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) · [更新记录](CHANGELOG.md)
+| 平台 | 轻量版 | 完整版 |
+| :--- | :--- | :--- |
+| [**Windows**](docs/GUIDE.md#windows) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Windows.zip) |
+| [**Android**](docs/GUIDE.md#android) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-Workshop.zip) | [610 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-PlayerPower.zip) |
+| [**macOS**](docs/GUIDE.md#macos) | [8.7 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS.zip) |
 
-## 下载 0.5.45
+> **第一次玩，建议先试一场顾问。** 在新手教程选「手动顾问 → 仅战斗辅助」。进入战斗就能看到推荐手牌和目标。想看它自己打，点大肥鱼切到全自动。
 
-顾问现在会在「暴政」消耗手牌和知识恶魔选择诅咒时标出推荐目标。想让领航继续操作，点大肥鱼切换到「全自动」。F9 只暂停或恢复当前模式。
+<details>
+<summary><strong>已经订阅 Steam，怎么换 Windows 完整版？</strong></summary>
 
-适配《杀戮尖塔 2》公开测试版 **v0.115.0**。三个平台的轻量版和完整版均内置 CombatSolver。想让 SpireAdvisor 在本机选牌或出牌，请下载对应平台的**完整版**。
+1. 从上表下载 **Windows 完整版**。停用工坊版或取消订阅，退出游戏。
+2. 在 Steam 库右键游戏，选「管理 → 浏览本地文件」。把旧的手动安装目录移到游戏外备份。
+3. 解压 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏的 `mods`。打开 `mods/SpireAutopilot/`，可以直接看到 `SpireAutopilot.dll` 和 `advisor` 文件夹。
+4. 启动游戏，只启用本地这一份领航。按 **F8 → 策略 → 局外决策**，看到四个选项就装对了。两版的连接设置分开保存，首次切换请在「模型」页确认。
 
-| 平台 | 轻量版 · CombatSolver + API | 完整版 · 另含 SpireAdvisor |
+[查看目录树和首次设置](docs/GUIDE.md#windows)
+
+</details>
+
+## 跟着顾问打一场
+
+这一手有 3 点能量。金色箭头指向 2 费的「痛击」，红框圈住蛮兽。先挂上易伤，剩下 1 费还能再出一张「打击」。想换成「防御」也可以，顾问会从你打出的那张牌接着算。
+
+[![铁甲战士对阵蛮兽，金色箭头指向痛击，红框标出目标](docs/images/combat.jpg)](docs/images/combat.jpg)
+
+**v0.5.53 的单人顾问会记住整场路线。** 用 CombatSolver 跟着建议打，换回合就接着看下一步。这场实测打了 5 回合、15 步，求解器只搜索了 1 次。改打别的牌、改换目标、局面偏离预期或路线走完时，才会重新规划。
+
+| 地图与本局记录 | 完整版的局外决策 |
+| :---: | :---: |
+| [![大肥鱼标出下一站与后续路线，菜单按楼层保留建议](docs/images/map.png)](docs/images/map.png) | [![局外决策下拉菜单的四种选择](docs/images/navigation.png)](docs/images/navigation.png) |
+| 金圈是下一站，青线是后续路线。战斗中也能打开地图。 | 选牌和出牌可以分开设置。点图查看四种方案。 |
+
+## 这一局，哪些事交给领航
+
+<img align="right" src="docs/images/workshop.gif" alt="大肥鱼与海克斯符文，Steam 工坊动态封面" width="25%">
+
+**路线与构筑**　先拿完先古奖励，再按血量和补给规划路线。遇到选牌，领航会把跳过也算进去，结合已有遗物、牌组缺口和高进阶战绩比较收益。[策略与经验](docs/GUIDE.md#strategy)
+
+**商店与火堆**　打完精英刚好够买遗物，还要留钱删牌吗？领航会把一整趟购物放在一起算，到了火堆再看下场压力，决定回血还是敲牌。
+
+**海克斯大乱斗**　选符文、刷新敌方强化、锻造和附魔都能接着处理。拿到「前奏」，先选好起手牌，再交给求解器。[海克斯设置](docs/GUIDE.md#hextech)
+
+**朋友手打，你开领航**　原版联机里，谁想用谁安装。领航只操作自己的角色，可以投票选路、出支援牌、给队友用药。一起玩海克斯时，全队启用同版海克斯。[联机说明](docs/GUIDE.md#coop)
+
+<br clear="right">
+
+## 选牌和出牌分开配
+
+**战斗**在「直播」页选。默认的 CombatSolver 在本机搜索出牌与用药路线。完整版还可选 SpireAdvisor。选「我的 API 模型」会让模型按回合规划，通常花费更高。
+
+**局外**在「策略」页选。工坊版可以自己走图选牌，或接入模型使用纯 API。完整版有四种选择。
+
+| 想怎么玩 | 局外决策 |
+| :--- | :--- |
+| 想知道这张牌为什么值得拿 | **SpireAdvisor 优先，API 解释** · 完整版默认，本地先选，模型解释关键选择并接手其余场景 |
+| 想少用一点 API | **SpireAdvisor 优先，按需调用** · 只有本地处理不了的局面才请模型决策 |
+| 想按自定义打法规划整幕 | **纯 API** · 模型结合当前牌组、资源和策略决定 |
+| 想靠本机玩单人 | **仅 SpireAdvisor（实验）** · 特殊选择自己点，选完继续 |
+
+模型服务使用你自己的接口。对话、模型决策与解读、测试连接、局后总结等按服务商规则计费。[连接与费用](docs/GUIDE.md#api) · [常见问题](docs/GUIDE.md#faq)
+
+**F8** 设置与教程　·　**F9** 暂停或恢复　·　**F10** 显示或隐藏大肥鱼。手机上轻点大肥鱼打开菜单。
+
+## 参与项目
+
+[玩家指南](docs/GUIDE.md) · [开发与构建](docs/DEVELOPMENT.md) · [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [版本记录](CHANGELOG.md)
+
+官方 QQ 群 **1127575983**　·　作者 QQ **1786862434**。遇到卡点，欢迎带上游戏版本、模组版本、复现步骤和脱敏后的错误摘要提交 [Issue](https://github.com/ydxfkbg1630/SpireAutopilot/issues)。
+
+<details>
+<summary><strong>平台源码、六角色权重与求解器构建</strong></summary>
+
+| 平台 | 轻量版源码 | 完整版源码 |
 | --- | --- | --- |
-| Windows | [工坊版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Workshop.zip) | [玩家动力完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Windows.zip) |
-| Android | [直接导入启动器](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Android-Workshop.zip) | [模组与 ARM64 推理助手](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-Android-PlayerPower.zip) |
-| macOS | [轻量版 ZIP](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-macOS-Light.zip) | [Apple Silicon 与 Intel 通用包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.45/SpireAutopilot-0.5.45-macOS.zip) |
+| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.53) | [v0.5.53](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.53) |
+| Android | [android-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.53) | [android](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.53) |
+| macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.53) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.53) |
 
-## 选牌交给谁
+三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.53/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
 
-在大肥鱼菜单打开 **设置 → 策略 → 局外决策**，选好后保存。战斗方式在「直播」页单独选择。比如用 CombatSolver 打牌，让 SpireAdvisor 挑选战后奖励，遇到特殊事件再让 API 决策。
+复现内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，运行 `git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.53.patch`，按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
 
-| 完整版选项 | 怎么选 | 何时调用 API |
-| --- | --- | --- |
-| 纯 API · 默认 | 模型结合整局牌组、遗物和路线做决定 | 需要权衡的局外选择 |
-| SpireAdvisor 优先 · API 补理由 | 本地决定后直接执行，关键选择附一句「API 解读」 | 本地无法处理时决策，另为关键选择生成解读 |
-| SpireAdvisor 优先 · 省调用 | 本地能处理就直接执行 | 仅在本地无法处理时决策 |
-| 仅 SpireAdvisor · 实验性 | 本地覆盖范围外的选择由你完成，场景变化后自动接续 | 局外决策和局后自动总结均为零调用 |
+</details>
 
-**希望省费用，建议选第三档。** 第二档的解读是模型对已选动作的分析，后台写入「本局记录」，选牌照常进行。顾问模式下只高亮建议，操作由你完成。领取金币、点击继续等简单操作可由本地规则直接完成。
+### 许可与致谢
 
-SpireAdvisor 的局外决策用于单人游戏，支持奖励选牌、跳过、部分事件、商店、火堆和地图等场景。地图按下一站做选择。想提前查看整幕路线可选纯 API。联机、海克斯强化等场景建议选择前三档并配置接口。
+原创代码采用 [Apache-2.0](LICENSE)。感谢 CombatSolver、SpireAdvisor、SpireNet、Spire Codex，以及 [CombatSolverHextechAdapter](https://github.com/chensiwu666-sketch/CombatSolverHextechAdapter) 和 [HextechSolverCompat](https://github.com/tianyilt/HextechSolverCompat) 的开发者。[第三方声明](NOTICE)
 
-**只想离线玩**时，安装完整版，首次教程选择「仅战斗辅助」，再到「策略」选择「仅 SpireAdvisor」并保存，战斗选择 CombatSolver 或 SpireAdvisor。轻量版可选纯 API 或仅战斗辅助。主动对话、测试连接、API 战斗各自按模型服务商规则计费，前三档的局后经验总结可在「模型」页单独关闭。
-
-## 海克斯大乱斗 · 从选符文到打完这场战斗
-
-配合 [海克斯大乱斗 0.11.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3747501308) 使用。新一幕开始，模型结合牌组、遗物和敌方强化挑选符文。选到「前奏」时，它会一次选好起手牌，确认后由 CombatSolver 接手出牌和用药。
-
-1. 启用领航和海克斯大乱斗。联机时，全队启用同版海克斯，想用自动操作或顾问的玩家再启用领航。
-2. 按 **F8 → 新手教程**，依次选 **全自动领航 → 全程领航**。按提示连接自己的模型，测试成功后保存。
-3. 在 **F8 → 直播 → 战斗方式** 选 **CombatSolver**，开启战斗辅助。只想用本机计算出牌时，在教程中选「仅战斗辅助」，符文和其他战斗外选项由你操作。
-
-| 遇到的局面 | 全程领航如何处理 |
-| --- | --- |
-| 全池自选、连续选取、刷新 | 读取候选符文的效果与稀有度，按可用次数刷新，等本批选择结算后再走地图。 |
-| 敌方获得强化 | 比较敌方效果，有机会时可刷新或移除，再确认结果。 |
-| 强化触发选牌、变化或锻造 | 处理追加选择和确认，支持奖励锻造、商店连续锻造、附魔后继续购物。 |
-| 开局选牌与战斗 | 模型处理开局选牌。求解器结合符文、敌方强化、锻造和新增卡牌安排出牌与用药。 |
-
-### 完整版的六份权重
-
-Windows、安卓和 macOS 使用同一套 SpireAdvisor 权重。每名角色只占一份，普通和恐惧模式共用。选择以恐惧 A10 为优先，普通模式的表现会随角色和局面变化。
-
-| 角色 | 权重 | 发布来源 |
-| --- | --- | --- |
-| 铁甲战士 | D2 u5939 | [xjdxx123 的恐惧微调](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939) |
-| 故障机器人 | S61 v91619 | [SpireAdvisor 恐惧专项](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0) |
-| 亡灵契约师、静默猎手、储君、愚者 | v107696、v244774、v64618、v255133 | [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) |
-
-[权重下载地址与 SHA-256](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.45/tools/AdvisorWeights.json) · [安卓完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.45) · [安卓轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.45)
-
-### macOS 安装
-
-在 Steam 中浏览游戏本地文件，右键游戏的 `.app` →「显示包内容」，把解压出的 `SpireAutopilot` 文件夹放到 `Contents/MacOS/mods/` 下。首次安装可新建 `mods` 文件夹。升级时整体替换原模组文件夹。首次保存模型凭据时，请允许游戏访问登录钥匙串。
-
-完整版包含两套 CPU 推理环境，启动时按电脑架构选用。若要使用本地选牌，在「策略」页选择 SpireAdvisor。首次发布的 Mac 版建议先在单人模式体验。
-
-[macOS 完整版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.45) · [macOS 轻量版源码](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.45)
-
-### 安卓安装
-
-使用支持 DLL 模组的启动器，导入轻量版 ZIP 或完整版里的 Android-Full.zip，启用领航。轻点大肥鱼打开菜单，隐藏后点左侧「领航」打开设置。默认 CombatSolver 可以直接使用。
-
-想用 SpireAdvisor 时，在 Android 8.0 及以上 ARM64 手机上安装同包的「领航推理助手」，另留 1.3 GB 空间。升级时先停止旧版推理并覆盖安装助手。点「启动推理」，等到「推理已就绪」后进入游戏。保持助手在后台运行。打开大肥鱼菜单的「设置」，在「策略 → 局外决策」选择本地选牌方式，在「直播 → 战斗方式」选择战斗引擎，保存后生效。
-
-## Windows 联机
-
-1. 将 0.5.45 包内的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods` 文件夹。升级时替换原文件夹，模组列表中只启用一份领航。
-2. 任意一方都可以建房。朋友使用原版时，领航端也请停用额外添加角色、卡牌或改变玩法的模组。已安装 0.5.38 的队友可以停用旧版或升级到单端版，改动后重启游戏。
-3. 领航只控制本机角色。地图和共享事件各投一票，宝箱按分配结果领取，火堆可以治疗队友。队友出牌后，领航会重新核对目标和可用动作。
-
-两版都可以在大肥鱼菜单里选择全自动或顾问，按 **F9** 暂停本机领航。联机时 CombatSolver 规划本机出牌并响应队友行动，完整版还可选 SpireAdvisor。动画加速、调皮模式和自动续局限单人使用。续局请由原房主使用原来的存档环境创建房间。
-
-0.5.40 已在同一台电脑上用两个游戏客户端验证工坊版建房、完整版加入原版房间。双方启用海克斯、单端安装领航的两组测试均完成地图投票、支援出牌和药水投掷，双方的能量与格挡一致。Steam 跨账号联机仍待实测。
-
-适配参考 [CombatSolverHextechAdapter](https://github.com/chensiwu666-sketch/CombatSolverHextechAdapter) 与 [HextechSolverCompat](https://github.com/tianyilt/HextechSolverCompat)。
-
-## Windows 安装与首次设置
-
-1. **安装一个版本。** 使用 Steam 时，订阅「尖塔全程领航」这一项即可。手动安装时，任选上表一个 Windows ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏根目录的 `mods`。安装后的主文件路径是 `mods/SpireAutopilot/SpireAutopilot.dll`。从工坊订阅切换到手动安装时，先停用订阅版，再启用本地版。
-2. **选择辅助范围。** 首次启动跟随教程选择全自动领航或手动顾问，再选择仅战斗辅助或全程领航。随时可在 **F8 → 新手教程** 重选。使用全程领航时，也可以按 **F8 → 模型**，填写模型 ID，在「展开连接设置」中填写接口地址和 API Key，选择服务支持的协议。点击「测试连接」，成功后点击「保存设置」。切换工坊版与完整版时，在新版本中保存一次即可。
-3. **开始单人游戏或加入联机房间。** 点击大肥鱼切换模式或查看最近建议。按 F9 暂停或继续，按 F10 显示或隐藏大肥鱼。
-
-**从 0.5.36–0.5.43 升级会保留已经保存的 F8 设置。** 更早版本首次升级时，领航沿用接口地址、模型 ID 和 API Key，其余设置采用新版预设。
-
-交给 API 的局外决策、AI 对话、CombatSolver 开局模型选牌和「我的 API 模型」战斗按服务商规则计费。接口地址支持服务根地址和完整接口地址。
-
-游戏 v0.114.0 可继续使用[领航 0.5.19](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.19)。新版东尼算法动态牌和 Limitless 战斗规则仍在适配。东尼算法动态牌可使用游戏 v0.113.x、[领航 0.5.13](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.13) 和 [CombatSolver 0.51.10 离线兼容包](https://github.com/ydxfkbg1630/CombatSolver/releases/tag/v0.51.10)。
-
-使用完整版时，如果 Claude 网关要求使用 Claude Code，请先安装 Windows 版 Claude Code。然后在 **F8 → 模型 → 展开连接设置** 中填写网关地址、API Key 和完整 Claude 模型 ID，选择 **Responses**，勾选「通过本机 Claude Code 连接」，再测试并保存。调用按网关账户的额度计费。支持 Responses 的 Claude 网关也可直接连接。
-
-## 领航与显示
-
-| 按键 | 功能 |
-| --- | --- |
-| **F8** | 打开或收起设置 |
-| **F9** | 暂停或继续领航 |
-| **F10** | 显示或隐藏直播窗 |
-
-点击大肥鱼，在「全自动」和「顾问」之间切换。全自动负责决策和执行。顾问高亮推荐目标，由玩家操作。战斗中也能打开地图查看路线。金圈标出下一站，青色连线显示后续路线。顾问用金色箭头标出推荐手牌，用红色箭头标出目标怪物。
-
-点大肥鱼菜单中的「展开牌组」或「收起牌组」，可随时查看本机角色的整副牌。也可在 **F8 → 直播** 切换「实时牌组」。
-
-拖动大肥鱼调整位置。在「设置 → 直播」中可将大肥鱼调至 75%–200%，默认 200%，调整后自动保存。点击大肥鱼可暂停、对话、打开设置或查看公告。气泡显示当前建议和简短理由。
-
-菜单默认展示最近 3 轮建议，在「设置 → 直播」里可调为 1–12 轮，也可选择「仅显示决策」。点「本局记录」按楼层回看。
-
-公告提供作者 QQ 1786862434 和官方 QQ 群 1127575983。自动反馈默认关闭。开启后，故障摘要由 ntfy.sh 中转，作者在本机解密。摘要仅含版本、渠道、时间、场景、故障类别、异常类型和 HTTP 状态码。
-
-局外奖励选牌时，直播窗先展示牌名、简短理由和倒计时，默认 1 秒后执行。按 **F8** →「直播」→「选牌预览（秒）」可设为 0–10 秒，0 秒为立即执行。
-
-领航直接读取游戏状态。使用纯 API 时，地图按幕规划，商店按整次访问规划购买、删牌和药水替换，休息点一次规划休息、锻造和升级选牌。普通金币领取、开货架和单纯推进由本地规则处理。
-
-在 **F8 → 直播 → 战斗方式** 选择战斗来源。
-
-- **SpireAdvisor（完整版可选）** 在本机使用原版角色的对应权重，决策和操作进度显示在领航窗口。
-- **CombatSolver（两版默认）** 在单人游戏中计算并执行出牌路线，在联机中根据队友行动更新本机计划。配置模型后，开局选牌由模型先选，确认后再开始求解。单独使用求解器时，选牌和出牌均由求解器处理。
-- **我的 API 模型** 每回合读取牌堆、药水、遗物和双方状态，一次规划出牌、目标及结算时的选牌。沿用整局模型策略。此模式可能大幅增加 API 用量和费用。
-
-## 0.5.43 更新
-
-- Windows 和安卓完整版各含六份权重。旧版覆盖升级会校验并清理已替换的内置权重，保留手动修改的文件。
-- 安卓轻量版可直接导入启动器，完整版附带可覆盖安装的 ARM64 推理助手。
-- 修复 CombatSolver 在战斗开始时扫描到扩展关键词，导致第一回合卡住的问题。即使相关卡牌只在公共卡池里，也能正常进入战斗。
-- 求解器保留原版关键词和卡池顺序。扩展关键词的特殊效果由游戏和对应模组结算，模拟结果可能与实际效果有差异。
-- 在 Godot 日志搜索 `CUSTOM_KEYWORD` 可以查看卡牌 ID 和关键词编号。同一组合每次启动只记录一次。
-
-## 0.5.42 更新
-
-- 修复与弹幕尖塔 1.2.2.1 同时启用时，货架打开后领航暂停的问题。普通商店和假商人共用这项保护。
-- 购物、删牌、领奖和火堆选项继续等待游戏原本的结算结果。地图、事件和宝箱也会识别第三方后置回调异常。
-- 仅在原生操作已经返回、异常来自该操作已注册的外部后置补丁时隔离。原生操作失败仍沿用游戏和领航的处理方式。
-- 排查兼容问题时，在 Godot 日志中搜索 `Isolated postfix` 即可查看操作、模组 ID 及异常类型。
-
-## 0.5.41 更新
-
-- 海克斯选择与战斗现在可以连续自动进行，支持全池自选、刷新、二次确认和强化带来的多张选牌。
-- 修复 BaseLib 与海克斯同时启用时战斗开场卡住，以及模型选好起手牌后求解器误判为手动接管的问题。
-- 修复同名牌、列表屏幕外的牌和连续弹窗的目标识别，补齐商店锻造、附魔及火堆移除卡牌的操作。
-- 加入首次使用教程，区分「仅战斗辅助」和「全程领航」。游戏内公告随版本更新，在大肥鱼菜单中可随时查看。
-
-[内置 CombatSolver 源码](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)
-
-## 自动续局与胜率预测
-
-单人游戏中，按 **F8 → 直播** 调整自动战斗动画速度（默认 4 倍），也可开启「自动开始下一局」。标准、恐惧和闪电模式会沿用角色与难度，按 F9 可中止续局。上一局的路线和选牌记录会在后台合并到长期经验中。
-
-按 **F8 → 策略** 切换胜率显示。工坊版按历史战绩估算，完整版在 SpireAdvisor 作出战斗或局外决策时读取其本地预测。数字代表当前局面下的整局通关概率估计。
-
-## 构筑和路线规划
-
-领航在先古节点结算后比较路线，按血量、金币和补给机会评估各条分支。选牌、先古遗物和事件交易会参考内置的 Spire Codex 单人 A10 统计，结合样本量、按楼层与玩家基准校正的胜率差，以及当前牌组协同作出选择。
-
-按 **F8 → 策略** 可分别调整以下功能。构筑统计与联网查询默认开启。完整版可以单独选择由 SpireAdvisor 负责局外决策。
-
-- **构筑与路线**。领航根据当前角色、已有卡牌、遗物和候选奖励，匹配相近构筑，比较选牌与跳牌的战绩。走地图时参考相近血量下的精英选择，逛商店和进火堆时结合后续路线分配金币与生命。
-- **恐惧模式**。模型读取当前领域、进阶规则、首领与换幕诅咒。内置资料来自 [SpireNet](https://spirenet.dev/data/) 的游戏 v0.114.0 战绩，含六名角色的普通 A10 对局各 1,000 局，另有故障机器人恐惧 A10 对局 1,000 局。其余角色在恐惧模式下参考各自的普通 A10 数据。统计反映来源 AI 的历史表现，具体效果以当前游戏为准。
-- **联网查询**。领航按物品 ID 向 [Spire Codex](https://spire-codex.com/) 查询候选卡牌和遗物的战绩，模型也能指定已持有的物品补查。结果在本地缓存 36 小时。只想使用内置统计时，关闭「联网查询卡牌与遗物战绩」即可。
-- **调皮模式**。默认关闭，仅用于单人全自动领航。开启后，模型可在规划路线时选定本幕的帮助。低血量时恢复生命，购物时补足金币差额，遇到致命攻击时直接击败威胁最大的攻击者。每种帮助每幕最多一次，读档保留记录。实际触发后，领航在结算时标记辅助对局并单独记录。
-
-**0.5.30 的用量优化**也已合入。地图、事件、奖励、商店和升级共用同一幕的会话，复用地图和卡牌资料，优先发送变化的状态。领航会过滤地图移动与战斗结算期间短暂出现的按钮，减少重复请求。按 **F8 → 高级** 可查看服务商返回的用量与缓存命中情况。
-
-## 经验与策略
-
-默认策略把同一张牌放进两种起手比较收益。比如故障机器人靠挤出冰球挡伤时，扩容会推迟激发。产球能迅速填满新球位时，扩容就能提高长战收益。领航按角色、模式和场景载入相应打法，覆盖整幕路线、选牌、事件、商店、休息点、局内建议和 API 战斗。F8 可查看完整策略，或改用自己的策略。
-
-常规对局结算后，模型结合本局结果修订同一份 `experience.md`，积累路线、构筑和资源取舍经验。
-
-「模型」页提供「每局更新经验总结」「决策时参考经验」开关，以及经验目录入口。经验更新也会产生模型调用。
-
-## 求解器设置
-
-F8 →「求解器」集中管理 CombatSolver 参数，可按名称或分类查找。搜索时间、节点数、束宽与线程预算可按设备和等待偏好调整。
-
-点击「应用设置」后，参数随下一次搜索生效；「重新读取」加载已保存值，「恢复默认」恢复求解器默认值。
-
-## 数据与支持
-
-在 F8 点击「保存设置」后，Windows 通过当前账户加密保存 API Key，macOS 使用登录钥匙串保护凭据，安卓将凭据保存在应用的私有存储中。两个发行渠道分别保存连接设置。首次切换渠道时，在该渠道填写并保存一次即可。工坊版也支持沿用此前配置的 `SPIRE_AUTOPILOT_API_KEY` 环境变量。配置和经验位于游戏用户数据目录。
-
-遇到兼容或运行问题，可在 [GitHub Issues](https://github.com/ydxfkbg1630/SpireAutopilot/issues) 提交游戏与模组版本、复现步骤和脱敏错误摘要。
-
-开发、构建与测试见 [开发指南](docs/DEVELOPMENT.md)。参与贡献与安全反馈见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [SECURITY.md](SECURITY.md)。
-
-原创代码采用 [Apache-2.0](LICENSE) 许可。游戏、SpireAdvisor、SpireNet、CombatSolver、RitsuLib、FoolSolverCompat、Godot 与 Harmony 遵循各自许可，署名见 [NOTICE](NOTICE)。
-
-大肥鱼形象与动作引自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)。角色原型「溟月」出自上善无形，女仆鲸鱼娘设计出自 ZipZipPipe。领航使用的动画图集沿用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。
+大肥鱼动画改编自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，沿用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。角色原型「溟月」出自上善无形，女仆鲸鱼娘设计出自 ZipZipPipe。

@@ -23,14 +23,19 @@ public sealed class AutopilotConfig
     public bool UseClaudeCode { get; set; }
 #endif
     public bool LocalBattleOnly { get; set; }
-    private NavigationEngine navigation;
+#if SPIRE_AUTOPILOT_WORKSHOP
+    private const NavigationEngine DefaultNavigation = NavigationEngine.Api;
+#else
+    private const NavigationEngine DefaultNavigation = NavigationEngine.AdvisorExplained;
+#endif
+    private NavigationEngine navigation = DefaultNavigation;
     public NavigationEngine Navigation
     {
         get => navigation;
 #if SPIRE_AUTOPILOT_WORKSHOP
         set => navigation = NavigationEngine.Api;
 #else
-        set => navigation = Enum.IsDefined(value) ? value : NavigationEngine.Api;
+        set => navigation = Enum.IsDefined(value) ? value : DefaultNavigation;
 #endif
     }
     internal bool LocalNavigation => Navigation != NavigationEngine.Api && !LocalBattleOnly;
@@ -66,7 +71,7 @@ public sealed class AutopilotConfig
         【遗物与事件】把代价放进最难的那回合算。拿血染玫瑰，原来每回合3费变4费，抽到2费执迷先按剩2费试打。常能连出两张2费好牌且坏回合有药兜底就拿，靠3费核心救场则选稳定启动。先后拿多件遗物，影响后续奖励、封顶或改变拾取触发的先排顺序。卖血换奖励若迫使下个火堆休息，代价加上那次升级。交换遗物先抽掉旧效果，重算整套联动。
         【商店与删牌】先留出解决下场威胁最便宜那组牌药的钱，再比较遗物、删牌与下一家店。看中下家店时，留钱前先确认眼前这段路能走完。若难关只有一场，一瓶药和一张将来要删的过渡牌能办同一件事，买药。反复卡手的可删诅咒先删。输出已有替代就删打击，靠打击收尾且已有更强格挡就删防御。保留有遗物加成的基础牌，优先清掉抢费的旧过渡。一次删多张，每删一张就重算剩余攻防。
         【火堆与药水】把下一次可靠回血前的硬仗连起来算。差起手会倒就休息。若把2费降到1费能让3费回合同时打出另一张2费防牌，或加伤刚好少挨一轮，优先锻造。药栏已满且沿途还有补药机会，普通药现在能保住一次锻造就用。能单独解决首领危险阶段的药，给那一段留着。
-        【数据】先用当前牌组判断，再用相近版本、角色、模式与幕次的大样本校正胜率差和顾问建议打破平局。高持有胜率的收尾牌可能只是强局才拿得起。看它在这副牌里什么时候能出，挤走谁的费用，实际多解决哪一仗。
+        【数据】优先延续 SpireAdvisor 在当前局面已作出的选择，按现有资源和合法选项完成后续操作。用同版本、角色、模式与幕次的大样本校正判断。高持有胜率的收尾牌可能只是强局才拿得起。看它在这副牌里什么时候能出，挤走谁的费用，实际多解决哪一仗。
         """;
 
     private const string Dread = """
@@ -89,10 +94,14 @@ public sealed class AutopilotConfig
 
     // F8 exposes the complete playbook. A customized strategy is always sent verbatim.
     internal static readonly string DefaultStrategy = string.Join("\n", new[] { Approach, Climb, Dread, Combat }.Concat(ByCharacter.Values)).ReplaceLineEndings("\n");
+    private static readonly string Previous049Strategy = DefaultStrategy.Replace(
+        "优先延续 SpireAdvisor 在当前局面已作出的选择，按现有资源和合法选项完成后续操作。用同版本、角色、模式与幕次的大样本校正判断。",
+        "先用当前牌组判断，再用相近版本、角色、模式与幕次的大样本校正胜率差和顾问建议打破平局。", StringComparison.Ordinal);
 
     private static bool IsPreviousStrategy(string? text) =>
         string.IsNullOrWhiteSpace(text) || text.Trim() is PreviousDefaultStrategy or FormerDefaultStrategy ||
-        text.Trim().ReplaceLineEndings("\n") == Initial036Strategy.ReplaceLineEndings("\n");
+        text.Trim().ReplaceLineEndings("\n") == Initial036Strategy.ReplaceLineEndings("\n") ||
+        text.Trim().ReplaceLineEndings("\n") == Previous049Strategy;
 
     internal string StrategyFor(JsonNode? game, bool combat, bool chat)
     {
@@ -117,6 +126,12 @@ public sealed class AutopilotConfig
     public string Strategy { get; set; } = DefaultStrategy;
     public int RequestTimeoutSeconds { get; set; } = 45;
     public double DecisionDelaySeconds { get; set; } = 1;
+    private double solverPlayIntervalSeconds;
+    public double SolverPlayIntervalSeconds
+    {
+        get => solverPlayIntervalSeconds;
+        set => solverPlayIntervalSeconds = double.IsFinite(value) ? Math.Clamp(value, 0, 10) : 0;
+    }
     public double CardChoicePreviewSeconds { get; set; } = 3;
     public bool AutoCombat { get; set; } = true;
     private int combatAnimationSpeed = 2;
@@ -200,6 +215,11 @@ public sealed class AutopilotConfig
         using var stream = typeof(AutopilotConfig).Assembly.GetManifestResourceStream("SpireAutopilot.Defaults.json")
             ?? throw new InvalidDataException("找不到内置领航配置。");
         var preset = JsonNode.Parse(stream)?.AsObject() ?? throw new InvalidDataException("内置领航配置为空。");
+#if SPIRE_AUTOPILOT_WORKSHOP
+        // The lightweight distribution has no embedded policy.
+        preset[nameof(Navigation)] = (int)NavigationEngine.Api;
+        preset[nameof(ThinkingEnabled)] = true;
+#endif
         preset[nameof(ReleaseDefaultsVersion)] = CurrentDefaultsVersion;
         return preset;
     }

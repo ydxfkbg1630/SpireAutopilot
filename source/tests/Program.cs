@@ -382,6 +382,145 @@ await Test("usage covers DeepSeek and OpenAI with missing counts nullable", () =
     return Task.CompletedTask;
 });
 
+await Test("local Responses explains an Advisor choice with thinking off and preserves the navigation session", async () =>
+{
+    var config = Config();
+    config.BaseUrl = "http://127.0.0.1:12345/gw/codex/v1";
+    config.Model = "gpt-6.3-astra";
+    config.ApiMode = "Responses";
+    config.ThinkingEnabled = true;
+    var explanation = new DecisionFrame("explain:3", "AdvisorExplanation", new { choice = "休息" },
+        [new("explain", "说明", "explain")], ResponseInstructions: "解释这个选择。");
+    var efforts = new List<string>();
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var body = json.RootElement;
+        efforts.Add(body.GetProperty("reasoning").GetProperty("effort").GetString()!);
+        if (efforts.Count == 2)
+        {
+            Check(body.GetProperty("input").GetRawText().Contains("JSON"), "JSON hint in actual user input");
+            Check(!body.TryGetProperty("previous_response_id", out _) && !body.GetProperty("input").GetRawText().Contains("map:1"), "explanation stands alone");
+            return JsonResponse(new { output_text = """{"actionId":"explain","reason":"为精英战补足血量。"}""" });
+        }
+        if (efforts.Count == 3)
+            Check(body.GetProperty("input").GetRawText().Contains("assistant") && !body.GetProperty("input").GetRawText().Contains("explain"), "navigation history retained");
+        return JsonResponse(new { output_text = """{"actionId":"map:1","reason":"营火"}""" });
+    }));
+    using var client = new ProviderClient(http);
+    await client.DecideAsync(config, Frame(), default);
+    var answer = await client.DecideAsync(config, explanation, default);
+    Check(answer.Reason == "为精英战补足血量。" && answer.Usage?.Scene == "AdvisorExplanation", "reason and usage");
+    await client.DecideAsync(config, Frame(), default);
+    Check(efforts.SequenceEqual(new[] { "high", "none", "high" }), "quick explanation preserves explicit opt-in");
+});
+
+await Test("nested gateway errors negotiate explanation effort once and remember it for the same endpoint", async () =>
+{
+    var config = Config();
+    config.ApiMode = "Responses";
+    config.Model = "explain-effort-test";
+    config.BaseUrl = "http://127.0.0.1:12345/gw/codex/v1";
+    config.ThinkingEnabled = false;
+    var explanation = new DecisionFrame("explain:5", "AdvisorExplanation", new { choice = "升级" },
+        [new("explain", "说明", "explain")], ResponseInstructions: "说明。");
+    var efforts = new List<string>();
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var body = json.RootElement;
+        efforts.Add(body.GetProperty("reasoning").GetProperty("effort").GetString()!);
+        if (efforts.Count == 1)
+        {
+            var result = JsonResponse(new { error = new { message = JsonSerializer.Serialize(new { error = new
+                { code = "unsupported_value", param = "reasoning.effort", message = "Unsupported value: 'none'. Supported values are: 'low', 'high'." } }) } });
+            result.StatusCode = HttpStatusCode.BadRequest;
+            return result;
+        }
+        return efforts.Count == 2
+            ? JsonResponse(new { output_text = """{"actionId":"explain","reason":"升级提高收益。"}""" })
+            : JsonResponse(new { output_text = """{"actionId":"map:1","reason":"营火"}""" });
+    }));
+    for (int i = 0; i < 2; i++)
+    {
+        using var client = new ProviderClient(http);
+        var answer = await client.DecideAsync(config, i == 0 ? explanation : Frame(), default);
+        Check(answer.Reason == (i == 0 ? "升级提高收益。" : "营火"), "compatible response");
+    }
+    Check(efforts.SequenceEqual(new[] { "none", "low", "low" }), "subsequent navigation starts with supported option");
+});
+
+await Test("quick capability is scoped to endpoint, model, protocol and credentials, and only saved after success", async () =>
+{
+    var config = Config();
+    config.Model = "quick-scope";
+    config.ApiMode = "Responses";
+    config.ThinkingEnabled = false;
+    var efforts = new List<string?>();
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var body = json.RootElement;
+        efforts.Add(body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString()
+            : body.TryGetProperty("thinking", out var thinking) ? thinking.GetProperty("type").GetString() : null);
+        if (efforts.Count is 1 or 3 or 9)
+        {
+            var reply = JsonResponse(new { error = new { param = efforts.Count == 9 ? "thinking" : "reasoning.effort",
+                message = efforts.Count == 9 ? "Unknown parameter: thinking" : "Unsupported value 'none'. Supported values: low, minimal, medium, high." } });
+            reply.StatusCode = HttpStatusCode.UnprocessableEntity;
+            return reply;
+        }
+        if (efforts.Count == 2) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        const string action = """{"actionId":"map:1","reason":"营火"}""";
+        return config.ApiMode == "Responses" ? JsonResponse(new { output_text = action }) : Chat(action);
+    }));
+    using var client = new ProviderClient(http);
+    Task<ModelDecision> Pick() => client.DecideAsync(config, Frame(), default);
+    await Throws<ProviderTransientException>(() => Pick());
+    await Pick();
+    await Pick();
+    config.ApiKey = "other-key";
+    await Pick();
+    config.ApiKey = Config().ApiKey;
+    config.Model = "other-model";
+    await Pick();
+    config.Model = "quick-scope";
+    config.BaseUrl = "https://elsewhere.test/v1";
+    await Pick();
+    config.BaseUrl = Config().BaseUrl;
+    config.ApiMode = "ChatCompletions";
+    await Pick();
+    await Pick();
+    config.ApiMode = "Responses";
+    config.ThinkingEnabled = true;
+    await Pick();
+    config.ThinkingEnabled = null;
+    await Pick();
+    Check(efforts.SequenceEqual(new string?[] { "none", "minimal", "none", "minimal", "minimal", "none", "none", "none",
+        "disabled", null, null, "high", null }), "negotiation only affects the matching successful quick mode");
+});
+
+await Test("unrelated parameter errors and authorization failures never retry quick mode", async () =>
+{
+    foreach (var status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Forbidden })
+    {
+        var config = Config();
+        config.ApiMode = "Responses";
+        config.ThinkingEnabled = false;
+        var handler = new FakeHandler((request, ct) =>
+        {
+            var error = JsonResponse(new { error = new { param = status == HttpStatusCode.BadRequest ? "temperature" : "reasoning.effort",
+                message = "Unsupported value for a model with reasoning.effort" } });
+            error.StatusCode = status;
+            return Task.FromResult(error);
+        });
+        using var http = new HttpClient(handler);
+        using var client = new ProviderClient(http);
+        await Throws<ProviderConfigurationException>(() => client.DecideAsync(config, Frame(), default));
+        Check(handler.Calls == 1, "only explicit effort rejection allows a retry");
+    }
+});
+
 await Test("explicit thinking extension respects protocol and default", async () =>
 {
     foreach (var responses in new[] { false, true })
@@ -651,7 +790,12 @@ await Test("configuration roundtrip with Windows user credential", () =>
         Check(AutopilotConfig.Load(path).ApiKey == "", "clear key");
         Check(preset.ApiKey == "" && preset.Model == "deepseek-flash" && preset.BaseUrl == "https://api.deepseek.com" &&
             preset.ApiMode == "Responses" && preset.BattleMethod == CombatMethod.CombatSolver && preset.CombatAnimationSpeed == 4 &&
-            preset.ThinkingEnabled == true && preset.DeepSeekEconomy && preset.SolverMaxSpeed, "release preset");
+            preset.DeepSeekEconomy && preset.SolverMaxSpeed, "release preset");
+#if SPIRE_AUTOPILOT_WORKSHOP
+        Check(preset is { ThinkingEnabled: true, Navigation: NavigationEngine.Api }, "lightweight preset");
+#else
+        Check(preset is { ThinkingEnabled: false, Navigation: NavigationEngine.AdvisorExplained }, "full preset");
+#endif
         preset.SaveDisplayPreferences(5, false, 150);
         var display = AutopilotConfig.Load(fresh);
         Check(display is { RecentDecisionCount: 5, ShowDecisionReasons: false, PetSizePercent: 150,
@@ -659,6 +803,52 @@ await Test("configuration roundtrip with Windows user credential", () =>
             ReleaseDefaultsVersion: 3 }, "display-only save");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    return Task.CompletedTask;
+});
+
+await Test("DeepSeek quick mode covers automatic decisions, correction, chat, combat, explanation, reflection and connection tests", async () =>
+{
+    foreach (bool responses in new[] { false, true })
+    {
+        var cfg = Config();
+        cfg.BaseUrl = "https://api.deepseek.com";
+        cfg.ApiMode = responses ? "Responses" : "ChatCompletions";
+        cfg.ThinkingEnabled = false;
+        bool reject = true;
+        using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+        {
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var body = json.RootElement;
+            Check(responses ? body.GetProperty("reasoning").GetProperty("effort").GetString() == "none"
+                : body.GetProperty("thinking").GetProperty("type").GetString() == "disabled" && !body.TryGetProperty("reasoning_effort", out _),
+                "quick mode across scenes");
+            string text = reject ? """{"actionId":"stale"}""" : """{"actionId":"map:1","reason":"营火","reply":"升级"}""";
+            return responses ? JsonResponse(new { output_text = text }) : Chat(text);
+        }));
+        using var client = new ProviderClient(http);
+        await Throws<ModelProtocolException>(() => client.DecideAsync(cfg, Frame(), default));
+        reject = false;
+        foreach (string scene in new[] { "Map", "NCardRewardSelectionScreen", "CombatOpening", "ApiCombat", "PilotChat",
+            "RunReflection", "AdvisorExplanation", "ConnectionTest" })
+        {
+            var frame = Frame() with { Scene = scene, IsCombatDecision = scene is "CombatOpening" or "ApiCombat" };
+            await client.DecideAsync(cfg, frame, default);
+        }
+    }
+});
+
+await Test("Claude quick mode suppresses inherited thinking and explicit opt-in restores it", () =>
+{
+    var env = new Dictionary<string, string?> { ["MAX_THINKING_TOKENS"] = "8192", ["CLAUDE_CODE_EFFORT_LEVEL"] = "high" };
+    foreach (var scene in new[] { "ApiCombat", "AdvisorExplanation", "RunReflection" })
+    {
+        ClaudeCodeTransport.ConfigureThinking(env, false, scene);
+        Check(env["MAX_THINKING_TOKENS"] == "0" && env["CLAUDE_CODE_EFFORT_LEVEL"] == "low", "Claude quick mode");
+    }
+    ClaudeCodeTransport.ConfigureThinking(env, true, "ApiCombat");
+    Check(!env.ContainsKey("MAX_THINKING_TOKENS") && env["CLAUDE_CODE_EFFORT_LEVEL"] == "high", "manual opt-in");
+    ClaudeCodeTransport.ConfigureThinking(env, null, "ApiCombat");
+    Check(!env.ContainsKey("MAX_THINKING_TOKENS") && !env.ContainsKey("CLAUDE_CODE_EFFORT_LEVEL"), "service defaults");
     return Task.CompletedTask;
 });
 
@@ -728,7 +918,7 @@ await Test("stateless Responses replays complete output items exactly and append
     var b = await client.DecideAsync(config, first with { StableContext = new { addition = "stable-delta" }, FullStableContext = new { baseline = "stable-first", addition = "stable-delta" }, State = new { hp = 20 } }, CancellationToken.None);
     var input = bodies[1].GetProperty("input");
     Check(input.GetArrayLength() == 6 && input[2].GetProperty("encrypted_content").GetString() == "opaque-provider-value", "non-message item replayed intact");
-    Check(input[3].GetRawText() == JsonSerializer.SerializeToElement(message).GetRawText(), "full message output replayed intact");
+    Check(JsonElement.DeepEquals(input[3], JsonSerializer.SerializeToElement(message)), "full message output replayed intact, including exact nested response text");
     Check(input[4].GetProperty("content").GetString()!.Contains("stable-delta"), "new stable addition appended");
     Check(!bodies[1].TryGetProperty("store", out _) && !bodies[1].TryGetProperty("previous_response_id", out _), "generic service omits server state fields");
     Check(a.Usage?.Session?.TurnCount == 1 && b.Usage?.Session?.TurnCount == 2 && b.Usage.Session.Mode == "responses_replay", "actual session metadata");

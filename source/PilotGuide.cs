@@ -14,11 +14,9 @@ public partial class AutopilotPanel
     private void OpenGuide(bool first)
     {
         if (Guiding) return;
-        if (support.Visible) CloseSupport();
-        monitor.CloseMenu();
-        bool restoreBody = body.Visible, restoreChat = chatPanel.Visible, restoreMonitor = monitor.Visible;
-        body.Hide();
-        chatPanel.Hide();
+        var previous = CurrentSurface;
+        bool restoreMonitor = monitor.Visible;
+        ShowSurface(null, enteringGuide: true);
         if (testButton.Disabled) SetConnectionFeedback("可重新测试连接。");
         GuideOpened?.Invoke(first);
         guide = new PilotGuide { Name = "FirstRun" };
@@ -43,31 +41,17 @@ public partial class AutopilotPanel
             guide = null;
             GuideClosed?.Invoke();
             monitor.Visible = restoreMonitor;
-            body.Visible = restoreBody;
-            chatPanel.Visible = restoreChat;
+            ShowSurface(previous);
             return null;
         });
-    }
-
-    internal bool HandleHelpKey(Key keyCode)
-    {
-        if (guide is { } current)
-        {
-            if (keyCode == Key.Escape) current.BackOrSkip();
-            return keyCode is Key.Escape or Key.F8 or Key.F9 or Key.F10;
-        }
-        if (!support.Visible || keyCode is not (Key.Escape or Key.F8)) return false;
-        CloseSupport();
-        if (keyCode == Key.F8) ShowPanel();
-        return true;
     }
 }
 
 // A draft lives only for the lifetime of this overlay. F8 edits remain independent until Finish.
 internal sealed partial class PilotGuide : ColorRect
 {
-    private static readonly Color Honey = new("ffda93"), Sea = new("8ce3d6"), Milk = new("fff5de"),
-        Fog = new("c6c1cd"), Stone = new("a7a2b6"), Rim = new("514c60"), Night = new("211f30");
+    private static readonly Color Honey = AutopilotTheme.Gold, Sea = AutopilotTheme.Model, Milk = AutopilotTheme.Paper,
+        Fog = AutopilotTheme.Soft, Stone = AutopilotTheme.Muted, Rim = new("2a4156");
     private AutopilotConfig original = null!;
     private Func<AutopilotConfig, CancellationToken, Task<(string Message, string Model, string Mode)>> check = null!;
     private Func<AutopilotConfig?, string?> finish = null!;
@@ -122,19 +106,8 @@ internal sealed partial class PilotGuide : ColorRect
         var b = Into(parent, new Button { Name = id, Text = text, MouseDefaultCursorShape = CursorShape.PointingHand,
             CustomMinimumSize = new(primary ? 178 : 98, primary ? 48 : 40) });
         b.AddThemeFontSizeOverride("font_size", primary ? 19 : 16);
-        foreach (var state in new[] { "normal", "hover", "pressed", "disabled" })
-        {
-            Color fill = state switch
-            {
-                "disabled" => Rim, "pressed" => primary ? new("dcb274") : Rim,
-                "hover" => primary ? new("ffe8b6") : new("3b384b"),
-                _ => primary ? Honey : Colors.Transparent
-            };
-            b.AddThemeStyleboxOverride(state, Box(fill, fill, 9, 4, 0));
-            b.AddThemeColorOverride(state == "normal" ? "font_color" : "font_" + state + "_color", primary && state != "disabled" ? Night : Fog);
-        }
-        b.AddThemeColorOverride("font_focus_color", primary ? Night : Milk);
-        b.AddThemeStyleboxOverride("focus", Box(Colors.Transparent, Sea, 10, 0, 2));
+        if (primary) AutopilotTheme.Primary(b);
+        else AutopilotTheme.GhostButton(b);
         b.Pressed += action;
         return b;
     }
@@ -157,10 +130,10 @@ internal sealed partial class PilotGuide : ColorRect
         void Paint(bool selected)
         {
             mark.Text = selected ? "已选" : "";
-            b.AddThemeStyleboxOverride("normal", Box(new("302d40"), Rim, 12));
-            b.AddThemeStyleboxOverride("hover", Box(new("3a374b"), Fog, 12));
-            b.AddThemeStyleboxOverride("pressed", Box(new("223e42"), Sea, 12, 0, 2));
-            b.AddThemeStyleboxOverride("hover_pressed", Box(new("2a494c"), Sea, 12, 0, 2));
+            b.AddThemeStyleboxOverride("normal", Box(AutopilotTheme.Surface, Rim, 10));
+            b.AddThemeStyleboxOverride("hover", Box(AutopilotTheme.Slate, AutopilotTheme.Rim, 10));
+            b.AddThemeStyleboxOverride("pressed", Box(new("193a45"), Sea, 10));
+            b.AddThemeStyleboxOverride("hover_pressed", Box(new("204450"), Sea, 10));
         }
         b.Toggled += Paint;
         Paint(false);
@@ -176,22 +149,19 @@ internal sealed partial class PilotGuide : ColorRect
         check = test;
         advisor = config.AdvisorMode;
         local = config.LocalBattleOnly;
-        Color = new("0b0a18a6");
+        Color = new("050c15a6");
         Theme = AutopilotTheme.Create();
         MouseFilter = MouseFilterEnum.Stop;
         var center = Into(this, new CenterContainer());
         frame = Into(center, new PanelContainer());
-        var style = Box(Night, new("8b795e"), 18, 26);
-        style.ShadowColor = new("09061580");
-        style.ShadowSize = 22;
-        frame.AddThemeStyleboxOverride("panel", style);
+        frame.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(26));
         var layout = Into(frame, new VBoxContainer(), 15);
         var top = Into(layout, new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center }, 16);
         foreach (var name in new[] { "01   选玩法", "02   选功能", "03   准备出发" })
             steps.Add(Copy(top, name, 16, Stone, false));
         Into(top, new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
         ActionButton(top, "GuideSkip", first ? "跳过教程" : "退出教程", Skip);
-        Into(layout, new ColorRect { Color = new("464052"), CustomMinimumSize = new(0, 1) });
+        Into(layout, new ColorRect { Color = Rim, CustomMinimumSize = new(0, 1) });
         scroll = Into(layout, new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true });
         pages = Into(scroll, new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill }, 14);
         var hero = Into(pages, new HBoxContainer(), 16);
@@ -245,7 +215,7 @@ internal sealed partial class PilotGuide : ColorRect
         foreach (var (key, text) in new[] { ("轻点大肥鱼", "设置、暂停和开始"), ("拖动大肥鱼", "调整位置"), ("左侧「领航」", "隐藏后打开设置") })
         {
             var tile = Into(keys, new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill });
-            tile.AddThemeStyleboxOverride("panel", Box(new("302d40"), Rim, 10, 12));
+            tile.AddThemeStyleboxOverride("panel", Box(AutopilotTheme.Surface, Rim, 10, 12));
             var stack = Into(tile, new VBoxContainer(), 4);
             Copy(stack, key, 20, Honey).HorizontalAlignment = HorizontalAlignment.Center;
             Copy(stack, text, 16, Milk).HorizontalAlignment = HorizontalAlignment.Center;
@@ -300,7 +270,7 @@ internal sealed partial class PilotGuide : ColorRect
         Copy(row, caption, 16, Fog, false).CustomMinimumSize = new(94, 0);
         var field = Into(row, new LineEdit { Name = id, Text = value, PlaceholderText = placeholder,
             CustomMinimumSize = new(0, 40), SizeFlagsHorizontal = SizeFlags.ExpandFill });
-        field.AddThemeStyleboxOverride("normal", Box(new("191826"), Rim, 7, 7));
+        field.AddThemeStyleboxOverride("normal", Box(AutopilotTheme.Abyss, Rim, 7, 7));
         field.AddThemeStyleboxOverride("focus", Box(Colors.Transparent, Sea, 7, 7));
         return field;
     }

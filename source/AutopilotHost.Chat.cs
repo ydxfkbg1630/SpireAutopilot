@@ -9,16 +9,20 @@ internal sealed record ChatReply(string Text, bool IsError = false);
 public partial class AutopilotHost
 {
     private sealed record ChatMessage(string Role, string Text);
-    private sealed record ChatDecision(string? RunKey, string Scene, JsonObject? State, string Recommendation, string Reason);
+    private sealed record ChatDecision(string? RunKey, string Scene, JsonObject? State, string Recommendation, string Reason, string Source);
     private readonly ProviderClient chatProvider = new();
     private readonly GameAdapter chatGame = new();
     private readonly List<ChatMessage> chatHistory = [];
     private CancellationTokenSource? chatRequest;
     private ChatDecision? lastChatDecision;
 
-    private void RememberChatDecision(DecisionFrame frame, string action, string reason) =>
+    private long chatDecisionEntry;
+    private void RememberChatDecision(DecisionFrame frame, string action, string reason, long entryId = 0)
+    {
+        chatDecisionEntry = entryId;
         lastChatDecision = new(game.RunIdentity, frame.Scene, ChatContext.Snapshot(frame.FullState ?? frame.State),
-            Redact(action), Redact(reason));
+            Redact(action), Redact(reason), entryId > 0 ? "SpireAdvisor" : "API");
+    }
 
     private (DecisionFrame? Frame, JsonObject? State, IReadOnlyList<LegalAction> Options) CaptureChatState()
     {
@@ -70,18 +74,21 @@ public partial class AutopilotHost
                 return new("请在「设置 → 模型」中保存接口与模型。", true);
             // Keep dialogue separate from the automatic decision ledger and context patches.
             var actions = new List<LegalAction> { new("reply", "只回答问题", "conversation") };
+            var last = runKey != null && lastChatDecision?.RunKey == runKey ? lastChatDecision : null;
+            if (current != null && last != null && JsonNode.DeepEquals(current, last.State))
+                last = last with { State = new JsonObject { ["sameAs"] = "current" } };
             var state = new
             {
                 runKey,
                 current,
                 currentOptions = options,
-                lastDecision = runKey != null && lastChatDecision?.RunKey == runKey ? lastChatDecision : null,
+                lastDecision = last,
                 history = chatHistory.ToArray(),
                 question
             };
             var frame = new DecisionFrame("chat:" + Guid.NewGuid().ToString("N"), "PilotChat", state, actions);
             chatProvider.ResetSession();
-            var answer = await chatProvider.DecideAsync(config, frame, cancellation.Token);
+            var answer = await chatProvider.DecideAsync(config, DecisionContext.ChatTurn(frame), cancellation.Token);
             if (exiting || cancellation.IsCancellationRequested) return new("");
             RecordUsage(answer.Usage, false);
             var (_, latest, _) = CaptureChatState();

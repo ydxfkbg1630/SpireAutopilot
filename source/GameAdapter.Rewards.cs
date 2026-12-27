@@ -11,6 +11,8 @@ namespace SpireAutopilot;
 public sealed partial class GameAdapter
 {
     private sealed record PotionReplacement(ulong Screen, ulong Button, Task Discard);
+    internal sealed record PotionSwap(int slot, object? held, object? reward,
+        [property: System.Text.Json.Serialization.JsonIgnore] string IncomingName);
     private PotionReplacement? replacement;
     private ulong rewardScreenId;
     internal ulong ToyScreen { get; private set; }
@@ -106,7 +108,7 @@ public sealed partial class GameAdapter
                     var held = player.PotionSlots[slot];
                     if (held == null || held.IsQueued) continue;
                     Add(button, $"用{ModelTitle(incoming)}替换第 {slot + 1} 格的{ModelTitle(held)}", "replace_potion_" + slot,
-                        new { slot, held = SnapshotModel(held), reward = details }, () =>
+                        new PotionSwap(slot, SnapshotModel(held), details, ModelTitle(incoming)), () =>
                         {
                             var discard = DiscardLocalPotion(player, held);
                             nativeTasks.Add(discard);

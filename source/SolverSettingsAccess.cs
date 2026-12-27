@@ -160,11 +160,12 @@ internal static class SolverSettingsAccess
 
     private static readonly Dictionary<string, (string, string, string)> Labels = new(StringComparer.Ordinal)
     {
+        ["UseRustCombatKernel"] = ("使用 Rust 战斗内核", "搜索性能", "需要与当前版本匹配的本地计算组件。"),
         ["SolverDisabled"] = ("停用求解器", "战斗与执行", "控制求解器启用状态。"),
         ["AutomaticCalculationEnabled"] = ("自动计算", "战斗与执行", "进入可操作战斗阶段后自动搜索。"),
         ["AutoEnableFullAuto"] = ("自动开启全自动战斗", "战斗与执行", "求解器原生全自动开关；领航开启时也会接管战斗。"),
         ["StopFullAutoOnCombatEnd"] = ("战斗结束后停止全自动", "战斗与执行", "求解器原生自动战斗策略。"),
-        ["StopFullAutoOnDeathTurn"] = ("死亡路线时停止全自动", "战斗与执行", "求解器原生路线安全选项。"),
+        ["StopFullAutoOnDeathTurn"] = ("出现意外致命风险时暂停", "战斗与执行", "实战出现计划外的致命伤害时暂停。已判定无解的单人全自动战斗会执行剩余动作并结束回合。"),
         ["StopFullAutoOnWorseRecalculation"] = ("重算结果变差时停止全自动", "战斗与执行", "求解器原生重算选项。"),
         ["DeploymentFastMode"] = ("出牌速度", "战斗与执行", "跟随游戏、普通、快速或即时。"),
         ["DeploymentInterActionDelaySeconds"] = ("出牌动作间隔（秒）", "战斗与执行", "求解器执行动作之间的等待。"),
