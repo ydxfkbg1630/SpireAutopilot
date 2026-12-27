@@ -18,6 +18,12 @@ using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
 
 namespace SpireAutopilot;
 
+internal sealed partial class SpireAdvisorBridge
+{
+    internal object? PartySelection => activeLoop is { } loop && binding?.LastScan.GetValue(loop) is { } scan
+        ? scan.GetType().GetField("Selection", Members)?.GetValue(scan) : null;
+}
+
 public sealed partial class GameAdapter
 {
     internal static Node? AdvisorScreen(DecisionFrame frame)
@@ -31,7 +37,7 @@ public sealed partial class GameAdapter
     // Policy row numbers refer to SpireAdvisor's canonical action list, never to button order.
     // Resolve native objects against this adapter's captured actions. Dispatch stays with the host.
     internal static LegalAction? AdvisorAction(DecisionFrame frame, Node screen, string kind, string verb,
-        object? source, int index, int aux)
+        object? source, int index, int aux, object? selection = null)
     {
         LegalAction? One(Func<LegalAction, bool> match) =>
             frame.Actions.Where(match).Take(2).ToArray() is [var only] ? only : null;
@@ -80,9 +86,13 @@ public sealed partial class GameAdapter
         }
         if (source is CardModel card && (kind, verb) is ("CardReward", "PickOfferCard") or ("CardSelect", "SelectCard"))
         {
-            var pick = Related<NCardHolder>(h => ReferenceEquals(h.CardModel, card), "select_card")
-                ?? VirtualAdvisorCard(frame, screen, card);
-            return pick?.Details is ShopCardChoice { selected: false } ? pick : null;
+            LegalAction? Match(CardModel candidate)
+            {
+                var pick = Related<NCardHolder>(h => ReferenceEquals(h.CardModel, candidate), "select_card")
+                    ?? VirtualAdvisorCard(frame, screen, candidate);
+                return pick?.Details is ShopCardChoice { selected: false } ? pick : null;
+            }
+            return ResolveAdvisorCard(card, index, selection, Match);
         }
         if (kind == "Crystal" && verb == "CrystalClick")
         {
@@ -127,6 +137,35 @@ public sealed partial class GameAdapter
             default:
                 return null;
         }
+    }
+
+    internal static ApiCombatOption? AdvisorCombatCard(ApiCombatFrame frame, CardModel card, object? selection)
+    {
+        if (frame.ChoiceKey == null) return null;
+        return ResolveAdvisorCard(card, null, selection, candidate =>
+            frame.Options.FirstOrDefault(o => !o.Selected && o.Legal.Kind == "select_card" &&
+                ReferenceEquals(o.Hint?.Card, candidate)));
+    }
+
+    // A second pick can still point at the already selected class representative.
+    // Only SpireAdvisor's own canonical class can supply an equivalent instance.
+    private static T? ResolveAdvisorCard<T>(CardModel card, int? index, object? selection, Func<CardModel, T?> match)
+        where T : class
+    {
+        if (selection == null) return match(card);
+        var picked = Member(Member(selection, "Context"), "Picked") as IEnumerable<CardModel>;
+        bool Picked(CardModel candidate) => picked?.Contains(candidate, ReferenceEqualityComparer.Instance) == true;
+        if (!Picked(card) && match(card) is { } direct) return direct;
+        if (index < 0 || Member(selection, "Raw") is not IEnumerable<CardModel> raw) return null;
+        var ordinalOf = selection.GetType().GetMethod("OrdinalOf", [typeof(CardModel)])?
+            .CreateDelegate<Func<CardModel, int>>(selection);
+        if (ordinalOf == null) return null;
+        int ordinal = ordinalOf(card);
+        if (ordinal < 0 || index.HasValue && index.Value != ordinal) return null;
+        foreach (var copy in raw)
+            if (!ReferenceEquals(copy, card) && ordinalOf(copy) == ordinal && !Picked(copy) &&
+                match(copy) is { } available) return available;
+        return null;
     }
 
     private static LegalAction? VirtualAdvisorCard(DecisionFrame frame, Node screen, CardModel card)

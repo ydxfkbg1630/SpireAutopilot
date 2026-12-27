@@ -1,0 +1,853 @@
+diff --git a/src/HotSearch/HotPlanMaterializer.cs b/src/HotSearch/HotPlanMaterializer.cs
+index 19ea731a..cb100083 100644
+--- a/src/HotSearch/HotPlanMaterializer.cs
++++ b/src/HotSearch/HotPlanMaterializer.cs
+@@ -256,6 +256,7 @@ internal static class HotPlanMaterializer
+                 actionTurn);
+ 
+             // Replay prices use the same before/after inventory as search.
++            int potionCountBefore = potionUses.Count;
+             CombatHotState beforePotion = hotAction.Kind == HotActionKind.UsePotion ? state : default;
+             HotStepResult res = HotCombatEngine.Step(ref state, ref cold, rules, scratch, hotAction, choices);
+             if (!res.Executed)
+@@ -316,6 +317,12 @@ internal static class HotPlanMaterializer
+             bool endedByTurn = hotAction.Kind == HotActionKind.EndTurn || state.PlayerTurnNumber > actionTurn;
+             if (endedByTurn && hotAction.Kind != HotActionKind.EndTurn)
+                 planAction = planAction with { EndsPlayerTurn = true };
++            if (policy.TrackAdvisorySteps && !endedByTurn && stepIdx + 1 < actions.Length)
++                planAction = planAction with
++                {
++                    ExpectedAfterAction = ContinuationStamp.CaptureFromHot(in state, cold, rules),
++                    PotionsConsumed = potionUses.Count - potionCountBefore
++                };
+ 
+             planActions.Add(planAction);
+ 
+diff --git a/src/Runtime/AdvisoryRouteCursor.cs b/src/Runtime/AdvisoryRouteCursor.cs
+new file mode 100644
+index 00000000..6cc246c1
+--- /dev/null
++++ b/src/Runtime/AdvisoryRouteCursor.cs
+@@ -0,0 +1,205 @@
++using CombatSolver.HotKernel;
++using MegaCrit.Sts2.Core.Combat;
++using MegaCrit.Sts2.Core.Context;
++using MegaCrit.Sts2.Core.Entities.Multiplayer;
++using MegaCrit.Sts2.Core.GameActions;
++using MegaCrit.Sts2.Core.GameActions.Multiplayer;
++using MegaCrit.Sts2.Core.Multiplayer.Game;
++using MegaCrit.Sts2.Core.Runs;
++
++namespace CombatSolver;
++
++// Observe native inputs while their cards and potions still exist. Await the action
++// barrier and validate the final state before exposing the remainder of the plan.
++internal sealed class AdvisoryRouteCursor
++{
++    private SolverResult? _source;
++    private int _next;
++    private int _choice;
++    private IReadOnlyList<PlanCardChoice> _expected = [];
++    private readonly List<GameAction> _actions = [];
++
++    private void Reset(SolverResult? source = null)
++    {
++        _source = source;
++        _next = 0;
++        _expected = [];
++        _choice = 0;
++        _actions.Clear();
++    }
++
++    private void Invalidate()
++    {
++        Reset(_source);
++        _next = -1;
++    }
++
++    internal PlanCardChoice? Pending(SolverResult? source, CombatState combat, GameAction? current)
++    {
++        if (source == null || !ReferenceEquals(_source, source) || _next <= 0 ||
++            _choice >= _expected.Count || _actions.Count == 0)
++            return null;
++        var planned = _expected[_choice];
++        // The native end-turn action hands its choices over to several hook actions.
++        // Bind these by phase, since each hook receives a different native action ID.
++        int? turn = LocalContext.GetMe(combat)?.PlayerCombatState?.TurnNumber;
++        bool active = planned.Timing switch
++        {
++            PlanChoiceTiming.Action => ReferenceEquals(_actions[^1], current),
++            PlanChoiceTiming.PlayerTurnEnd => combat.CurrentSide == CombatSide.Player && turn == source.StartTurnNumber,
++            PlanChoiceTiming.EnemyTurn => combat.CurrentSide == CombatSide.Enemy,
++            PlanChoiceTiming.PlayerTurnStart => combat.CurrentSide == CombatSide.Player && turn == source.StartTurnNumber + 1,
++            _ => false
++        };
++        return active ? planned : null;
++    }
++
++    public void ObserveAction(SolverResult? source, GameAction action)
++    {
++        if (!ReferenceEquals(source, _source)) Reset(source);
++        if (source == null || _next < 0) return;
++        var steps = source.BestNode.Actions;
++        while (_next < steps.Count && steps[_next].Turn < source.StartTurnNumber) _next++;
++        if (_choice != _expected.Count || _next >= steps.Count || steps[_next].Turn != source.StartTurnNumber)
++        {
++            Invalidate();
++            return;
++        }
++        try
++        {
++            var step = steps[_next];
++            var player = LocalContext.GetMe(CombatManager.Instance.DebugOnlyGetState());
++            if (player == null || action.OwnerId != player.NetId || !(action switch
++                {
++                    EndPlayerTurnAction when step.Kind == PlanActionKind.EndTurn =>
++                        player.PlayerCombatState?.TurnNumber == step.Turn,
++                    PlayCardAction play when step.Kind == PlanActionKind.PlayCard =>
++                        play.Target?.CombatId == step.TargetCombatId &&
++                        play.NetCombatCard.ToCardModelOrNull() is { } card && card.Id.Entry == step.CardId &&
++                        HotImportSupport.FormatLiveChoiceCardKey(card) == step.CardStateKey,
++                    UsePotionAction use when step.Kind == PlanActionKind.UsePotion =>
++                        use.WasEnqueuedInCombat && use.PotionIndex == step.PotionSlot &&
++                        use.Player.GetPotionAtSlotIndex(step.PotionSlot)?.Id.Entry == step.PotionId &&
++                        (use.TargetId == step.TargetCombatId ||
++                         step.TargetCombatId == null && use.TargetId == player.Creature.CombatId),
++                    _ => false
++                }))
++            {
++                Invalidate();
++                return;
++            }
++            _expected = step.GetActionChoicesInExecutionOrder();
++            if (step.TurnStartChoices is { Count: > 0 } transitions)
++                _expected = [.. _expected, .. transitions];
++            _choice = 0;
++            _actions.Add(action);
++            _next++;
++        }
++        catch (Exception ex)
++        {
++            Invalidate();
++            Entry.Logger.Info($"[CombatSolver] ADVICE_INPUT_SKIPPED reason={ex.GetType().Name}");
++        }
++    }
++
++    public void ObserveChoice(NetPlayerChoiceResult choice, RecordedChoiceContext? context, uint? actionId)
++    {
++        if (_source == null || _next < 0) return;
++        try
++        {
++            if (_choice >= _expected.Count || _actions.Count == 0 ||
++                (_expected[_choice].Timing == PlanChoiceTiming.Action && _actions[^1].Id != actionId) || context == null
++                || !WorldlineAnchorTracker.TryReadChoice(choice, context, out var cards)
++                || !_expected[_choice].Cards.Select(Key).SequenceEqual(cards.Select(Key)))
++            {
++                Invalidate();
++                return;
++            }
++            _choice++;
++        }
++        catch (Exception ex)
++        {
++            Invalidate();
++            Entry.Logger.Info($"[CombatSolver] ADVICE_CHOICE_SKIPPED reason={ex.GetType().Name}");
++        }
++        static (string, int, string) Key(PlanCardToken card) => (card.CardId, card.UpgradeLevel, card.StateKey);
++    }
++
++    public int Consume(SolverResult source, LiveCombatStamp actual)
++    {
++        try
++        {
++            if (!ReferenceEquals(source, _source) || _next <= 0 || _actions.Count == 0 ||
++                _choice != _expected.Count || _next >= source.BestNode.Actions.Count ||
++                source.BestNode.Actions[_next].Turn != source.StartTurnNumber ||
++                _actions.Any(action => !action.CompletionTask.IsCompletedSuccessfully || action.Exception != null ||
++                    action is not (PlayCardAction { PlayerChoiceContext: not null } or UsePotionAction { PlayerChoiceContext: not null })))
++                return 0;
++            var expected = source.BestNode.Actions[_next - 1].ExpectedAfterAction;
++            if (expected == null) return 0;
++            if (expected.StateText == actual.StateText) return _next;
++            Entry.Logger.Info($"[CombatSolver] ADVICE_DRIFT {expected.DescribeFirstDifference(new(actual.StateText))}");
++            return 0;
++        }
++        finally { Reset(); }
++    }
++}
++
++internal static partial class SolverController
++{
++    public static PlanCardChoice? PendingAdviceChoice
++        => _combat.FullAutoEnabled || _combat.ShowcaseMode || _deployment != null ||
++           _combat.LatestResult == null || _combat.State == null || _search != null
++            ? null : _combat.Advice.Pending(_combat.LatestResult, _combat.State, RunManager.Instance.ActionExecutor.CurrentlyRunningAction);
++
++    public static bool TryAdvanceAdvice(CombatState state, LiveCombatStamp stamp)
++    {
++        AssertMainThread();
++        if (_combat.FullAutoEnabled || _combat.ShowcaseMode || _combat.AutomaticSearchPaused ||
++            _combat.HexStep != null || _search != null || _deployment != null ||
++            !ReferenceEquals(_combat.State, state) ||
++            !ReferenceEquals(CombatManager.Instance.DebugOnlyGetState(), state) ||
++            RunManager.Instance.NetService?.Type != NetGameType.Singleplayer ||
++            !CanSolve(state, out _) ||
++            RunManager.Instance.ActionExecutor.CurrentlyRunningAction != null ||
++            !RunManager.Instance.ActionQueueSet.IsEmpty ||
++            !RunManager.Instance.ActionExecutor.FinishedExecutingActions().IsCompletedSuccessfully)
++            return false;
++        var player = LocalContext.GetMe(state)!;
++        int turn = player.PlayerCombatState!.TurnNumber;
++        if ((_combat.LatestResult == null || _combat.LatestResult.StartTurnNumber < turn) &&
++            _combat.ContinuationSource is { } root && turn > root.StartTurnNumber)
++        {
++            // Keep the original root so forecast offsets stay relative to its first
++            // turn even after several intra-turn slices. The complete post-draw state
++            // is authoritative, including RNG, enemies, piles and all phase choices.
++            var actual = new ContinuationStamp(stamp.StateText);
++            if (!root.TryCreateContinuation(actual, player.Creature.CurrentHp,
++                BattleDamageTracker.Observe(state), out var next) || next?.StartTurnNumber != turn)
++            {
++                var checkpoint = root.Continuations.FirstOrDefault(c => c.StartTurnNumber == turn);
++                string reason = checkpoint?.ExpectedState.DescribeFirstDifference(actual) ?? "route_exhausted";
++                Entry.Logger.Info($"[CombatSolver] ADVICE_TURN_MISS turn={turn} reason={reason}");
++                return false;
++            }
++            _combat.LatestResult = next;
++            _combat.LatestStamp = stamp;
++            _combat.RetainedRouteCheckedTurn = turn;
++            _combat.Divergence.RecordValidatedRoute(_combat.Divergence.CurrentInputSequence);
++            _combat.ContinuationsReused++;
++            BattleDamageTracker.RegisterPlan(state, next);
++            Entry.Logger.Info($"[CombatSolver] ADVICE_TURN_REUSED from_turn={root.StartTurnNumber} turn={turn} validation=exact_state_text remaining_turns={next.SearchedTurns}");
++            return true;
++        }
++        if (_combat.LatestResult is not { } source || turn != source.StartTurnNumber) return false;
++        int consumed = _combat.Advice.Consume(source, stamp);
++        if (consumed == 0) return false;
++        var remainder = source.AdvanceAdvice(consumed, new(stamp.StateText), player.Creature.CurrentHp,
++            BattleDamageTracker.Observe(state));
++        _combat.LatestResult = remainder;
++        _combat.LatestStamp = stamp;
++        _combat.Divergence.RecordValidatedRoute(_combat.Divergence.CurrentInputSequence);
++        Entry.Logger.Info($"[CombatSolver] ADVICE_REUSED turn={source.StartTurnNumber} remaining={remainder.BestNode.ActionCount} validation=exact_state_text");
++        return true;
++    }
++}
+diff --git a/src/Runtime/Entry.cs b/src/Runtime/Entry.cs
+index d90f581a..a8657772 100644
+--- a/src/Runtime/Entry.cs
++++ b/src/Runtime/Entry.cs
+@@ -146,6 +146,7 @@ public static class Entry
+         patcher.RegisterPatch<RewardGridObservationPatch>();
+         patcher.RegisterPatch<CombatPileObservationPatch>();
+         patcher.RegisterPatch<HandObservationPatch>();
++        patcher.RegisterPatch<HexHandPromptPatch>();
+         patcher.RegisterPatch<HandUpgradeObservationPatch>();
+         patcher.RegisterPatch<HookPlayerChoiceBegunObservationPatch>();
+         patcher.RegisterPatch<CombatInstantModePatch>();
+diff --git a/src/Runtime/Hextech/HexArena.cs b/src/Runtime/Hextech/HexArena.cs
+index 35fa213d..119d89fa 100644
+--- a/src/Runtime/Hextech/HexArena.cs
++++ b/src/Runtime/Hextech/HexArena.cs
+@@ -104,6 +104,9 @@ internal static partial class HexArena
+     private static void InstallCombatHooks(Assembly hex, Type[] types)
+     {
+         var harmony = new Harmony("local.spire.autopilot.hexarena");
++        harmony.Patch(AccessTools.DeclaredMethod(typeof(MegaCrit.Sts2.Core.Commands.CardSelectCmd), "FromHand"),
++            prefix: new HarmonyMethod(typeof(HexHandPromptPatch), nameof(HexHandPromptPatch.Prefix)),
++            postfix: new HarmonyMethod(typeof(HexHandPromptPatch), nameof(HexHandPromptPatch.Postfix)));
+         harmony.Patch(AccessTools.PropertyGetter(typeof(NetSingleplayerGameService), "NetId"),
+             postfix: new HarmonyMethod(typeof(HexArena), nameof(UseSeatId)));
+         foreach (Type patch in types)
+diff --git a/src/Runtime/Hextech/HexHandPriority.cs b/src/Runtime/Hextech/HexHandPriority.cs
+new file mode 100644
+index 00000000..8e41d201
+--- /dev/null
++++ b/src/Runtime/Hextech/HexHandPriority.cs
+@@ -0,0 +1,49 @@
++namespace CombatSolver;
++
++internal static class HexHandPriority
++{
++    internal enum Action { Other, Discard, Exhaust }
++
++    internal static Action Resolve(string? prompt, string? source) => prompt switch
++    {
++        "TO_DISCARD" => Action.Discard,
++        "TO_EXHAUST" => Action.Exhaust,
++        "TO_UPGRADE" or "TO_TRANSFORM" or "TO_REMOVE" => Action.Other,
++        _ => source switch
++        {
++            "TYRANNY_POWER" or "TYRANNY" => Action.Exhaust,
++            "TOOLS_OF_THE_TRADE_POWER" or "TOOLS_OF_THE_TRADE" or "SURVIVOR" or "PREPARED"
++                or "ACROBATICS" or "DAGGER_THROW" or "HIDDEN_DAGGERS" or "GAMBLERS_BREW"
++                or "GAMBLING_CHIP" or "CALCULATED_GAMBLE" => Action.Discard,
++            _ => Action.Other
++        }
++    };
++
++    internal readonly record struct Ranked(int Score, string Id, uint Instance, int Index)
++        : IComparable<Ranked>
++    {
++        public int CompareTo(Ranked other)
++        {
++            int order = other.Score.CompareTo(Score);
++            if (order != 0) return order;
++            order = string.CompareOrdinal(Id, other.Id);
++            return order != 0 ? order : Instance.CompareTo(other.Instance);
++        }
++    }
++
++    // Positive scores also allow the extra pick in an optional discard/exhaust.
++    internal static int Score(Action action, string id, int quality, bool junk, bool sly, bool playable,
++        bool retain, int damage, int block, int draw, int incoming, int hp, int enemyHp)
++    {
++        bool onDiscard = sly || id is "TACTICIAN" or "REFLEX";
++        if (onDiscard && action == Action.Discard)
++            return 100 + Math.Min(draw, 5) + (enemyHp > 0 && damage >= enemyHp ? 50 : 0);
++        if (junk) return id is "BURN" or "DECAY" or "REGRET" or "DOUBT" or "SHAME" ? 80 : 60;
++        int keep = quality + (retain ? 4 : 0) + Math.Min(draw, 4) * 4 + (onDiscard ? 10 : 0);
++        if (!playable) return action == Action.Discard ? 20 - Math.Min(keep, 19) : 4 - keep;
++        keep += Math.Min(damage, 40) + (incoming >= hp ? 8 : 3) * Math.Min(Math.Min(block, incoming), 40);
++        if (damage >= enemyHp && enemyHp > 0) keep += 140;
++        if (block > 0 && incoming == 0 && damage == 0 && draw == 0) keep -= 4;
++        return -keep;
++    }
++}
+diff --git a/src/Runtime/Hextech/HexNativeActions.Choices.cs b/src/Runtime/Hextech/HexNativeActions.Choices.cs
+index 31534f14..bc1606b3 100644
+--- a/src/Runtime/Hextech/HexNativeActions.Choices.cs
++++ b/src/Runtime/Hextech/HexNativeActions.Choices.cs
+@@ -1,6 +1,7 @@
+ using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+ using MegaCrit.Sts2.Core.Entities.Cards;
+ using MegaCrit.Sts2.Core.Entities.Players;
++using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+ using MegaCrit.Sts2.Core.Models;
+ using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+ using MegaCrit.Sts2.Core.TestSupport;
+@@ -38,18 +39,33 @@ internal static partial class HexNativeActions
+             if (limit == 0) return [];
+             int mandatory = Math.Clamp(min, 0, limit);
+             var pcs = me.PlayerCombatState;
+-            var source = pcs?.PlayPile.Cards.LastOrDefault()?.Id.Entry ?? origin;
+             var pile = cards[0].Pile?.Type;
+             bool inHand = pile == PileType.Hand;
+-            bool discard = inHand && source is "SURVIVOR" or "PREPARED" or "ACROBATICS" or "DAGGER_THROW"
+-                or "HIDDEN_DAGGERS" or "GAMBLERS_BREW" or "GAMBLING_CHIP" or "CALCULATED_GAMBLE";
++            var request = inHand ? HexHandPromptPatch.For(me) : default;
++            var source = request.Source ?? pcs?.PlayPile.Cards.LastOrDefault()?.Id.Entry ?? origin;
++            var action = inHand ? HexHandPriority.Resolve(request.Prompt, source) : HexHandPriority.Action.Other;
++            int incoming = 0, enemyHp = 0;
++            if (action != HexHandPriority.Action.Other && me.Creature.CombatState is { } combat)
++            {
++                foreach (var enemy in combat.Enemies)
++                {
++                    if (!enemy.IsAlive) continue;
++                    if (enemy.IsHittable)
++                        enemyHp = enemyHp == 0 ? enemy.CurrentHp + enemy.Block : Math.Min(enemyHp, enemy.CurrentHp + enemy.Block);
++                    if (enemy.Monster?.NextMove?.Intents is not { } intents) continue;
++                    foreach (var intent in intents)
++                        if (intent is AttackIntent attack)
++                            incoming += attack.GetTotalDamage(combat.PlayerCreatures, enemy);
++                }
++                incoming = Math.Max(0, incoming - me.Creature.Block);
++            }
+             bool remove = inHand
+                 ? source is not ("ARMAMENTS" or "HAND_TRICK" or "NIGHTMARE" or "DUAL_WIELD" or
+                     "DECISIONS_DECISIONS" or "HEIRLOOM_HAMMER" or "TRANSFIGURE")
+                 : pile == PileType.Draw && source is "CHARGE" or "SEANCE";
+             // Generated-card screens use 0..1 even when a selection is required.
+             if (pile is null or PileType.None) mandatory = Math.Max(mandatory, 1);
+-            var ranked = new (int Score, int Index)[cards.Count];
++            var ranked = new HexHandPriority.Ranked[cards.Count];
+             for (int i = 0; i < cards.Count; i++)
+             {
+                 var card = cards[i];
+@@ -62,28 +78,46 @@ internal static partial class HexNativeActions
+                 };
+                 value += 2 * card.CurrentUpgradeLevel + (card.Enchantment != null ? 2 : 0);
+                 if (card.Type == CardType.Power) value += 2;
+-                if (card.Type is CardType.Status or CardType.Curse or CardType.Quest ||
+-                    card.Keywords.Contains(CardKeyword.Unplayable))
++                bool junk = card.Type is CardType.Status or CardType.Curse or CardType.Quest;
++                bool unplayable = card.Keywords.Contains(CardKeyword.Unplayable);
++                bool affordable = !unplayable;
++                if (junk || (unplayable && action == HexHandPriority.Action.Other))
+                     value = -10;
+                 else if (pcs != null && !card.IsCanonical && card.CombatState != null &&
+                     !card.EnergyCost.CostsX && source is not ("DECISIONS_DECISIONS" or "HAND_TRICK"))
+                 {
+                     int cost = card.EnergyCost.GetResolved();
+-                    if (cost > pcs.Energy) value -= 4;
+-                    if (cost == 0) value += 2;
++                    if (cost > pcs.Energy)
++                    {
++                        affordable = false;
++                        if (action == HexHandPriority.Action.Other) value -= 4;
++                    }
++                    else if (cost == 0) value += 2;
++                }
++                int score = remove ? 2 - value : value;
++                if (action != HexHandPriority.Action.Other && pcs != null)
++                {
++                    int Read(string key) => card.DynamicVars.TryGetValue(key, out var v)
++                        ? (int)Math.Clamp(v.BaseValue, 0m, 10000m) : 0;
++                    int hits = Math.Clamp(Math.Max(Read("HitCount"), Read("Repeat")), 1, 100);
++                    score = HexHandPriority.Score(action, card.Id.Entry, value, junk, card.IsSlyThisTurn,
++                        affordable && card.GetStarCostWithModifiers() <= pcs.Stars, card.ShouldRetainThisTurn,
++                        Math.Max(Read("Damage"), Read("CalculatedDamage")) * hits,
++                        Math.Max(Read("Block"), Read("CalculatedBlock")), Read("Cards"), incoming,
++                        me.Creature.CurrentHp, enemyHp);
+                 }
+-                if (discard && (card.IsSlyThisTurn || card.Id.Entry is "TACTICIAN" or "REFLEX")) value = -20;
+-                ranked[i] = (remove ? 2 - value : value, i);
++                // Preserve the native sorted order of generated rewards and draw-pile setup.
++                uint key = inHand ? NetCombatCardDb.Instance.TryGetCardId(card, out var id) ? id : 0 : (uint)i;
++                ranked[i] = new(score, inHand ? card.Id.Entry : string.Empty, key, i);
+             }
+-            Array.Sort(ranked, static (a, b) =>
+-                a.Score != b.Score ? b.Score.CompareTo(a.Score) : a.Index.CompareTo(b.Index));
++            Array.Sort(ranked);
+             int count = mandatory;
+             while (count < limit && ranked[count].Score > 0) count++;
+             var result = new int[count];
+             for (int i = 0; i < count; i++) result[i] = ranked[i].Index;
+             if (source == "PRELUDE" && pile == PileType.Draw && count > 1)
+             {
+-                int incoming = me.Creature.CombatState is { } state
++                incoming = me.Creature.CombatState is { } state
+                     ? state.Enemies.Where(e => e.IsAlive).Sum(e => e.Monster!.NextMove.Intents
+                         .OfType<AttackIntent>().Sum(a => a.GetTotalDamage(state.PlayerCreatures, e))) : 0;
+                 int guards = Math.Min(count - 1, Math.Max(0, (incoming - me.Creature.Block + 4) / 5));
+diff --git a/src/Runtime/NativeChoiceRuntime.cs b/src/Runtime/NativeChoiceRuntime.cs
+index 20c574b2..23c7fa59 100644
+--- a/src/Runtime/NativeChoiceRuntime.cs
++++ b/src/Runtime/NativeChoiceRuntime.cs
+@@ -1881,6 +1881,28 @@ internal sealed class CombatPileObservationPatch : IPatchMethod
+         => NativeChoiceRuntime.EndDeferredObservation(__state, __result);
+ }
+ 
++// FromHand calls an installed ICardSelector synchronously, before its first
++// await. Scope the native request to that invocation, including nested hooks
++// and implicit all/none selections which never reach GetSelectedCards.
++internal sealed class HexHandPromptPatch : IPatchMethod
++{
++    public static string PatchId => "combat_solver_hex_hand_prompt";
++    public static string Description => "识别海克斯模拟与回放中的手牌操作";
++    public static ModPatchTarget[] GetTargets() => HandObservationPatch.GetTargets();
++
++    internal readonly record struct Request(Player Player, string? Prompt, string? Source);
++    [ThreadStatic] private static Request current;
++    internal static Request For(Player player) => ReferenceEquals(current.Player, player) ? current : default;
++
++    public static void Prefix(Player player, CardSelectorPrefs prefs, AbstractModel? source, out Request __state)
++    {
++        __state = current;
++        current = new Request(player, prefs.Prompt?.LocEntryKey, source?.Id.Entry);
++    }
++
++    public static void Postfix(Request __state) => current = __state;
++}
++
+ internal sealed class HandObservationPatch : IPatchMethod
+ {
+     public static string PatchId => "combat_solver_native_choice_hand";
+diff --git a/src/Runtime/SolverController.cs b/src/Runtime/SolverController.cs
+index 2a74126a..144a60cd 100644
+--- a/src/Runtime/SolverController.cs
++++ b/src/Runtime/SolverController.cs
+@@ -46,6 +46,9 @@ internal sealed record CombatExecutionStatsForBugReport(
+ 
+ internal static partial class SolverController
+ {
++    // The pilot's optional viewing pace is independent of the saved native
++    // deployment delay and never adds time to search or turn setup.
++    internal static double PilotActionIntervalSeconds { get; set; }
+     private static SolverCombatSession _combat = new();
+     private static SolverSearchSession? _search;
+     private static SolverDeploymentSession? _deployment;
+@@ -517,6 +520,9 @@ internal static partial class SolverController
+                 Entry.Logger.Journal.Bind("debug")))
+         {
+             Interaction = interaction,
++#if SPIRE_EMBEDDED
++            TrackAdvisorySteps = !_combat.FullAutoEnabled && !_combat.ShowcaseMode,
++#endif
+             PredictPotionReward = settings.PredictPotionReward,
+             TranspositionPruningDisabledMask =
+                 UnattendedTestRunner.TranspositionPruningDisabledMaskOverride,
+@@ -1032,6 +1038,9 @@ internal static partial class SolverController
+                 return;
+             }
+             CapturedHotRoot capturedHotRoot = CombatRootSnapshot.CaptureHotRoot(state);
++            if (reason == SearchReason.Manual && !deployWhenReady &&
++                TryAdvanceAdvice(state, LiveCombatStamp.FromContinuation(capturedHotRoot.ContinuationStamp)))
++                return;
+             CombatBugReportExporter.RecordCheckpoint(
+                 state,
+                 $"search_request_{reason}",
+@@ -1518,6 +1527,7 @@ internal static partial class SolverController
+     public static void SetFullAuto(NGame host, CombatState state, bool enabled)
+     {
+         AssertMainThread();
++        _combat.PendingStaleSearchTurn = null;
+         SolverDispatcher.Ensure(host);
+         ResetFullAutoDriftReplanState();
+         LastFullAutoPausedForConsecutiveDriftForTesting = false;
+@@ -2385,6 +2395,32 @@ internal static partial class SolverController
+         LastSearchFailureForTesting = null;
+     }
+ 
++    private static void ResumeStaleFullAutoSearch(CombatState state, int turn)
++    {
++        // A relic, a delayed setup effect or another mod can change the root while
++        // a worker is searching. Only resume after the game's action barrier.
++        var player = LocalContext.GetMe(state);
++        if (!_combat.FullAutoEnabled || _combat.AutomaticSearchPaused || _solverDisabled ||
++            _combat.ShowcaseMode || _combat.RouteFrozen || _combat.LatestResult != null ||
++            _search != null || _deployment != null || _deferredSearchCts != null ||
++            !ReferenceEquals(_combat.State, state) || !IsSamePlayableTurn(state, turn) ||
++            player?.Creature.IsAlive != true || CombatManager.Instance.IsPlayerReadyToEndTurn(player))
++        {
++            _combat.PendingStaleSearchTurn = null;
++            return;
++        }
++        var run = RunManager.Instance;
++        if (run.IsPaused || run.NetService?.Type != NetGameType.Singleplayer ||
++            !CanSolve(state, out _) || PlayerTurnSetupCoordinator.IsManaging(state) ||
++            run.ActionExecutor.CurrentlyRunningAction != null || !run.ActionQueueSet.IsEmpty ||
++            !run.ActionExecutor.FinishedExecutingActions().IsCompletedSuccessfully ||
++            NGame.Instance is not { } host)
++            return;
++        _combat.PendingStaleSearchTurn = null;
++        Entry.Logger.Info($"[CombatSolver/Test] SEARCH_STALE_RETRY turn={turn}");
++        RequestSearch(host, state, SearchReason.FullAuto);
++    }
++
+     public static void MonitorCombatPresence()
+     {
+         AssertMainThread();
+@@ -2401,6 +2437,8 @@ internal static partial class SolverController
+             BeginCombat(current);
+         }
+         BattleDamageTracker.Observe(current);
++        if (_combat.PendingStaleSearchTurn is { } retryTurn)
++            ResumeStaleFullAutoSearch(current, retryTurn);
+         // SL may replace the combat after TurnStarted. Reattach at the playable boundary.
+         // 初始化请求独立于用户通过 Ctrl+F9 选择的可见性。
+         if (SolverOverlay.InitializationPending && !IsSearching && !IsDeploying
+@@ -2608,12 +2646,20 @@ internal static partial class SolverController
+ 
+     internal static void RecordWorldlineAction(CombatReplayRecording recording, GameAction action,
+         INetAction netAction, string origin, long sequence)
+-        => _combat.Worldline.RecordAction(recording, action, netAction, origin, sequence);
++    {
++        _combat.Worldline.RecordAction(recording, action, netAction, origin, sequence);
++        if (!_combat.FullAutoEnabled && origin == "player")
++            _combat.Advice.ObserveAction(_combat.LatestResult, action);
++    }
+ 
+     internal static void RecordWorldlineChoice(CombatReplayRecording recording,
+         NetPlayerChoiceResult result,
+         RecordedChoiceContext? context, string origin, long sequence, uint? duringActionId)
+-        => _combat.Worldline.RecordChoice(recording, result, context, origin, sequence, duringActionId);
++    {
++        _combat.Worldline.RecordChoice(recording, result, context, origin, sequence, duringActionId);
++        if (!_combat.FullAutoEnabled && origin == "player")
++            _combat.Advice.ObserveChoice(result, context, duringActionId);
++    }
+ 
+     internal static void CaptureWorldlinePreEnd(CombatState state) => _combat.Worldline.CapturePreEnd(state);
+     internal static string? WorldlineAnchorCheckpointIdForTesting => _combat.Worldline.AnchorCheckpointId;
+@@ -2750,6 +2796,12 @@ internal static partial class SolverController
+                 FormatSearchResultStale(search.PlayerInputObserved));
+             SearchCompletionNotifier.Notify(SearchCompletionNotificationKind.Stale);
+             Entry.Logger.Info($"[CombatSolver/Test] SEARCH_STALE generation={generation} player_input={search.PlayerInputObserved}");
++#if SPIRE_EMBEDDED
++            if (_combat.FullAutoEnabled && !search.StoppedByUser && !search.Interaction.StopRequested &&
++                !search.Cancellation.IsCancellationRequested && ReferenceEquals(currentState, searchedState) &&
++                IsSamePlayableTurn(searchedState, search.StartTurnNumber))
++                _combat.PendingStaleSearchTurn = search.StartTurnNumber;
++#endif
+             return;
+         }
+ 
+@@ -3041,9 +3093,24 @@ internal static partial class SolverController
+         Entry.Logger.Warn("[CombatSolver/Showcase] ROUTE_MISMATCH stopped=true replan=false");
+     }
+ 
++    // The pilot owns the entire single-player run, including the final losing turn.
++    // A solver error, a partial Hextech step or a newly observed risk is not a loss verdict.
++    private static bool FollowLossRoute(CombatState state, SolverResult result)
++    {
++#if SPIRE_EMBEDDED
++        return (result.OnlyDeathRoutesFound || result.IsDefeatProven)
++            && _combat.FullAutoEnabled && !_solverDisabled && !_combat.ShowcaseMode
++            && ReferenceEquals(_combat.State, state) && state.Players.Count == 1
++            && RunManager.Instance.NetService?.Type == NetGameType.Singleplayer;
++#else
++        return false;
++#endif
++    }
++
+     private static void StartFullAutoDeployment(NGame host, CombatState state, SolverResult result)
+     {
+-        if (_stopFullAutoOnWorseRecalculation
++        bool followLoss = FollowLossRoute(state, result);
++        if (!followLoss && _stopFullAutoOnWorseRecalculation
+             && !result.WasReused
+             && result.ProjectedBattleHpLossIncrease > 0)
+         {
+@@ -3074,7 +3141,7 @@ internal static partial class SolverController
+             Entry.Logger.Info($"[CombatSolver/Test] FULL_AUTO_STOP reason=combat_end_turn turn={result.StartTurnNumber}");
+             return;
+         }
+-        if (_stopFullAutoOnDeathTurn && result.DeathTurn == result.StartTurnNumber)
++        if (!followLoss && _stopFullAutoOnDeathTurn && result.DeathTurn == result.StartTurnNumber)
+         {
+             _combat.BugReportIssues.Record(
+                 CombatBugReportIssueKind.FullAutoStoppedAtDeathTurn,
+@@ -3104,7 +3171,7 @@ internal static partial class SolverController
+         bool hasCurrentTurnPlan = result.BestNode.Actions.Any(action =>
+             action.Turn == result.StartTurnNumber
+             && (action.IsExecutable || action.Kind == PlanActionKind.EndTurn));
+-        if (!hasCurrentTurnPlan)
++        if (!hasCurrentTurnPlan && !(result.DeathTurn == result.StartTurnNumber && FollowLossRoute(state, result)))
+         {
+             _combat.ContinuationSource = null;
+             Entry.Logger.Warn(
+@@ -3368,20 +3435,24 @@ internal static partial class SolverController
+                         $"powers={string.Join(',', player.Creature.Powers.Select(power =>
+                             $"{power.Id.Entry}:{power.Amount}/{power.AmountOnTurnStart}"))}");
+                 }
+-                SolverOverlay.ShowDeploymentStep(turn, actionIndex + 1, actions.Count, null);
++                double viewingDelay = _combat.FullAutoEnabled ? PilotActionIntervalSeconds : 0d;
++                bool showCard = viewingDelay > 0d && (actionIndex + 1 < actions.Count || hexStep != null);
++                SolverOverlay.ShowDeploymentStep(turn, actionIndex + 1, actions.Count, showCard ? actionTitle : null);
+                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+-                if ((actionIndex + 1 < actions.Count || hexStep != null)
+-                    && deploymentSettings.DeploymentInterActionDelaySeconds > 0d)
++                double interval = showCard ? viewingDelay : deploymentSettings.DeploymentInterActionDelaySeconds;
++                if ((actionIndex + 1 < actions.Count || hexStep != null) && interval > 0d)
+                 {
+-                    await WaitForDeploymentDelayAsync(
+-                        host,
+-                        deploymentSettings.DeploymentInterActionDelaySeconds,
+-                        token);
++                    await WaitForDeploymentDelayAsync(host, interval, token, realTime: showCard);
+                 }
+             }
+ 
+             if (CombatManager.Instance.IsInProgress && IsSamePlayableTurn(state, turn))
+             {
++                bool finishLoss = result.DeathTurn == turn && FollowLossRoute(state, result);
++                // A terminal action may have killed the simulated player before an
++                // explicit EndTurn was recorded. Keep the original choice plan if present.
++                if (finishLoss && plannedEndTurn == null && !actions.Any(action => action.EndsPlayerTurn))
++                    plannedEndTurn = new PlanAction(PlanActionKind.EndTurn, turn);
+                 if (plannedEndTurn == null)
+                 {
+                     if (hexStep != null)
+@@ -3404,7 +3475,7 @@ internal static partial class SolverController
+                     return;
+                 }
+                 Player player = LocalContext.GetMe(state)!;
+-                if (hexStep == null && _combat.FullAutoEnabled
++                if (hexStep == null && _combat.FullAutoEnabled && !finishLoss
+                     && (_stopFullAutoOnDeathTurn || _stopFullAutoOnWorseRecalculation))
+                 {
+                     await UnattendedTestRunner.ApplyScheduledPreEndTurnDriftAsync(state, turn);
+@@ -3445,6 +3516,26 @@ internal static partial class SolverController
+                 SolverOverlay.ShowEndTurnDeploymentStep();
+                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                 token.ThrowIfCancellationRequested();
++                if (finishLoss)
++                {
++                    var run = RunManager.Instance;
++                    var manager = CombatManager.Instance;
++                    while (true)
++                    {
++                        token.ThrowIfCancellationRequested();
++                        if (!ReferenceEquals(_deployment, deployment) || !manager.IsInProgress || manager.IsOverOrEnding
++                            || !IsSamePlayableTurn(state, turn) || !FollowLossRoute(state, result)
++                            || !player.Creature.IsAlive || manager.IsPlayerReadyToEndTurn(player))
++                            return;
++                        if (!run.IsPaused && !manager.IsPaused && !manager.PlayerActionsDisabled
++                            && run.ActionQueueSynchronizer.CombatState == ActionSynchronizerCombatState.PlayPhase
++                            && run.ActionQueueSet.IsEmpty && run.ActionExecutor.CurrentlyRunningAction == null
++                            && run.ActionExecutor.FinishedExecutingActions().IsCompleted)
++                            break;
++                        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
++                    }
++                    Entry.Logger.Info($"[CombatSolver/Test] FULL_AUTO_FINISH_LOSS turn={turn} action_count={actions.Count}");
++                }
+                 if (hexStep != null && !hexStep.IsCurrent(state))
+                 {
+                     _combat.LastSolverDeployedTurn = null;
+@@ -3700,13 +3791,14 @@ internal static partial class SolverController
+     private static async Task WaitForDeploymentDelayAsync(
+         NGame host,
+         double seconds,
+-        CancellationToken token)
++        CancellationToken token,
++        bool realTime = false)
+     {
+         SceneTreeTimer delay = host.GetTree().CreateTimer(
+             seconds,
+             processAlways: false,
+             processInPhysics: false,
+-            ignoreTimeScale: false);
++            ignoreTimeScale: realTime);
+         await AwaitSceneTreeTimerAsync(host, delay).WaitAsync(token);
+     }
+ 
+diff --git a/src/Runtime/SolverControllerSessions.cs b/src/Runtime/SolverControllerSessions.cs
+index 500acdfb..165e647a 100644
+--- a/src/Runtime/SolverControllerSessions.cs
++++ b/src/Runtime/SolverControllerSessions.cs
+@@ -72,8 +72,10 @@ internal sealed class SolverCombatSession
+     public LiveCombatStamp? LatestStamp { get; set; }
+     public SolverResult? ContinuationSource { get; set; }
+     public ReplanDivergenceTracker Divergence { get; } = new();
++    public AdvisoryRouteCursor Advice { get; } = new();
+     public SearchInteractionState? StoppedSearch { get; set; }
+     public bool FullAutoEnabled { get; set; }
++    public int? PendingStaleSearchTurn { get; set; }
+     public bool RouteFrozen { get; set; }
+     public int? RetainedRouteCheckedTurn { get; set; }
+     public long NextRetainedValidityCheckAt { get; set; }
+diff --git a/src/Runtime/WorldlineAnchorTracker.cs b/src/Runtime/WorldlineAnchorTracker.cs
+index 01fe5791..7f1675fd 100644
+--- a/src/Runtime/WorldlineAnchorTracker.cs
++++ b/src/Runtime/WorldlineAnchorTracker.cs
+@@ -589,7 +589,7 @@ internal sealed class WorldlineAnchorTracker(CombatBugReportUploadPolicy uploadP
+     private static (string, int, string) ChoiceIdentity(PlanCardToken card)
+         => (card.CardId, card.UpgradeLevel, card.StateKey);
+ 
+-    private static bool TryReadChoice(NetPlayerChoiceResult result, RecordedChoiceContext context,
++    internal static bool TryReadChoice(NetPlayerChoiceResult result, RecordedChoiceContext context,
+         out IReadOnlyList<PlanCardToken> cards)
+     {
+         cards = [];
+diff --git a/src/Search/CombatPlan.cs b/src/Search/CombatPlan.cs
+index 5d16dc76..8b567869 100644
+--- a/src/Search/CombatPlan.cs
++++ b/src/Search/CombatPlan.cs
+@@ -169,6 +169,9 @@ internal sealed record PlanAction(
+     string CardEnchantmentId = "")
+ {
+     public bool IsExecutable => Kind is PlanActionKind.PlayCard or PlanActionKind.UsePotion;
++    // Run-local validation only. Never serialize transient replay states into saved routes.
++    internal ContinuationStamp? ExpectedAfterAction { get; init; }
++    internal int PotionsConsumed { get; init; }
+     public string ActionTitle => Kind == PlanActionKind.UsePotion ? PotionTitle : CardTitle;
+ 
+     public IReadOnlyList<PlanCardChoice> GetActionChoicesInExecutionOrder()
+@@ -493,19 +496,48 @@ internal sealed class SolverResult
+             return false;
+         }
+ 
+-        int searchedTurns = Math.Max(1, BestNode.Actions
++        continuation = BuildContinuation(cached, currentHp, battleDamage);
++        return true;
++    }
++
++    internal SolverResult AdvanceAdvice(int consumed, ContinuationStamp stamp, int currentHp, BattleDamageSnapshot damage)
++        => BuildContinuation(new CachedContinuation(stamp, StartTurnNumber, 0), currentHp, damage, consumed);
++
++    private SolverResult BuildContinuation(CachedContinuation cached, int currentHp,
++        BattleDamageSnapshot battleDamage, int consumed = 0)
++    {
++        SelectedSearchPlan plan = BestNode;
++        var counts = PotionCountByTurn;
++        var costs = PotionStrategicCostByTurn;
++        var kills = KillsAfterAction;
++        if (consumed > 0)
++        {
++            PlanAction[] remaining = BestNode.Actions.Skip(consumed).ToArray();
++            plan = new SelectedSearchPlan(remaining, remaining.Length, BestNode.Score);
++            kills = KillsAfterAction.Where(pair => pair.Key >= consumed)
++                .ToDictionary(pair => pair.Key - consumed, pair => pair.Value);
++            int used = BestNode.Actions.Take(consumed).Where(action => action.Turn == StartTurnNumber)
++                .Sum(action => action.PotionsConsumed);
++            if (used > 0)
++            {
++                int cost = PotionUses.TakeLast(PotionCount).Take(used).Sum(use => use.StrategicHpCost);
++                counts = new Dictionary<int, int>(counts) { [StartTurnNumber] = counts.GetValueOrDefault(StartTurnNumber) - used };
++                costs = new Dictionary<int, int>(costs) { [StartTurnNumber] = costs.GetValueOrDefault(StartTurnNumber) - cost };
++            }
++        }
++        int searchedTurns = Math.Max(1, plan.Actions
+             .Select(action => action.Turn)
+             .Where(turn => turn >= cached.StartTurnNumber)
+             .DefaultIfEmpty(cached.StartTurnNumber)
+             .Max() - cached.StartTurnNumber + 1);
+         int totalRemainingLoss = Math.Max(0, currentHp - Snapshot.PlayerHp);
+-        int remainingPotionCount = PotionCountByTurn
++        int remainingPotionCount = counts
+             .Where(item => item.Key >= cached.StartTurnNumber)
+             .Sum(item => item.Value);
+-        int remainingExplicitPotionCount = BestNode.Actions.Count(action =>
++        int remainingExplicitPotionCount = plan.Actions.Count(action =>
+             action.Kind == PlanActionKind.UsePotion
+             && action.Turn >= cached.StartTurnNumber);
+-        int remainingPotionCost = PotionStrategicCostByTurn
++        int remainingPotionCost = costs
+             .Where(item => item.Key >= cached.StartTurnNumber)
+             .Sum(item => item.Value);
+         Dictionary<int, int> soldByTurn = SoldHpByTurn.ToDictionary(item => item.Key, item => item.Value);
+@@ -523,7 +555,7 @@ internal sealed class SolverResult
+             ApproximationDetails = Forecast.ApproximationDetails,
+             MonsterAiCountersByRound = Forecast.MonsterAiCountersByRound.Skip(cached.ForecastOffset).ToList(),
+         };
+-        continuation = new SolverResult
++        return new SolverResult
+         {
+             StartTurnNumber = cached.StartTurnNumber,
+             TurnSetupChoices = TurnSetupChoices,
+@@ -531,7 +563,7 @@ internal sealed class SolverResult
+             TranspositionCount = TranspositionCount,
+             TranspositionLimitBypasses = TranspositionLimitBypasses,
+             StandPatCacheCount = StandPatCacheCount,
+-            BestNode = BestNode,
++            BestNode = plan,
+             Snapshot = Snapshot,
+             Forecast = slicedForecast,
+             ExpandedNodes = 0,
+@@ -586,10 +618,10 @@ internal sealed class SolverResult
+             MaxBlockByTurn = MaxBlockByTurn,
+             ActualBlockByTurn = ActualBlockByTurn,
+             EnergyLeftByTurn = EnergyLeftByTurn,
+-            PotionCountByTurn = PotionCountByTurn,
+-            PotionStrategicCostByTurn = PotionStrategicCostByTurn,
+-            PotionUses = PotionUses,
+-            KillsAfterAction = KillsAfterAction,
++            PotionCountByTurn = counts,
++            PotionStrategicCostByTurn = costs,
++            PotionUses = consumed > 0 ? PotionUses.TakeLast(remainingPotionCount).ToArray() : PotionUses,
++            KillsAfterAction = kills,
+             CombatEndedTurn = CombatEndedTurn,
+             DeathTurn = DeathTurn,
+             OnlyDeathRoutesFound = OnlyDeathRoutesFound,
+@@ -604,7 +636,6 @@ internal sealed class SolverResult
+             PreviousProjectedBattleHpLost = PreviousProjectedBattleHpLost,
+             RecalculationStateDifference = RecalculationStateDifference,
+         };
+-        return true;
+     }
+ 
+     public string Format()
+diff --git a/src/Search/SearchPolicySnapshot.cs b/src/Search/SearchPolicySnapshot.cs
+index 212b8306..9756f016 100644
+--- a/src/Search/SearchPolicySnapshot.cs
++++ b/src/Search/SearchPolicySnapshot.cs
+@@ -18,6 +18,7 @@ internal sealed record SearchPolicySnapshot(
+     SearchDiagnosticsSink Diagnostics)
+ {
+     public bool PredictPotionReward { get; init; }
++    internal bool TrackAdvisorySteps { get; init; }
+     public bool Act3BossStrategy { get; init; }
+ 
+     internal static bool IsAct3BossEncounter(int actIndex, string? encounterId)

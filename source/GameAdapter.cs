@@ -302,10 +302,17 @@ public sealed partial class GameAdapter
         var points = Walk(screen).OfType<NMapPoint>().Where(n => n.Point != null).OrderBy(n => n.Point.coord.row).ThenBy(n => n.Point.coord.col).ToArray();
         if (screen.IsTravelEnabled && !screen.IsTraveling)
             foreach (var point in points.Where(p => p.IsEnabled && p.State == MapPointState.Travelable))
-                Add(point, $"前往第 {point.Point.coord.row} 层第 {point.Point.coord.col} 列：{point.Point.PointType}", "travel",
+                Add(point, $"前往 {point.Point.coord.row} 层 {point.Point.coord.col} 列 · {MapRoomName(point.Point.PointType.ToString())}", "travel",
                     MapInfo(point.Point), () => screen.OnMapPointSelectedLocally(point));
         return new { screen.IsTravelEnabled, screen.IsTraveling, map = points.Select(n => MapInfo(n.Point)).ToArray() };
     }
+
+    private static string MapRoomName(string type) => type switch
+    {
+        "Monster" => "战斗", "Elite" => "精英", "Boss" => "首领", "Unknown" => "问号",
+        "RestSite" => "休息点", "Shop" => "商店", "Treasure" => "宝箱", "Ancient" => "先古",
+        _ => type
+    };
 
     // Event buttons expose a relic directly or describe the exchange in public hover tips.
     // Keep costs separate from rewards. Never inspect the event's RNG, state or callback.

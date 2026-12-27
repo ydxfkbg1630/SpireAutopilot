@@ -85,7 +85,8 @@ public sealed partial class GameAdapter
             merchantTarget = AdviceMarker.Attach(screen, () => merchant, true);
             control = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(choice.slot);
         }
-        if (recommendation.Kind.StartsWith("discard_potion_", StringComparison.Ordinal)
+        if ((recommendation.Kind.StartsWith("discard_potion_", StringComparison.Ordinal)
+            || recommendation.Kind.StartsWith("replace_potion_", StringComparison.Ordinal))
             && int.TryParse(recommendation.Kind.AsSpan("discard_potion_".Length), out var index))
             control = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(index);
         if (control != null) choiceMarker = AdviceMarker.Attach(screen, () => control);

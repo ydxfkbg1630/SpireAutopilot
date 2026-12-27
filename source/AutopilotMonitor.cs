@@ -35,7 +35,7 @@ public partial class AutopilotMonitor : Control
         initialized = true;
         Name = "AutopilotDecisionMonitor";
         Theme = AutopilotTheme.Create();
-        Position = new(18, 180);
+        Position = homePosition;
         MouseFilter = MouseFilterEnum.Ignore;
         pet = new DshPetBubble { Name = "DshPetBubble" };
         AddChild(pet);
@@ -45,17 +45,23 @@ public partial class AutopilotMonitor : Control
         portrait.MouseDefaultCursorShape = CursorShape.PointingHand;
         portrait.TooltipText = "点击打开菜单 · 拖动调整位置";
         portrait.GuiInput += PortraitInput;
+        portrait.MouseEntered += () => pet.Highlight(true);
+        portrait.MouseExited += () => pet.Highlight(dragging || popup.Visible);
         pet.MinimumSizeChanged += QueueFit;
         pet.LayoutChanged += QueueFit;
         popup = new PanelContainer { Name = "PetMenu", Visible = false, MouseFilter = MouseFilterEnum.Stop };
-        popup.AddThemeStyleboxOverride("panel", AutopilotTheme.Panel(10));
+        popup.AddThemeStyleboxOverride("panel", AutopilotTheme.MenuSurface(14));
+        popup.VisibilityChanged += () => { pet.Highlight(popup.Visible); QueueFit(); };
         AddChild(popup);
-        var column = Stack(7);
+        var column = Stack(10);
         popup.AddChild(column);
-        var actions = new HFlowContainer();
+        var actions = new GridContainer { Columns = 3 };
+        actions.AddThemeConstantOverride("h_separation", 7);
+        actions.AddThemeConstantOverride("v_separation", 6);
         column.AddChild(actions);
         modeButton = SmallButton("切到顾问", () => { CloseMenu(); ModeRequested?.Invoke(!advisor); });
         modeButton.Name = "SwitchMode";
+        modeButton.AddThemeColorOverride("font_color", AutopilotTheme.Model);
         actions.AddChild(modeButton);
         runButton = SmallButton("开始", () => { CloseMenu(); RunRequested?.Invoke(); });
         runButton.Name = "ToggleRun";
@@ -66,14 +72,21 @@ public partial class AutopilotMonitor : Control
         actions.AddChild(SmallButton("对话", () => { CloseMenu(); ChatRequested?.Invoke(); }));
         actions.AddChild(SmallButton("设置", () => { CloseMenu(); SettingsRequested?.Invoke(); }));
         actions.AddChild(SmallButton("公告", () => { CloseMenu(); SupportRequested?.Invoke(); }));
+        column.AddChild(AutopilotTheme.Divider());
         var heading = new HBoxContainer();
+        heading.AddThemeConstantOverride("separation", 6);
         column.AddChild(heading);
-        listTitle = TextLabel("最近建议", 14, AutopilotTheme.Model);
+        listTitle = TextLabel("最近建议", 17, AutopilotTheme.Paper);
+        listTitle.AddThemeFontOverride("font", AutopilotTheme.BoldFont);
         listTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         heading.AddChild(listTitle);
         journalButton = SmallButton("本局记录", ToggleJournal);
         heading.AddChild(journalButton);
-        heading.AddChild(SmallButton("收起", CloseMenu));
+        var collapse = SmallButton("收起", CloseMenu);
+        AutopilotTheme.GhostButton(collapse);
+        collapse.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+        journalButton.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
+        heading.AddChild(collapse);
         scroll = new ScrollContainer
         {
             Name = "MonitorScroll",
@@ -189,6 +202,7 @@ public partial class AutopilotMonitor : Control
         details = action;
         reason = summary;
         if (!paused) motion = "result";
+        if (popup.Visible && !browsing) RenderRows(false);
         PaintBubble();
     }
 
@@ -197,16 +211,32 @@ public partial class AutopilotMonitor : Control
     private void PaintBubble()
     {
         string mode = advisor ? "顾问" : "全自动";
-        var heading = phase.StartsWith(mode, StringComparison.Ordinal) ? phase : mode + " · " + phase;
-        pet.Render(motion, heading.Trim(), details.Trim(), showReasons ? reason.Trim() : "", metrics.Trim());
+        string stage = phase.Trim();
+        string heading = stage is "等你操作" or "顾问模式 · 等你操作" or "待命" or "" ? mode :
+            stage.StartsWith(mode, StringComparison.Ordinal) ? stage : mode + " · " + stage;
+        string action = details.Trim();
+        string explanation = showReasons ? Explanation(reason) : "";
+        string extra = metrics.Trim();
+        if (extra == stage || extra == action || extra == "等你操作") extra = "";
+        pet.Render(motion, heading, action, explanation, extra);
     }
+
+    private static string Explanation(string text)
+    {
+        const string prefix = "API 解读 · ";
+        text = text.Trim();
+        return text.StartsWith(prefix, StringComparison.Ordinal) ? text[prefix.Length..].TrimStart() : text;
+    }
+
+    private static bool IsSuggestion(DecisionEntry entry) =>
+        entry.Source == "模型" || entry.Source == "SpireAdvisor" && entry.Scene != "战斗";
 
     public void SetPaused(string message, bool cancelled)
     {
         currentKey = null;
         paused = true;
         motion = "paused";
-        var last = entries.LastOrDefault(e => e.Source == "模型");
+        var last = entries.LastOrDefault(IsSuggestion);
         SetPhase(cancelled && last is not null ? "本次决策已取消 · 上一条建议" : cancelled ? "本次决策已取消" : "领航已暂停");
         if (last != null) SetModelChoice(last.Action, last.Reason);
         else SetCurrentDetails("");
@@ -217,6 +247,7 @@ public partial class AutopilotMonitor : Control
     {
         details = text;
         reason = "";
+        if (popup.Visible && !browsing) RenderRows(false);
         PaintBubble();
     }
 
@@ -232,9 +263,10 @@ public partial class AutopilotMonitor : Control
         currentKey = null;
         motion = view.Mode == "search" ? "solving" : "idle";
         phase = view.Phase;
-        string action = string.Join("\n", new[] { view.CurrentAction, view.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        details = action.Length > 0 ? action : view.Mode == "search" ? "正在比较出牌路线。" : executing ? "正在执行当前路线。" : "等待下一步开始。";
-        reason = "";
+        string action = view.CurrentAction?.Trim() ?? "";
+        string detail = view.Detail?.Trim() ?? "";
+        details = action.Length > 0 ? action : detail;
+        reason = action.Length > 0 && detail != action ? detail : "";
         var values = new List<string>();
         if (view.Mode == "search")
         {
@@ -266,7 +298,11 @@ public partial class AutopilotMonitor : Control
     {
         if (!popup.Visible) return;
         var latest = entries.Reverse();
-        var visibleEntries = (browsing ? latest.Skip(page * PageSize).Take(PageSize) : latest.Where(e => e.Source == "模型").Take(recentCount)).ToList();
+        var visibleEntries = (browsing ? latest.Skip(page * PageSize).Take(PageSize) : latest.Where(IsSuggestion).Take(recentCount)).ToList();
+        // The bubble is still on screen while the menu is open.
+        if (!browsing && visibleEntries.FirstOrDefault() is { } first && first.Action.Trim() == details.Trim() &&
+            (!showReasons || Explanation(first.Reason) == Explanation(reason)))
+            visibleEntries.RemoveAt(0);
         journalButton.Text = browsing ? "最近建议" : "本局记录";
         listTitle.Text = browsing ? $"本局记录  ·  {entries.Count} 条" : "最近建议";
         pager.Visible = browsing && PageCount > 1;
@@ -279,23 +315,24 @@ public partial class AutopilotMonitor : Control
         foreach (var child in rows.GetChildren()) { rows.RemoveChild(child); child.QueueFree(); }
         foreach (var entry in visibleEntries)
         {
-            var card = new PanelContainer { MouseFilter = MouseFilterEnum.Ignore };
-            card.AddThemeStyleboxOverride("panel", AutopilotTheme.DecisionCard(entry.Source == "模型" ? AutopilotTheme.Model : AutopilotTheme.Gold));
-            rows.AddChild(card);
-            var body = Stack(2);
-            card.AddChild(body);
+            if (rows.GetChildCount() > 0) rows.AddChild(AutopilotTheme.Divider());
+            var body = Stack(4);
+            rows.AddChild(body);
             string location = entry.Floor > 0 ? $"第 {entry.Floor} 层  ·  {entry.Scene}" : entry.Scene;
-            body.AddChild(Wrapped(browsing ? location + "  ·  " + entry.Source : location, 13, AutopilotTheme.Muted));
-            body.AddChild(Wrapped(entry.Action, 17, AutopilotTheme.Paper));
+            body.AddChild(Wrapped(browsing ? location + "  ·  " + entry.Source : location, 15,
+                AutopilotTheme.Muted));
+            var action = Wrapped(entry.Action, 19, AutopilotTheme.Paper);
+            action.AddThemeFontOverride("font", AutopilotTheme.BoldFont);
+            body.AddChild(action);
             if (showReasons && !string.IsNullOrWhiteSpace(entry.Reason))
             {
-                body.AddChild(Wrapped(entry.Reason, 15, AutopilotTheme.Soft));
+                body.AddChild(Wrapped(browsing ? entry.Reason : Explanation(entry.Reason), 17, AutopilotTheme.Soft));
             }
             if (browsing && !string.IsNullOrWhiteSpace(entry.Outcome))
                 body.AddChild(Wrapped(entry.Outcome, 14, AutopilotTheme.Model));
         }
-        if (visibleEntries.Count == 0)
-            rows.AddChild(Wrapped("本局的第一条建议会显示在这里。", 15, AutopilotTheme.Muted));
+        scroll.Visible = visibleEntries.Count > 0;
+        listTitle.Visible = browsing || visibleEntries.Count > 0;
         QueueFit();
     }
 
@@ -307,6 +344,52 @@ public partial class AutopilotMonitor : Control
     }
 
     private bool fitQueued;
+    private Vector2 homePosition = new(20, 170);
+    private IReadOnlyList<Rect2>? routeAreas;
+    private enum MapDock { Home, LowerRight, UpperRight, UpperLeft, LowerLeft }
+    private MapDock mapDock;
+    internal void SetRouteObstacles(IReadOnlyList<Rect2>? areas)
+    {
+        if (ReferenceEquals(routeAreas, areas)) return;
+        routeAreas = areas;
+        if (areas == null) mapDock = MapDock.Home;
+        QueueFit();
+    }
+
+    private Vector2 MapPosition(Vector2 viewport)
+    {
+        var home = ClampPosition(homePosition);
+        if (routeAreas == null) return home;
+        // Reserve room for the explanation before it arrives. Keep the portrait at the same
+        // anchor when short and long messages alternate or the player scrolls the map.
+        var space = new Vector2(Mathf.Max(Size.X, portrait.Size.X + DshPetBubble.Gap + DshPetBubble.FullWidth(viewport.X)),
+            Mathf.Max(Size.Y, Mathf.Min(viewport.Y * .225f, 247)));
+        float right = viewport.X - space.X - 22;
+        float bottom = viewport.Y * .887f - space.Y;
+        Vector2 At(MapDock dock) => dock switch
+        {
+            MapDock.LowerRight => ClampPosition(new Vector2(right, bottom).Round()),
+            MapDock.UpperRight => ClampPosition(new Vector2(right, viewport.Y * .085f).Round()),
+            MapDock.UpperLeft => ClampPosition(new Vector2(20, viewport.Y * .145f).Round()),
+            MapDock.LowerLeft => ClampPosition(new Vector2(20, bottom).Round()),
+            _ => home
+        };
+        bool Clear(MapDock dock)
+        {
+            var bounds = new Rect2(At(dock), dock == MapDock.Home ? Size : space);
+            for (int i = 0; i < routeAreas.Count; i++)
+                if (bounds.Intersects(routeAreas[i])) return false;
+            return true;
+        }
+        if (!Clear(mapDock))
+            mapDock = Clear(MapDock.Home) ? MapDock.Home :
+                Clear(MapDock.LowerRight) ? MapDock.LowerRight :
+                Clear(MapDock.UpperRight) ? MapDock.UpperRight :
+                Clear(MapDock.UpperLeft) ? MapDock.UpperLeft :
+                Clear(MapDock.LowerLeft) ? MapDock.LowerLeft : MapDock.Home;
+        return At(mapDock);
+    }
+
     private void QueueFit()
     {
         if (fitQueued || !IsInsideTree()) return;
@@ -318,30 +401,23 @@ public partial class AutopilotMonitor : Control
     {
         if (!IsInsideTree()) return;
         Vector2 viewport = GetViewportRect().Size;
-#if SPIRE_AUTOPILOT_ANDROID
-        float speech = Mathf.Clamp(viewport.X * .28f, 364, 478);
-#else
-        float speech = Mathf.Clamp(viewport.X * .265f, 338, 422);
-#endif
-        float width = Mathf.Min(speech + portrait.CustomMinimumSize.X + 9, viewport.X - 16);
-        pet.FitSpeech(viewport.Y);
+        float side = portrait.CustomMinimumSize.X + DshPetBubble.Gap;
+        float width = Mathf.Min(pet.PreferredWidth(viewport.X) + side, viewport.X - 16);
+        pet.FitSpeech(viewport.Y, width - side);
         pet.Size = new Vector2(width, pet.GetCombinedMinimumSize().Y);
         Size = pet.Size;
-        Position = ClampPosition(Position);
+        Position = dragging || popup.Visible ? ClampPosition(Position) : MapPosition(viewport);
         if (!popup.Visible) return;
         float freeBelow = viewport.Y - Position.Y - Size.Y - 14;
         float freeAbove = Position.Y - 14;
         float room = Mathf.Max(freeBelow, freeAbove);
-        float chrome = Mathf.Max(100, popup.GetCombinedMinimumSize().Y - scroll.CustomMinimumSize.Y);
+        float chrome = Mathf.Max(100, popup.GetCombinedMinimumSize().Y - (scroll.Visible ? scroll.CustomMinimumSize.Y : 0));
         float limit = Mathf.Clamp(room - chrome, 72, browsing ? 435 : 266);
-        scroll.CustomMinimumSize = new(0, Mathf.Clamp(rows.GetCombinedMinimumSize().Y, 28, limit));
-#if SPIRE_AUTOPILOT_ANDROID
-        popup.Size = new(Mathf.Min(browsing ? 580 : 504, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
-#else
-        popup.Size = new(Mathf.Min(browsing ? 510 : 420, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
-#endif
+        scroll.CustomMinimumSize = new(0, scroll.Visible ? Mathf.Clamp(rows.GetCombinedMinimumSize().Y, 28, limit) : 0);
+        float targetWidth = Mathf.Max(browsing ? 580 : 504, pet.Size.X - portrait.Size.X - DshPetBubble.Gap);
+        popup.Size = new(Mathf.Min(targetWidth, viewport.X - 16), popup.GetCombinedMinimumSize().Y);
         float top = freeBelow >= popup.Size.Y || freeBelow >= freeAbove ? Position.Y + Size.Y + 6 : Position.Y - popup.Size.Y - 6;
-        popup.Position = new Vector2(Mathf.Clamp(Position.X, 8, Math.Max(8, viewport.X - popup.Size.X - 8)),
+        popup.Position = new Vector2(Mathf.Clamp(Position.X + Size.X - popup.Size.X, 8, Math.Max(8, viewport.X - popup.Size.X - 8)),
             Mathf.Clamp(top, 8, Math.Max(8, viewport.Y - popup.Size.Y - 8))) - Position;
     }
 
@@ -386,12 +462,15 @@ public partial class AutopilotMonitor : Control
             if (moved)
             {
                 CloseMenu();
-                Position = ClampPosition(motionEvent.Position - dragOffset);
+                mapDock = MapDock.Home;
+                homePosition = Position = ClampPosition(motionEvent.Position - dragOffset);
             }
         }
         else if (e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false } release)
         {
             dragging = false;
+            pet.Highlight(portrait.GetGlobalRect().HasPoint(release.Position));
+            if (moved && routeAreas != null) QueueFit();
             if (!moved && portrait.GetGlobalRect().HasPoint(release.Position)) ToggleMenu();
         }
         else return;
@@ -472,12 +551,9 @@ public partial class AutopilotMonitor : Control
     private static Button SmallButton(string title, Action action)
     {
         var button = new Button { Text = title, MouseDefaultCursorShape = CursorShape.PointingHand, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-#if SPIRE_AUTOPILOT_ANDROID
-        button.CustomMinimumSize = new Vector2(140, 54);
+        AutopilotTheme.GhostButton(button, AutopilotTheme.Model);
+        button.CustomMinimumSize = new(140, 54);
         button.AddThemeFontSizeOverride("font_size", 20);
-#else
-        button.AddThemeFontSizeOverride("font_size", 15);
-#endif
         button.Pressed += action;
         return button;
     }

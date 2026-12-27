@@ -70,13 +70,8 @@ internal static class CoopCombatPolicy
 
     private static ApiCombatOption? PickChoice(ApiCombatFrame frame)
     {
-        var confirm = frame.Options.FirstOrDefault(o => o.Legal.Kind == "confirm");
-        if (frame.Selected >= frame.MinSelect && confirm != null) return confirm;
-        bool hand = frame.ChoiceKey!.StartsWith("hand:", StringComparison.Ordinal);
-        var pick = frame.Options.Where(o => !o.Selected && o.Legal.Kind is "select_card" or "select_bundle")
-            .OrderByDescending(o => o.CardType is "Status" or "Curse" ? (hand ? 2 : -1) :
-                o.Hint?.Card?.IsUpgraded == true ? (hand ? -1 : 1) : 0)
-            .FirstOrDefault();
-        return pick ?? confirm ?? frame.Options.FirstOrDefault(o => o.Legal.Kind == "alternative");
+        if (GameAdapter.RecommendForcedChoice(frame) is { } choice) return choice.Option;
+        // Bundles have no individual CardModel. Leave incomplete card prompts to the next capture.
+        return frame.Options.FirstOrDefault(o => !o.Selected && o.Legal.Kind == "select_bundle");
     }
 }

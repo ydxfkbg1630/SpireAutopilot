@@ -38,6 +38,7 @@ internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? Choi
     // A frame is captured anew on the game thread. Discard estimates with it.
     internal readonly Dictionary<Creature, int> IncomingByTarget = new();
     internal string? PromptKey { get; init; }
+    internal IReadOnlyCollection<CardModel> SelectedCards { get; init; } = [];
     internal int ChoiceStamp()
     {
         var hash = new HashCode();
@@ -214,7 +215,16 @@ public sealed partial class GameAdapter
 
     // The grid reuses holders while scrolling. A combat choice must follow the filtered card
     // instance for the lifetime of this prompt, including cards without a visible holder.
-    private readonly ConditionalWeakTable<object, Dictionary<CardModel, string>> pileActionIds = new();
+    private readonly ConditionalWeakTable<object, Dictionary<CardModel, string>> selectionActionIds = new();
+
+    private string SelectionActionId(object completion, CardModel card)
+    {
+        // The plan grammar uses numeric suffixes. Keep the same ID for a particular
+        // card when its holder is recycled, and allocate a fresh ID on the next prompt.
+        var ids = selectionActionIds.GetValue(completion, static _ => new(ReferenceEqualityComparer.Instance));
+        if (!ids.TryGetValue(card, out var id)) ids[card] = id = "select_card:" + ++nextApiCombatId;
+        return id;
+    }
 
     private ApiCombatFrame? CaptureCombatPile(CombatState combat, int turn, NCombatPileCardSelectScreen screen,
         object completion, string? waitingKey, bool choiceOnly)
@@ -234,14 +244,11 @@ public sealed partial class GameAdapter
         var cards = grid.SortedCards;
         var selected = Items(Member(screen, "_selectedCards")).OfType<CardModel>().ToHashSet();
         int min = Math.Min(prefs.MinSelect, cards.Count), max = Math.Min(prefs.MaxSelect, cards.Count);
-        var ids = pileActionIds.GetValue(completion, static _ => new(ReferenceEqualityComparer.Instance));
         var options = new List<ApiCombatOption>(cards.Count + 1);
         foreach (var card in cards)
         {
             bool chosen = selected.Contains(card);
-            // The API plan grammar accepts select_card:<number>. Allocate once per prompt,
-            // so consecutive draws of the same card cannot consume one another's actions.
-            if (!ids.TryGetValue(card, out var id)) ids[card] = id = "select_card:" + ++nextApiCombatId;
+            string id = SelectionActionId(completion, card);
             var details = new ShopCardChoice(choiceOnly ? card.Id.Entry : ApiCombatCard(card, card.Pile?.Type ?? PileType.Draw), chosen, ShopObjectKey(card));
             options.Add(new(new(id, (chosen ? "取消选择：" : "选择卡牌：") + card.Title, "select_card", details),
                 ApiCombatId(card), card.Type.ToString(), Selected: chosen) { Hint = new(null, card) });
@@ -266,7 +273,7 @@ public sealed partial class GameAdapter
             selectionScreen = screen.GetType().Name, selectionInstance = screen.GetInstanceId(), selectionSession = session,
             prompt = Text(prefs.Prompt), minSelect = min, maxSelect = max, manualConfirmation = prefs.RequireManualConfirmation,
             selected = selected.Select(c => ApiCombatCard(c, c.Pile?.Type ?? PileType.Draw)).ToArray()
-        }, selected.Count, min, max, options) { PromptKey = prefs.Prompt?.LocEntryKey };
+        }, selected.Count, min, max, options) { PromptKey = prefs.Prompt?.LocEntryKey, SelectedCards = selected };
     }
 
     private ApiCombatFrame? CaptureApiCombatGrid(CombatState combat, int turn, Node screen, string? waitingKey, bool choiceOnly)
@@ -309,7 +316,7 @@ public sealed partial class GameAdapter
         object? prefs = Member(screen, "_prefs");
         int min = Member(prefs, "MinSelect") as int? ?? (Member(screen, "_canSkip") is true ? 0 : 1);
         return new(combat, turn, key, details, selected.Length, min, Member(prefs, "MaxSelect") as int? ?? 1, options)
-        { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey };
+        { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey, SelectedCards = selected };
     }
 
     private ApiCombatFrame? CaptureApiCombatHand(CombatState combat, int turn, NPlayerHand hand, GameAction? source, string? waitingKey, bool choiceOnly)
@@ -318,11 +325,13 @@ public sealed partial class GameAdapter
         if (completion == null || Member(completion, "Task") is Task { IsCompleted: true } || hand.PeekButton?.IsPeeking == true
             || NOverlayStack.Instance?.ScreenCount > 0)
             return null;
-        string key = "hand:" + RuntimeHelpers.GetHashCode(completion);
+        string key = "hand:" + ShopObjectKey(completion);
         if (key == waitingKey) return null;
         object? prefs = Member(hand, "_prefs");
         var selectionFilter = Member(hand, "_currentSelectionFilter") as Func<CardModel, bool>;
         var selected = Items(Member(hand, "_selectedCards")).OfType<CardModel>().ToArray();
+        int min = Member(prefs, "MinSelect") as int? ?? 1;
+        int max = Member(prefs, "MaxSelect") as int? ?? 1;
         var options = new List<ApiCombatOption>();
         var liveHand = LocalCombatPlayer(combat)?.PlayerCombatState?.Hand;
         if (liveHand == null) return null;
@@ -330,18 +339,25 @@ public sealed partial class GameAdapter
             !(NOverlayStack.Instance?.ScreenCount > 0) && ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")) &&
             Member(completion, "Task") is Task { IsCompleted: false } &&
             Items(Member(hand, "_selectedCards")).OfType<CardModel>().SequenceEqual(selected);
-        foreach (var holder in hand.ActiveHolders.Where(LiveVisible))
+        // Replay occurrences refer to pile order. The UI can sort, recycle or briefly hide
+        // holders during drawing. Bind every eligible card before exposing any of them.
+        var holders = hand.ActiveHolders.Where(LiveVisible).ToArray();
+        foreach (var card in liveHand.Cards)
         {
-            if (holder.CardModel is not { } card || !holder.Hitbox.IsEnabled || Member(holder, "_isClickable") is false
-                || !liveHand.Cards.Contains(card) || selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
-            string id = "select_card:" + holder.GetInstanceId();
+            if (selected.Length >= max) break;
+            if (selected.Contains(card) || selectionFilter?.Invoke(card) == false) continue;
+            var holder = Array.Find(holders, h => ReferenceEquals(h.CardModel, card)
+                && h.Hitbox.IsEnabled && Member(h, "_isClickable") is not false);
+            if (holder == null) return null;
+            string id = SelectionActionId(completion, card);
             object details = choiceOnly ? new ShopCardChoice(card.Id.Entry, false, ShopObjectKey(card)) : new { card = ApiCombatCard(card, PileType.Hand) };
             options.Add(new(new(id, "选择「" + card.Title + "」", "select_card", details),
                 ApiCombatId(card), card.Type.ToString()) { Hint = new(null, card) });
             apiCombatDispatch.Add(id, () =>
             {
-                if (!IsCurrent() || !LiveVisible(holder) || holder.CardNode == null || holder.CardModel != card ||
-                    !holder.Hitbox.IsEnabled || !liveHand.Cards.Contains(card) || selectionFilter?.Invoke(card) == false)
+                if (!IsCurrent() || !LiveVisible(holder) || holder.CardNode == null || !ReferenceEquals(holder.CardModel, card) ||
+                    !holder.Hitbox.IsEnabled || Member(holder, "_isClickable") is false ||
+                    !liveHand.Cards.Contains(card) || selectionFilter?.Invoke(card) == false)
                     throw new InvalidOperationException("等待手牌选择就绪。");
                 holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 if (ReferenceEquals(completion, Member(hand, "_selectionCompletionSource")) &&
@@ -360,8 +376,6 @@ public sealed partial class GameAdapter
             });
         }
         if (options.Count == 0) return null;
-        int min = Member(prefs, "MinSelect") as int? ?? 1;
-        int max = Member(prefs, "MaxSelect") as int? ?? 1;
         return new(combat, turn, key, choiceOnly ? null : new
         {
             screen = "HandCardSelect", source = source?.GetType().Name,
@@ -369,7 +383,7 @@ public sealed partial class GameAdapter
                 ? ApiCombatCard(played, PileType.Play) : null,
             mode = hand.CurrentMode.ToString(), prompt = Text(Member(prefs, "Prompt")), minSelect = min, maxSelect = max,
             selected = selected.Select(card => ApiCombatCard(card, PileType.Hand)).ToArray()
-        }, selected.Length, min, max, options) { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey };
+        }, selected.Length, min, max, options) { PromptKey = (prefs as CardSelectorPrefs?)?.Prompt?.LocEntryKey, SelectedCards = selected };
     }
 
     private string ApiCombatId(CardModel card) => apiCombatCardIds.GetValue(card, _ => "c" + ++nextApiCombatId);
