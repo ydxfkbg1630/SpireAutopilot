@@ -7,6 +7,8 @@ using System.Text.Json.Serialization;
 
 namespace SpireAutopilot;
 
+public enum NavigationEngine { Api, AdvisorExplained, AdvisorEconomy, AdvisorOnly }
+
 public sealed class AutopilotConfig
 {
     public string BaseUrl { get; set; } = "https://api.openai.com/v1";
@@ -15,6 +17,20 @@ public sealed class AutopilotConfig
     public string ApiMode { get; set; } = "Responses";
     public bool UseClaudeCode { get; set; }
     public bool LocalBattleOnly { get; set; }
+    private NavigationEngine navigation;
+    public NavigationEngine Navigation
+    {
+        get => navigation;
+#if SPIRE_AUTOPILOT_WORKSHOP
+        set => navigation = NavigationEngine.Api;
+#else
+        set => navigation = Enum.IsDefined(value) ? value : NavigationEngine.Api;
+#endif
+    }
+    internal bool LocalNavigation => Navigation != NavigationEngine.Api && !LocalBattleOnly;
+    internal bool AllowsNavigationApi => !LocalBattleOnly && Navigation != NavigationEngine.AdvisorOnly;
+    internal bool HasModelAccess => !LocalBattleOnly && !string.IsNullOrWhiteSpace(Model) &&
+        Uri.TryCreate(BaseUrl, UriKind.Absolute, out var endpoint) && (endpoint.IsLoopback || UseClaudeCode || !string.IsNullOrWhiteSpace(ApiKey));
     public bool PersistentSession { get; set; } = true;
     public bool DeepSeekEconomy { get; set; } = true;
     public int SessionMaxTurns { get; set; } = 12;
@@ -107,7 +123,6 @@ public sealed class AutopilotConfig
     public bool ShowForecast { get; set; } = true;
     public bool UseStrategyGuide { get; set; } = true;
     public bool SearchStrategy { get; set; } = true;
-    public bool UseAdvisorStrategy { get; set; } = true;
     public bool MischiefMode { get; set; }
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
@@ -197,7 +212,11 @@ public sealed class AutopilotConfig
         var protectedKey = root["ApiKeyProtected"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(protectedKey))
         {
+#if SPIRE_AUTOPILOT_MACOS
+            try { config.ApiKey = MacKeychain.Unprotect(protectedKey); }
+#else
             try { config.ApiKey = WindowsSecret.Unprotect(protectedKey); }
+#endif
             catch (Exception ex) when (ex is CryptographicException or FormatException or PlatformNotSupportedException)
             {
                 config.unreadableCredential = protectedKey;
@@ -214,7 +233,11 @@ public sealed class AutopilotConfig
     {
         var root = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
         if (ApiKey.Length == 0) root["ApiKeyProtected"] = unreadableCredential ?? "";
+#if SPIRE_AUTOPILOT_MACOS
+        else root["ApiKeyProtected"] = MacKeychain.Protect(ApiKey);
+#else
         else root["ApiKeyProtected"] = WindowsSecret.Protect(ApiKey);
+#endif
         Write(path, root);
         if (ApiKey.Length > 0) { unreadableCredential = null; CredentialNotice = null; }
         sourcePath = path;
@@ -252,9 +275,10 @@ public sealed class AutopilotConfig
     }
 }
 
-// DPAPI binds the encrypted credential to the current Windows user. Keys never enter JSON in plain text.
 public enum CombatMethod { CombatSolver, ApiModel, SpireAdvisor }
 
+#if !SPIRE_AUTOPILOT_MACOS
+// DPAPI binds the encrypted credential to the current Windows user.
 internal static class WindowsSecret
 {
     [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Length; public IntPtr Data; }
@@ -303,3 +327,4 @@ internal static class WindowsSecret
         }
     }
 }
+#endif

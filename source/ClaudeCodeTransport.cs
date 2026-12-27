@@ -41,14 +41,28 @@ internal static class ClaudeCodeTransport
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpireAutopilot", "ClaudeCode");
         string workdir = Path.Combine(root, "work");
         Directory.CreateDirectory(workdir);
+#if SPIRE_AUTOPILOT_MACOS
+        const string command = "claude";
+        const string installMessage = "请安装 macOS 版 Claude Code，再测试此连接。";
+        string[] locations = [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+            "/opt/homebrew/bin", "/usr/local/bin"];
+        string executable = locations.Select(directory => Path.Combine(directory, command)).FirstOrDefault(File.Exists) ?? command;
+#else
+        const string installMessage = "请安装 Windows 版 Claude Code，再测试此连接。";
         var officialInstall = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
+        string executable = File.Exists(officialInstall) ? officialInstall : "claude.exe";
+#endif
         var start = new ProcessStartInfo
         {
-            FileName = File.Exists(officialInstall) ? officialInstall : "claude.exe",
+            FileName = executable,
             WorkingDirectory = workdir, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8,
         };
+#if SPIRE_AUTOPILOT_MACOS
+        start.Environment["PATH"] = string.Join(Path.PathSeparator, locations) + Path.PathSeparator +
+            (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin");
+#endif
         foreach (var argument in new[] { "-p", "--bare", "--model", config.Model, "--output-format", "json", "--strict-mcp-config",
                      "--tools", "", "--disallowedTools", "*", "--system-prompt", system, "--no-session-persistence" })
             start.ArgumentList.Add(argument);
@@ -72,7 +86,7 @@ internal static class ClaudeCodeTransport
 
         using var process = new Process { StartInfo = start };
         try { process.Start(); }
-        catch (Win32Exception) { throw new ProviderConfigurationException("请安装 Windows 版 Claude Code，再测试此连接。"); }
+        catch (Win32Exception) { throw new ProviderConfigurationException(installMessage); }
         // Drain both pipes while sending input. Output is limited and never printed to game logs.
         var result = ReadBoundedAsync(process.StandardOutput, ct);
         var stderr = ReadBoundedAsync(process.StandardError, ct);

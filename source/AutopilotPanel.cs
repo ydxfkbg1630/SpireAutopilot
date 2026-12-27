@@ -8,7 +8,6 @@ public partial class AutopilotPanel : CanvasLayer
     private CheckBox forecastBox=null!;
     private CheckBox autoNextRun = null!, showDeck = null!;
     private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
-    private CheckBox? advisorBox = null;
     private PanelContainer body=null!;
     private Label status=null!,usageDetails=null!;
     private Button toggle=null!;
@@ -173,7 +172,7 @@ public partial class AutopilotPanel : CanvasLayer
         model=Field(models,"模型名称",config.Model,"服务提供方的模型 ID");models.AddChild(new Label{Text="模型思考模式"});thinking=new OptionButton();thinking.AddItem("跟随服务默认");thinking.AddItem("启用思考");thinking.AddItem("快速决策");thinking.Select(config.ThinkingEnabled is null?0:config.ThinkingEnabled.Value?1:2);models.AddChild(thinking);
         deepSeekEconomy = Check(models, "DeepSeek 官方接口省费模式", config.DeepSeekEconomy);
         deepSeekEconomy.TooltipText = "启用思考时，局外使用轻量思考，计划纠错与 API 战斗使用深度思考。选择快速决策后，全部场景关闭思考。";
-        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,"API Key · Windows 账户加密保存",config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};
+        connectionToggle=new Button{Text="展开连接设置"};models.AddChild(connectionToggle);connection=new VBoxContainer();models.AddChild(connection);url=Field(connection,"接口地址",config.BaseUrl,"https://api.openai.com/v1");key=Field(connection,(OperatingSystem.IsMacOS() ? "API Key · macOS 钥匙串加密保存" : "API Key · Windows 账户加密保存"),config.ApiKey,"sk-…");key.Secret=true;connection.AddChild(new Label{Text="协议"});mode=new OptionButton();mode.AddItem("Responses");mode.AddItem("Chat Completions");mode.Select(config.ApiMode=="Responses"?0:1);connection.AddChild(mode);claudeCode=Check(connection,"通过本机 Claude Code 连接",config.UseClaudeCode);connection.Hide();connectionToggle.Pressed+=()=>{connection.Visible=!connection.Visible;connectionToggle.Text=connection.Visible?"收起连接设置":"展开连接设置";};
         testButton = new Button { Text = "测试连接与兼容性", TooltipText = "用模拟路线检测指令、JSON 和多步决策。RapidAPI 的 Flash 线路遇到上游 502 时会额外测试备选线路，点击采用后可保存。按服务商规则计费。" };
         testButton.Pressed += async () => await test();
         models.AddChild(testButton);
@@ -205,15 +204,14 @@ public partial class AutopilotPanel : CanvasLayer
 
         models.AddChild(new HSeparator());models.AddChild(new Label{Text="经验总结"});reflectAfterRun=Check(models,"每局更新经验总结",config.ReflectAfterRun);useRunExperience=Check(models,"决策时参考经验",config.UseRunExperience);models.AddChild(Wrap("每局结束后在后台更新同一份经验总结，记录路线、事件、商店、奖励和构筑。"));var experienceFolder=new Button{Text="打开经验目录"};experienceFolder.Pressed+=()=>{try{string folder=System.IO.Path.Combine(OS.GetUserDataDir(),"spire_autopilot_run_experience");System.IO.Directory.CreateDirectory(folder);var result=OS.ShellOpen(folder);if(result!=Error.Ok)SetStatus("打开经验目录："+result,false);}catch(Exception ex){SetStatus("经验目录："+ex.Message,false);}};models.AddChild(experienceFolder);
         var guides = Page("策略");
+        BuildNavigationSettings(guides, config);
         forecastBox = Check(guides,"大肥鱼显示当前胜率预测",config.ShowForecast);
-        guides.AddChild(Wrap("使用 SpireAdvisor 本地预测整局通关率。战斗选择 SpireAdvisor、局外开启“参考 SpireAdvisor 的局外建议”时，随对应决策刷新。"));
+        guides.AddChild(Wrap("SpireAdvisor 每次作出战斗或局外选择时，会同步刷新预测。"));
         guideBox = Check(guides,"参考高进阶构筑与路线统计",config.UseStrategyGuide);
         guides.AddChild(Wrap("Spire Codex 单人 A10 · 按角色比较卡牌、遗物与事件选项，参考 v0.115.0 和高胜率玩家数据。SpireNet 补充跳牌、构筑与路线统计。"));
         searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
         guides.AddChild(Wrap("向 Spire Codex 查询候选物品，模型也可点名补查持有物品。仅发送物品 ID，结果缓存 36 小时。"));
-#if !SPIRE_AUTOPILOT_WORKSHOP
-        advisorBox = Check(guides,"参考 SpireAdvisor 的局外建议",config.UseAdvisorStrategy);
-#endif
+
         guides.AddChild(new HSeparator());
         trickBox = Check(guides,"调皮模式 · 单人自动领航",config.MischiefMode);
         guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。辅助局单独标记，复盘只提炼选牌协同和路线取舍。"));
@@ -281,6 +279,8 @@ public partial class AutopilotPanel : CanvasLayer
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
         localBattle.ButtonPressed = saved.LocalBattleOnly;
+        navigationPicker.Select((int)saved.Navigation);
+        RefreshNavigationSettings();
         if (Guiding)
         {
             autoCombat.ButtonPressed = saved.AutoCombat;
@@ -299,7 +299,8 @@ public partial class AutopilotPanel : CanvasLayer
         }
         string protocol = saved.UseClaudeCode ? "Claude Code" : ProtocolName(saved.ApiMode);
         SetConnectionFeedback(saved.CredentialNotice ?? (saved.LocalBattleOnly
-            ? "设置已保存 · 仅战斗辅助" : $"设置已保存 · {saved.Model} · {protocol}"));
+            ? "设置已保存 · 仅战斗辅助" : saved.Navigation == NavigationEngine.AdvisorOnly
+            ? "设置已保存 · 局外仅使用 SpireAdvisor" : $"设置已保存 · {saved.Model} · {protocol}"));
     }
 
     internal event Action<bool>? ModeRequested;
@@ -317,7 +318,7 @@ public partial class AutopilotPanel : CanvasLayer
 
     private void SaveSettings(AutopilotConfig value)
     {
-        if (!value.LocalBattleOnly && value.ApiKey.Length == 0 &&
+        if (!value.LocalBattleOnly && (value.Navigation != NavigationEngine.AdvisorOnly || value.BattleMethod == CombatMethod.ApiModel) && value.ApiKey.Length == 0 &&
             (initial.LocalBattleOnly || (initial.ApiKey.Length > 0 && value.BaseUrl != initial.BaseUrl)) && !value.UseClaudeCode &&
             Uri.TryCreate(value.BaseUrl, UriKind.Absolute, out var endpoint) && !endpoint.IsLoopback)
         {
@@ -371,7 +372,7 @@ public partial class AutopilotPanel : CanvasLayer
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(Wrap(title));var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
     private static CheckBox Check(VBoxContainer parent,string title,bool pressed){var box=new CheckBox{Text=title,ButtonPressed=pressed,AutowrapMode=TextServer.AutowrapMode.WordSmart};parent.AddChild(box);return box;}
     private static SpinBox Number(VBoxContainer parent,string title,double min,double max,double step,double value){var row=Row(parent,title);var number=new SpinBox{MinValue=min,MaxValue=max,Step=step,Value=value,CustomMinimumSize=new(115,36)};row.AddChild(number);return number;}
-    public AutopilotConfig ReadConfig()=>new(){LocalBattleOnly=localBattle.ButtonPressed,BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,AutoNextRun=autoNextRun.ButtonPressed,ShowDeckPanel=showDeck.ButtonPressed,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,PetSizePercent=(int)petSize.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,CombatAnimationSpeed=combatAnimationSpeed.Selected+1,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,UseAdvisorStrategy=advisorBox?.ButtonPressed??false,MischiefMode=trickBox.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,DeepSeekEconomy=deepSeekEconomy.ButtonPressed,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
+    public AutopilotConfig ReadConfig()=>new(){LocalBattleOnly=localBattle.ButtonPressed,BaseUrl=url.Text.Trim(),ApiKey=key.Text.Trim(),Model=model.Text.Trim(),ApiMode=mode.Selected==0?"Responses":"ChatCompletions",AdvisorMode=navigationMode.Selected==1,AutoNextRun=autoNextRun.ButtonPressed,ShowDeckPanel=showDeck.ButtonPressed,BattleMethod=(CombatMethod)battleMethod.Selected,RecentDecisionCount=(int)recentRounds.Value,PetSizePercent=(int)petSize.Value,ShowDecisionReasons=decisionFormat.Selected==0,UseClaudeCode=claudeCode.ButtonPressed,PersistentSession=persistentSession.ButtonPressed,SessionMaxTurns=(int)sessionTurns.Value,SessionMaxInputBytes=(int)sessionKilobytes.Value*1024,SessionMaxHistoryRatio=sessionRatio.Value,LocalMechanicalActions=localActions.ButtonPressed,Strategy=strategy.Text.Trim(),RequestTimeoutSeconds=(int)timeout.Value,DecisionDelaySeconds=delay.Value,CardChoicePreviewSeconds=cardPreview.Value,AutoCombat=autoCombat.ButtonPressed,CombatAnimationSpeed=combatAnimationSpeed.Selected+1,ReflectAfterRun=reflectAfterRun.ButtonPressed,UseRunExperience=useRunExperience.ButtonPressed,ShowForecast=forecastBox.ButtonPressed,UseStrategyGuide=guideBox.ButtonPressed,SearchStrategy=searchBox.ButtonPressed,Navigation=SelectedNavigation,MischiefMode=trickBox.ButtonPressed,SolverWorkerLimit=(int)workerLimit.Value,SolverMaxSpeed=maxSpeed.ButtonPressed,BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,DeepSeekEconomy=deepSeekEconomy.ButtonPressed,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
     internal Func<string>? ReadSpireAdvisorStatus { get; set; }
     internal void RefreshBattleStatus() => SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
     private void SetBattleStatus(string status)

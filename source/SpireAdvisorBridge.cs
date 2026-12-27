@@ -201,8 +201,14 @@ internal sealed partial class SpireAdvisorBridge
         Property(type, "ServerDevice").SetValue(__result, "cpu");
         Property(type, "SelectedModel").SetValue(__result, "auto");
         Property(type, "ModelsDir").SetValue(__result, Path.Combine(BundleDirectory, "models"));
+#if SPIRE_AUTOPILOT_MACOS
+        // The bundled POSIX launcher picks native arm64/x86_64 even under Rosetta.
+        // Ignore any interpreter path saved by another SpireAdvisor installation.
+        Property(type, "ServerPython").SetValue(__result, "");
+#else
         string python = Path.Combine(BundleDirectory, "runtime", "python.exe");
         if (File.Exists(python)) Property(type, "ServerPython").SetValue(__result, python);
+#endif
     }
 
     private static void ConfigureWorkerEnvironment(ProcessStartInfo? __result)
@@ -213,6 +219,13 @@ internal sealed partial class SpireAdvisorBridge
         __result.Environment.Remove("SPIREADVISOR_PYTHON");
         __result.Environment.Remove("PYTHONHOME");
         __result.Environment.Remove("PYTHONPATH");
+#if SPIRE_AUTOPILOT_MACOS
+        __result.Environment.Remove("PYTHON3");
+        __result.Environment.Remove("VIRTUAL_ENV");
+        __result.Environment.Remove("SPIRE_AUTOPILOT_API_KEY");
+        __result.Environment["VECLIB_MAXIMUM_THREADS"] = "2";
+        __result.Environment["OPENBLAS_NUM_THREADS"] = "2";
+#endif
     }
 
     // Keep the official assembly distinct from any older standalone installation while

@@ -1,0 +1,46 @@
+name: macOS Keychain and local inference
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag with both macOS packages
+        required: true
+        type: string
+permissions:
+  # GitHub exposes draft release assets to collaborators with push access.
+  contents: write
+jobs:
+  mac:
+    timeout-minutes: 15
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch both macOS release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          gh release download "$TAG" --pattern '*-macOS*.zip'
+          ditto -x -k *-macOS.zip "Full Edition"
+          ditto -x -k *-macOS-Light.zip "Light Edition"
+      - name: Run the bundled CPU server with 24 combat and card selection frames
+        run: python3 -B tools/macOS/smoke.py "Full Edition/SpireAutopilot/advisor"
+      - name: Test both editions with a temporary keychain
+        shell: bash
+        run: |
+          kc="$RUNNER_TEMP/SpireAutopilot.keychain-db"
+          secret=$(openssl rand -hex 24)
+          security create-keychain -p "$secret" "$kc"
+          trap 'security delete-keychain "$kc"' EXIT
+          security unlock-keychain -p "$secret" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          pwsh -NoProfile -File tools/Test-ModelPersistence.ps1 -Assembly "Full Edition/SpireAutopilot/SpireAutopilot.dll"
+          pwsh -NoProfile -File tools/Test-ModelPersistence.ps1 -Assembly "Light Edition/SpireAutopilot/SpireAutopilot.dll" -Workshop

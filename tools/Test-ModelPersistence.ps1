@@ -34,7 +34,9 @@ $env:SPIRE_AUTOPILOT_API_KEY = 'environment-test-value'
 function Assert([bool]$ok, [string]$name) { if (!$ok) { throw $name } }
 switch ($Step) {
     'save' {
-        $config = [SpireAutopilot.AutopilotConfig]::new()
+        $config = [SpireAutopilot.AutopilotConfig]::Load($path)
+        Assert ([int]$config.Navigation -eq 0) 'fresh install defaults to API navigation'
+        $config.Navigation = 2
         $config.Model = 'fixture-model'
         $config.BaseUrl = 'https://example.invalid/v1'
         $config.ApiKey = $token
@@ -45,6 +47,8 @@ switch ($Step) {
     'read' {
         $config = [SpireAutopilot.AutopilotConfig]::Load($path)
         Assert ($config.ApiKey -ceq $token -and $config.Model -ceq 'fixture-model' -and $config.BaseUrl -ceq 'https://example.invalid/v1') 'process restart restores all connection fields'
+        $expectedMode = if ($Workshop) { 0 } else { 2 }
+        Assert ([int]$config.Navigation -eq $expectedMode) 'navigation survives restart for this edition'
         $json = [IO.File]::ReadAllText($path) | ConvertFrom-Json
         $json.ApiKeyProtected = 'corrupt-fixture!'
         [IO.File]::WriteAllText($path, ($json | ConvertTo-Json -Depth 5))
@@ -68,6 +72,7 @@ switch ($Step) {
         $config = [SpireAutopilot.AutopilotConfig]::Load($legacy)
         $expected = if ($Workshop) { $env:SPIRE_AUTOPILOT_API_KEY } else { '' }
         Assert (($config.ApiKey -ceq $expected) -and ($config.Model -ceq 'legacy')) 'previous profile loads with expected credential source'
+        Assert ([int]$config.Navigation -eq 0) 'previous profile defaults to API navigation'
         $config.Save($legacy)
     }
     'cleared' {
