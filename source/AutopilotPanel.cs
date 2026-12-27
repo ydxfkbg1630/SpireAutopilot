@@ -8,7 +8,6 @@ public partial class AutopilotPanel : CanvasLayer
     private CheckBox forecastBox=null!;
     private CheckBox autoNextRun = null!, showDeck = null!;
     private CheckBox guideBox=null!, searchBox=null!, trickBox=null!;
-    private CheckBox? advisorBox = null;
     private PanelContainer body=null!;
     private Label status=null!,usageDetails=null!;
     private Button toggle=null!;
@@ -187,7 +186,7 @@ public partial class AutopilotPanel : CanvasLayer
         connection = new VBoxContainer();
         models.AddChild(connection);
         url = Field(connection, "接口地址", config.BaseUrl, "https://api.openai.com/v1");
-        key = Field(connection, "API Key · Windows 账户加密保存", config.ApiKey, "sk-…");
+        key = Field(connection, (OperatingSystem.IsMacOS() ? "API Key · macOS 钥匙串加密保存" : "API Key · Windows 账户加密保存"), config.ApiKey, "sk-…");
         key.Secret = true;
         connection.AddChild(new Label { Text = "协议" });
         mode = new OptionButton();
@@ -264,15 +263,14 @@ public partial class AutopilotPanel : CanvasLayer
         models.AddChild(experienceFolder);
 
         var guides = Page("策略");
+        BuildNavigationSettings(guides, config);
         forecastBox = Check(guides,"大肥鱼显示当前胜率预测",config.ShowForecast);
         guides.AddChild(Wrap("基于 175 局历史记录，结合进阶、楼层、血量、金币和构筑变化在本机估算。恐惧模式样本为 23 局，六角色合并估算。"));
         guideBox = Check(guides,"参考高进阶构筑与路线统计",config.UseStrategyGuide);
         guides.AddChild(Wrap("Spire Codex 单人 A10 · 按角色比较卡牌、遗物与事件选项，参考 v0.115.0 和高胜率玩家数据。SpireNet 补充跳牌、构筑与路线统计。"));
         searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
         guides.AddChild(Wrap("向 Spire Codex 查询候选物品，模型也可点名补查持有物品。仅发送物品 ID，结果缓存 36 小时。"));
-#if !SPIRE_AUTOPILOT_WORKSHOP
-        advisorBox = Check(guides,"参考 SpireAdvisor 的局外建议",config.UseAdvisorStrategy);
-#endif
+
         guides.AddChild(new HSeparator());
         trickBox = Check(guides,"调皮模式 · 单人自动领航",config.MischiefMode);
         guides.AddChild(Wrap("允许模型在地图规划时安排惊喜。每幕可各触发一次回血、商店补金和致命攻击救场。辅助局单独标记，复盘只提炼选牌协同和路线取舍。"));
@@ -372,6 +370,8 @@ public partial class AutopilotPanel : CanvasLayer
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
         localBattle.ButtonPressed = saved.LocalBattleOnly;
+        navigationPicker.Select((int)saved.Navigation);
+        RefreshNavigationSettings();
         if (Guiding)
         {
             autoCombat.ButtonPressed = saved.AutoCombat;
@@ -390,7 +390,8 @@ public partial class AutopilotPanel : CanvasLayer
         }
         string protocol = saved.UseClaudeCode ? "Claude Code" : ProtocolName(saved.ApiMode);
         SetConnectionFeedback(saved.CredentialNotice ?? (saved.LocalBattleOnly
-            ? "设置已保存 · 仅战斗辅助" : $"设置已保存 · {saved.Model} · {protocol}"));
+            ? "设置已保存 · 仅战斗辅助" : saved.Navigation == NavigationEngine.AdvisorOnly
+            ? "设置已保存 · 局外仅使用 SpireAdvisor" : $"设置已保存 · {saved.Model} · {protocol}"));
     }
 
     internal event Action<bool>? ModeRequested;
@@ -408,7 +409,7 @@ public partial class AutopilotPanel : CanvasLayer
 
     private void SaveSettings(AutopilotConfig value)
     {
-        if (!value.LocalBattleOnly && value.ApiKey.Length == 0 &&
+        if (!value.LocalBattleOnly && (value.Navigation != NavigationEngine.AdvisorOnly || value.BattleMethod == CombatMethod.ApiModel) && value.ApiKey.Length == 0 &&
             (initial.LocalBattleOnly || (initial.ApiKey.Length > 0 && value.BaseUrl != initial.BaseUrl)) && !value.UseClaudeCode &&
             Uri.TryCreate(value.BaseUrl, UriKind.Absolute, out var endpoint) && !endpoint.IsLoopback)
         {
@@ -498,7 +499,7 @@ public partial class AutopilotPanel : CanvasLayer
         ShowForecast = forecastBox.ButtonPressed,
         UseStrategyGuide = guideBox.ButtonPressed,
         SearchStrategy = searchBox.ButtonPressed,
-        UseAdvisorStrategy = advisorBox?.ButtonPressed ?? initial.UseAdvisorStrategy,
+        Navigation = SelectedNavigation,
         MischiefMode = trickBox.ButtonPressed,
         SolverMaxSpeed = maxSpeed.ButtonPressed,
         BroadcastMode = broadcast.ButtonPressed,

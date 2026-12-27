@@ -1,4 +1,4 @@
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_WORKSHOP && !SPIRE_AUTOPILOT_MACOS
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;

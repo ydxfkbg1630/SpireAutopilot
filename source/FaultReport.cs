@@ -6,7 +6,11 @@ namespace SpireAutopilot;
 internal static class FaultReport
 {
     internal static readonly string Version = typeof(FaultReport).Assembly.GetName().Version!.ToString(3);
-#if SPIRE_AUTOPILOT_WORKSHOP
+#if SPIRE_AUTOPILOT_MACOS && SPIRE_AUTOPILOT_WORKSHOP
+    internal const string Channel = "macOS-Light";
+#elif SPIRE_AUTOPILOT_MACOS
+    internal const string Channel = "macOS";
+#elif SPIRE_AUTOPILOT_WORKSHOP
     internal const string Channel = "Workshop";
 #else
     internal const string Channel = "Windows";
