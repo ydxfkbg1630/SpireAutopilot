@@ -217,7 +217,7 @@ internal static class CoopSupport
     private static int Amount(CardModel card, string key) =>
         card.DynamicVars.TryGetValue(key, out var value) ? Math.Clamp(value.IntValue, 0, 10000) : 0;
 
-    private static int Shield(CardModel card, Creature target, Creature? copy = null)
+    internal static int Shield(CardModel card, Creature target, Creature? copy = null)
     {
         var vars = card.DynamicVars;
         decimal value = copy == null ? vars.Block.BaseValue : vars.CalculatedBlock.Calculate(copy);

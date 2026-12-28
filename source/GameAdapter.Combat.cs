@@ -148,6 +148,8 @@ public sealed partial class GameAdapter
                 if (potion == null || potion.Owner != player || potion.IsQueued || potion.HasBeenRemovedFromState || !potion.PassesCustomUsabilityCheck
                     || potion.Usage is not (PotionUsage.CombatOnly or PotionUsage.AnyTime)) continue;
                 string potionId = ApiCombatId(potion);
+                int slot = Array.IndexOf(player.PotionSlots.ToArray(), potion);
+                if (slot < 0) continue;
                 foreach (var target in targets)
                 {
                     if (!potion.IsValidTarget(target) || coop && target is { IsPlayer: true } && target != player.Creature
@@ -155,11 +157,18 @@ public sealed partial class GameAdapter
                     string id = $"potion:{potionId}:{ApiTargetId(target)}";
                     options.Add(new(new(id, "使用「" + ModelTitle(potion) + "」" + ApiTargetLabel(target), "use_potion",
                         new { potionId, targetId = ApiTargetId(target) }))
-                        { Hint = new(target, PotionSlot: Array.IndexOf(player.PotionSlots.ToArray(), potion)) });
+                        { Hint = new(target, PotionSlot: slot) });
                     apiCombatDispatch.Add(id, () =>
                     {
                         if (coop && (!CanManagePotions(player) || potion.Owner != player || potion.IsQueued || potion.HasBeenRemovedFromState
-                            || !potion.PassesCustomUsabilityCheck || !player.PotionSlots.Contains(potion)
+                            || !potion.PassesCustomUsabilityCheck || (uint)slot >= (uint)player.PotionSlots.Count
+                            || !ReferenceEquals(player.PotionSlots[slot], potion)
+                            || target != null && (!target.IsAlive || !combat.Creatures.Contains(target)
+                                || target.IsEnemy && !target.IsHittable
+                                || target.IsPlayer && target != player.Creature &&
+                                    (target.Player == null || target.Player.Creature != target ||
+                                     !combat.Players.Contains(target.Player) ||
+                                     potion.TargetType == TargetType.AnyPlayer && !potion.CanThrowAtAlly()))
                             || !potion.IsValidTarget(target)))
                             throw new InvalidOperationException("药水或目标已变化，重新评估。");
                         potion.EnqueueManualUse(target);

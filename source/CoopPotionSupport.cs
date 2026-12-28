@@ -19,6 +19,34 @@ internal static class CoopPotionSupport
         option.Legal.Kind == "use_potion" && option.Hint?.Target?.Player is { } recipient &&
         GameAdapter.LocalCombatPlayer(frame.Battle) is { } me && recipient != me;
 
+    internal static ApiCombatFrame Filter(ApiCombatFrame frame)
+    {
+        // All targets for the same slot share one policy decision.
+        int previous = -1;
+        bool enabled = false;
+        List<ApiCombatOption>? legal = null;
+        for (int i = 0; i < frame.Options.Count; i++)
+        {
+            var option = frame.Options[i];
+            if (option.Legal.Kind == "use_potion")
+            {
+                int slot = option.Hint?.PotionSlot ?? -1;
+                if (slot != previous)
+                {
+                    previous = slot;
+                    enabled = slot >= 0 && Allowed(frame, option);
+                }
+                if (!enabled)
+                {
+                    legal ??= frame.Options.Take(i).ToList();
+                    continue;
+                }
+            }
+            legal?.Add(option);
+        }
+        return legal == null ? frame : frame with { Options = legal };
+    }
+
     internal static bool Allowed(ApiCombatFrame frame, ApiCombatOption option)
     {
         if (option.Hint?.PotionSlot is not int slot ||
@@ -192,7 +220,16 @@ internal static class CoopPotionSupport
         return new(incoming, hits, target.GetPowerAmount<BufferPower>(), target.Block, absorb, hp, target.MaxHp);
     }
 
-    private static int Reserve(PotionModel potion) => potion.Id.Entry switch
+    internal static bool Required(int slot, PotionModel potion)
+    {
+        var settings = OfficialSolver.EmbeddedController?.Assembly.GetType("CombatSolver.SolverSettings");
+        var data = settings?.GetProperty("Current", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
+        return data?.GetType().GetProperty("PotionPolicy")?.GetValue(data)?.ToString() == "RequireAtLeastOne" ||
+            settings?.GetMethod("ResolvePotionDirective", BindingFlags.Public | BindingFlags.Static)?
+                .Invoke(null, [slot, potion.Id.Entry])?.ToString() == "Force";
+    }
+
+    internal static int Reserve(PotionModel potion) => potion.Id.Entry switch
     {
         "AMBERGRIS" => 45,
         "GHOST_IN_A_JAR" or "LUCKY_TONIC" => 22,

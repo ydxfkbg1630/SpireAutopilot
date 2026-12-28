@@ -1,6 +1,6 @@
 # 尖塔全程领航 · 玩家指南
 
-**领航 v0.5.53** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
+**领航 v0.5.54** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.54) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
@@ -14,12 +14,12 @@
 
 ## Windows
 
-想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Workshop.zip)，按下面第 3 步开始安装。
+想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Workshop.zip)，按下面第 3 步开始安装。
 
 ### 从工坊切换到完整版
 
 1. 完全退出游戏。在上面的工坊页面点「已订阅」，取消订阅领航，等 Steam 同步完成。此前单独安装过 CombatSolver 或 SpireAdvisor 的玩家，请在游戏的模组列表中停用独立版。
-2. 打开 [v0.5.53 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.53)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.53-Windows.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Windows.zip)。文件名带 `Workshop` 的是轻量版，`Source code` 是给开发者的源码。
+2. 打开 [v0.5.54 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.54)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.54-Windows.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Windows.zip)。文件名带 `Workshop` 的是轻量版，`Source code` 是给开发者的源码。
 3. 在 Steam 库中右键《杀戮尖塔 2》，点 **管理 → 浏览本地文件**。在打开的游戏目录中找到 `mods`，首次安装可自行新建。
 4. 解压 ZIP，把里面的 **`SpireAutopilot` 文件夹整体**放进 `mods`。升级时先把旧文件夹移到游戏目录外，再放入新版。下面是完整版的关键文件位置。
 5. 启动游戏，在模组列表中只启用一份「尖塔全程领航」，按游戏提示重启。按 **F8 → 直播 → 战斗方式**，看到 **SpireAdvisor**，再打开 **策略 → 局外决策**，应有四个选项。
@@ -46,12 +46,12 @@ Slay the Spire 2/
 
 使用支持 DLL 模组的安卓启动器。升级时先在启动器里停用旧版领航。
 
-- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
-- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.53-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
+- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
+- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.54-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
 
 **使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
 
-1. 安装同包的 `SpireAutopilot-Helper-0.5.53-arm64.apk`。升级助手前先停止旧版推理，再覆盖安装。
+1. 安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。升级助手前先停止旧版推理，再覆盖安装。
 2. 打开「领航推理助手」，点「启动推理」，看到「推理已就绪」后进入游戏，保持助手在后台运行。
 3. 轻点大肥鱼打开「设置」，分别在「策略」和「直播」页选好局外决策与战斗方式，点「保存设置」。系统回收了助手时，重新启动推理，回到游戏即可自动重连。
 
@@ -59,7 +59,7 @@ Slay the Spire 2/
 
 ## macOS
 
-下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.53/SpireAutopilot-0.5.53-macOS.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
+下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-macOS.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
 
 1. 退出游戏，在 Steam 库里浏览游戏本地文件。右键游戏的 `.app`，选择「显示包内容」。
 2. 进入 `Contents/MacOS/`，找到或新建 `mods`。把解压出的整个 `SpireAutopilot` 文件夹放进去，确保主程序位于 `Contents/MacOS/mods/SpireAutopilot/SpireAutopilot.dll`。升级时整体替换旧文件夹。
@@ -121,13 +121,13 @@ Slay the Spire 2/
 | **SpireAdvisor 优先，API 解释** · 完整版默认 | 采用本地模型给出的合法首选 | 解释关键选择，接手本地模型处理不了的场景 |
 | 纯 API | 由你配置的模型判断 | 需要权衡的局外选择 |
 | SpireAdvisor 优先，按需调用 | 本地模型先选 | 只接手其余选择，省下解释请求 |
-| 仅 SpireAdvisor（实验） | 本地模型或玩家 | 局外决策与自动总结均为零调用。遇到陌生选项，你操作后领航继续 |
+| 仅 SpireAdvisor | 本地模型与内置规则 | 局外零调用，暂停局后总结。按推荐顺序核对当前可执行的动作，原版特殊选择由本机补齐 |
 
 ![完整版的局外决策选项](images/navigation.png)
 
 第一档里，API 会解释 SpireAdvisor 已经选好的动作。选牌预览和解释同时开始，稍后返回的内容可在「本局记录」里看。金币、继续按钮等明确操作可交给「直播」页的「自动领取普通奖励并继续」。
 
-**想全程用本机推理**，先在教程选「仅战斗辅助」，再到「策略」页选择「仅 SpireAdvisor（实验）」并保存。确认「模型」页的「仅战斗辅助」已关闭，战斗方式选 CombatSolver 或 SpireAdvisor。若希望只使用内置战绩，在「策略」页一并关闭联网查询。SpireAdvisor 局外选牌适用于单人游戏，联机和海克斯建议接入 API。
+**想全程用本机推理**，先在教程选「仅战斗辅助」，再到「策略」页选择「仅 SpireAdvisor」并保存。确认「模型」页的「仅战斗辅助」已关闭，战斗方式选 CombatSolver 或 SpireAdvisor。若希望只使用内置战绩，在「策略」页一并关闭联网查询。联机时只操作本机角色。海克斯大乱斗的专属选项请使用带 API 的策略或自行选择。
 
 <a name="advisor"></a>
 
@@ -153,7 +153,9 @@ Slay the Spire 2/
 2. 地图和共享事件每人投一票。宝箱按分配结果领取，火堆可以治疗队友。看到「等待队友」时，让其他玩家完成各自的选择。
 3. 队友行动后，领航会核对可用手牌、药水与目标。想只接手自己的角色，按 **F9**。接着上次的进度玩时，由原房主用原存档环境建房。
 
-已有同机双客户端测试覆盖工坊版建房、完整版加入原版房和海克斯组队。Steam 跨账号联机仍待实测。
+联机求解器会分别计算每位队员受到的多段伤害，优先用手牌减伤或击杀。需要救场时，它可以把允许对队友使用的药水投给队友。遇到流沙时，每位角色的倒计时分开判断。
+
+本版在 Windows 游戏客户端加载六版模组，交叉验证了联机、顾问切自动和海克斯组队。Android 与 macOS 原生实测、Steam 跨账号联机待补。
 
 <a name="hextech"></a>
 
@@ -187,7 +189,7 @@ Slay the Spire 2/
 
 模型会读取当前领域、进阶规则、首领和换幕诅咒。内置资料包括 Spire Codex 单人 A10 统计，以及 [SpireNet](https://spirenet.dev/data/) 在游戏 v0.114.0 的 7,000 局战绩。六名角色各有 1,000 局普通 A10，故障机器人另有 1,000 局恐惧 A10。其他角色的恐惧模式参考各自的普通 A10 数据。
 
-三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.53/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
+三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.54/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
 
 </details>
 
@@ -201,7 +203,13 @@ Slay the Spire 2/
 - **出牌节奏**。想看清每张牌，在「直播」页把「出牌间隔」调到 0.5 秒试试。范围为 0–10 秒，0 沿用原速，适用于单人全自动 CombatSolver。「战斗动画速度」单独控制动画，可选 1–4 倍。
 - **调皮模式**。默认关闭。在单人全自动下从「策略」页开启后，模型可在规划路线时安排回血、购物补钱或击败即将造成致命伤害的敌人。每幕每种帮助最多一次，读档保留记录。触发后，结算页会揭晓本局帮助，辅助对局单独记录。
 
-计算时间和出牌间隔分开控制。想调整 CombatSolver 的搜索时间、节点数、束宽或线程预算，在 **设置 → 求解器** 搜索参数，悬停查看说明。点「保存设置」后，下次搜索生效。「重新读取」取回已保存的值，「恢复默认」重置求解器参数。
+单人使用 CombatSolver 时，全自动和顾问模式都沿用求解器规划的路线。局面偏离原路线时，仍由 CombatSolver 重新推演。满足求解目标后即可出牌，复杂战斗会用更多时间比较路线。
+
+**动态战后血量目标（实验）** 可在完整版的 **F8 → 直播** 中开启。单人使用 CombatSolver 时，SpireAdvisor 会按不同剩余血量估算通关胜率，帮助求解器判断何时可以提前结束搜索。普通战默认允许预测胜率下降 1 个百分点，精英战为 5 个百分点。单场战损上限默认 0，表示不限点数。半血保护默认关闭。想追求最低战损，把对应胜率降幅设为 0。首领战和手动指定的正战损目标沿用求解器设置。
+
+**连续首领战**按本幕地图判断。后面还有首领时，求解器优先减少战损。每幕最后一战默认「通关优先」，找到能存活并获胜的完整路线后就结束搜索，可能以较低血量过关。想多留血，可以在 F8 的求解器参数里，分别把换幕前或全局最后一战改为「最低战损优先」。同一场战斗里的多个敌人按一场计算。
+
+在 **设置 → 求解器** 搜索「战斗最大求解时长」，默认 **300 秒**，可设为 1–600 秒。这个数值是上限，实际等待时间随局面而变。节点数、束宽和线程数也可以单独调整。保存后从下次搜索生效。
 
 <a name="faq"></a>
 
