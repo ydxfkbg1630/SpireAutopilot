@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
@@ -49,28 +50,36 @@ internal static class OfficialSolver
     // receipt beside its profile and accept the inline version from earlier builds.
     internal static void SeedSettings(string path)
     {
-        const int version = 1;
+        const int version = 2;
         string receipt = path + ".spire-autopilot-version";
         try
         {
             using var stream = typeof(OfficialSolver).Assembly.GetManifestResourceStream("SpireAutopilot.CombatSolverDefaults.json")
                 ?? throw new InvalidDataException("找不到内置战斗求解器配置。");
-            using var template = JsonDocument.Parse(stream);
-            var defaults = template.RootElement;
-            bool needsDefaults = true;
+            var defaults = JsonNode.Parse(stream)!.AsObject();
+            JsonObject? pending = defaults;
             if (File.Exists(path))
             {
                 try
                 {
-                    using var current = JsonDocument.Parse(File.ReadAllText(path));
-                    var profile = current.RootElement;
-                    if (profile.ValueKind != JsonValueKind.Object) throw new JsonException();
+                    var profile = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new JsonException();
                     if (File.Exists(receipt) && int.TryParse(File.ReadAllText(receipt), out int applied)
                         && applied >= version) return;
-                    bool seeded = profile.TryGetProperty("spireAutopilotDefaultsVersion", out var tag)
-                        && tag.ValueKind == JsonValueKind.Number && tag.TryGetInt32(out int prior) && prior >= version;
-                    needsDefaults = !seeded && !defaults.EnumerateObject().All(item =>
-                        profile.TryGetProperty(item.Name, out var value) && JsonElement.DeepEquals(item.Value, value));
+                    if (profile["spireAutopilotDefaultsVersion"] is JsonValue tag
+                        && tag.TryGetValue<int>(out int prior) && prior >= version)
+                    {
+                        WriteAtomically(receipt, prior.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        return;
+                    }
+
+                    // v2 changes only these two defaults, including for older unmarked profiles.
+                    pending = null;
+                    foreach (string key in new[] { "actTransitionBossHpStrategy", "finalBossHpStrategy" })
+                    {
+                        if (JsonNode.DeepEquals(profile[key], defaults[key])) continue;
+                        profile[key] = defaults[key]!.DeepClone();
+                        pending = profile;
+                    }
                 }
                 catch (JsonException)
                 {
@@ -79,7 +88,7 @@ internal static class OfficialSolver
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            if (needsDefaults) WriteAtomically(path, defaults.GetRawText());
+            if (pending != null) WriteAtomically(path, pending.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             WriteAtomically(receipt, version.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)

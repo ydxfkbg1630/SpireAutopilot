@@ -38,6 +38,10 @@ public static class LocalDecisionPolicy
             return confirm;
         if (frame.Actions.Count != 1) return null;
         LegalAction only = frame.Actions[0];
+        if (only.Kind == "continue" && only.Details != null &&
+            JsonSerializer.SerializeToElement(only.Details) is { ValueKind: JsonValueKind.Object } step &&
+            step.TryGetProperty("lethal", out var kills) && kills.ValueKind == JsonValueKind.True)
+            return null;
         if (frame.Scene == "NEventRoom" && only.Kind == "event")
             return IsForcedStoryStep(only.Details) ? only : null;
         if (frame.Scene is "NRewardsScreen" or "NTreasureRoom" && only.Kind == "continue" &&

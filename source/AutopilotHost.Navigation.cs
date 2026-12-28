@@ -20,6 +20,37 @@ public partial class AutopilotHost
     private string? localWaitToken;
     private double nextLocalAttempt;
     private string? exitedLocalShop;
+    private long retryRewardApiAt;
+    private string? failedRewardToken;
+    private bool RewardApiCoolingDown => Environment.TickCount64 < retryRewardApiAt;
+
+    // Only native reward decisions have a complete offline fallback. Leave the
+    // ordinary retry policy in charge of shops, routes, Toy Box plans and combat.
+    private bool IsHybridReward(DecisionFrame frame) =>
+        config.LocalNavigation && config.AllowsNavigationApi && game.ToyScreen == 0 &&
+        !frame.IsCombatDecision && frame.Scene is "NCardRewardSelectionScreen" or "NRewardsScreen";
+
+    private void DeferRewardApi(DecisionFrame frame, Exception error)
+    {
+        double seconds = error is ProviderTransientException { RetryAfterSeconds: > 0 } retry
+            ? Math.Clamp(retry.RetryAfterSeconds.Value, 30, 120) : 30;
+        retryRewardApiAt = Environment.TickCount64 + (long)(seconds * 1000);
+        failedRewardToken = frame.Token;
+        Record($"HybridReward scene={frame.Scene} error={error.GetType().Name} cooldown={seconds:F0}s");
+        decisionContext.RequireSnapshot();
+        retryToken = null;
+        retryCount = 0;
+        // Re-enter through Capture, player-input observation and the original
+        // execution path. Never dispatch an action from inside an error handler.
+        nextPoll = clock;
+    }
+
+    private ModelDecision? LocalReward(DecisionFrame frame)
+    {
+        if (AdvisorLocalChoices.HybridReward(frame) is not { } action) return null;
+        Record($"HybridReward scene={frame.Scene} local={action.Kind}");
+        return new(action.Id, "API 暂不可用，本地处理奖励");
+    }
     private string RouteStyle => config.LocalNavigation ? config.Strategy + "\nSpireAdvisor" : config.Strategy;
 
     private void StopExplanations()
@@ -32,15 +63,14 @@ public partial class AutopilotHost
     private void WaitForLocalChoice(DecisionFrame frame)
     {
         localWaitToken = frame.Token;
-        nextLocalAttempt = clock + 5;
-        BeginCurrent("领航", "等你选择", "local-wait:" + frame.Token);
+        bool only = config.Navigation == NavigationEngine.AdvisorOnly;
+        nextLocalAttempt = clock + (only ? 1 : 5);
+        BeginCurrent("领航", "等待可用选项", "local-wait:" + frame.Token);
         panel.SetPetMotion("waiting");
-        var hint = InParty ? "联机选择请手动完成，下一步自动接续。" :
-#if SPIRE_AUTOPILOT_ANDROID
-            "请确认推理助手已启动，或手动完成这一步。";
-#else
+        var hint = frame.Scene == GameAdapter.HexScreen ? "请手动完成海克斯选择，随后自动接续。" :
+            only ? "等待可安全执行的选项，领航会自动重试。" :
+            InParty ? "联机选择请手动完成，下一步自动接续。" :
             "请手动完成这一步，场景变化后自动接续。";
-#endif
         panel.SetDecision(hint);
         SetStatus("SpireAdvisor · " + hint);
     }
@@ -48,6 +78,7 @@ public partial class AutopilotHost
     private async Task ExplainLocalAsync(DecisionFrame frame, LegalAction choice, long id)
     {
         if (config.Navigation != NavigationEngine.AdvisorExplained || !config.HasModelAccess ||
+            RewardApiCoolingDown && IsHybridReward(frame) ||
             frame.Actions.Count < 2 ||
             choice.Kind is "continue" or "confirm" or "open_shop" or "close_shop" or "open_chest" or "dialogue" or "tutorial") return;
         string? run = game.RunIdentity;
@@ -95,7 +126,7 @@ public partial class AutopilotHost
             }
             if (Environment.TickCount64 < nextExplanationAttempt)
             {
-                ShowExplanationStatus(id, frame.Token, choice.Label, "请在 F8 检查 API 授权");
+                ShowExplanationStatus(id, frame.Token, choice.Label, "请在设置里检查 API 授权");
                 return;
             }
             ShowExplanationStatus(id, frame.Token, choice.Label, "正在补充理由…");
@@ -114,7 +145,7 @@ public partial class AutopilotHost
             if (Environment.TickCount64 < nextExplanationAttempt)
             {
                 foreach (var (entryId, token) in active.Entries)
-                    ShowExplanationStatus(entryId, token, choice.Label, "请在 F8 检查 API 授权");
+                    ShowExplanationStatus(entryId, token, choice.Label, "请在设置里检查 API 授权");
                 return;
             }
             // Keep the explanation request isolated from the action ledger and legal dispatch table.
@@ -151,8 +182,8 @@ public partial class AutopilotHost
                     (error as ProviderTransientException)?.HttpStatusCode;
                 if (status is 401 or 403)
                     nextExplanationAttempt = Environment.TickCount64 + 30_000;
-                var hint = error is TimeoutException or OperationCanceledException ? "解读超时，可在 F8 检查连接" :
-                    status.HasValue ? $"解读请求返回 HTTP {status}，请在 F8 检查连接" : "解读暂时中断，可在 F8 测试连接";
+                var hint = error is TimeoutException or OperationCanceledException ? "解读超时，可在设置里检查连接" :
+                    status.HasValue ? $"解读请求返回 HTTP {status}，请在设置里检查连接" : "解读暂时中断，可在设置里测试连接";
                 if (active != null)
                     foreach (var (entryId, token) in active.Entries)
                         ShowExplanationStatus(entryId, token, choice.Label, hint);

@@ -50,9 +50,9 @@ internal static class SolverSettingsProbe
             {
                 var limit = fields.Single(f => f.Name == "MaxCombatSolveSeconds");
                 Check(limit.Minimum == 1 && limit.Maximum == 600 && limit.Step == 1, "native_limit_ui_range");
-                SolverSettingsAccess.Save(new Dictionary<string, object?> { [limit.Name] = 17 });
+                SolverSettingsAccess.Save(new Dictionary<string, object?> { [limit.Name] = 450 });
                 var capture = settings.GetMethod("Capture", flags)!.Invoke(null, null)!;
-                Check((int)capture.GetType().GetProperty(limit.Name)!.GetValue(capture)! == 17, "native_solve_limit_save");
+                Check((int)capture.GetType().GetProperty(limit.Name)!.GetValue(capture)! == 450, "native_solve_limit_save");
             }
             var persisted = JsonDocument.Parse(File.ReadAllText(Path.Combine(OS.GetUserDataDir(), "combat_solver_settings.json")));
             Check(persisted.RootElement.GetProperty("searchMaxDegreeOfParallelism").GetInt32() == 7, "native_file_persistence");
@@ -74,6 +74,8 @@ internal static class SolverSettingsProbe
             Check(SolverSettingsAccess.ReadValues()["SearchMaxDegreeOfParallelism"] == null, "nullable_preset_value");
             SolverSettingsAccess.ResetDefaults();
             Check(SolverSettingsAccess.ReadValues().Count == eligible, "native_defaults_available");
+            if (hotKernel)
+                Check(Equals(SolverSettingsAccess.ReadValues()["MaxCombatSolveSeconds"], 300), "native_solve_limit_default");
 
             settings.GetMethod("Update", flags)!.Invoke(null, [nativeOriginal]);
             panel.Reload();

@@ -42,6 +42,15 @@ public sealed partial class GameAdapter
             if (action.Kind.StartsWith("replace_potion_", StringComparison.Ordinal)
                 || action.Kind.StartsWith("discard_potion_", StringComparison.Ordinal))
                 continue;
+            if (action.Details is AdvisorPotion use &&
+                CoopRun.Local(RunManager.Instance.DebugOnlyGetState()) is { } local &&
+                local.PotionSlots.ElementAtOrDefault(use.Slot) is { } usable)
+            {
+                void Used() => Report(action);
+                usable.BeforeUse += Used;
+                endChoiceObservers.Add(() => usable.BeforeUse -= Used);
+                continue;
+            }
             if (action.Details is MerchantThrow)
             {
                 if (RunManager.Instance.DebugOnlyGetState() is { } current &&

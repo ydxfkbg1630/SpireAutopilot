@@ -24,7 +24,7 @@ public partial class AutopilotPanel
         navigationPicker.AddItem("SpireAdvisor 优先，API 解释", (int)NavigationEngine.AdvisorExplained);
         navigationPicker.AddItem("纯 API", (int)NavigationEngine.Api);
         navigationPicker.AddItem("SpireAdvisor 优先，按需调用", (int)NavigationEngine.AdvisorEconomy);
-        navigationPicker.AddItem("仅 SpireAdvisor（实验）", (int)NavigationEngine.AdvisorOnly);
+        navigationPicker.AddItem("仅 SpireAdvisor", (int)NavigationEngine.AdvisorOnly);
 #endif
         SelectNavigation(config.Navigation);
         navigationHint = Wrap("");
@@ -48,7 +48,7 @@ public partial class AutopilotPanel
         {
             NavigationEngine.AdvisorExplained => "本地先选，模型解释理由，并接手其余选择。",
             NavigationEngine.AdvisorEconomy => "仅在本地无法判断时调用模型。",
-            NavigationEngine.AdvisorOnly => "本地无法判断时由你接手。局后总结暂停。",
+            NavigationEngine.AdvisorOnly => "优先采用本机推理，特殊选择由本地规则补齐。局外零 API，暂停局后总结。",
 #if SPIRE_AUTOPILOT_WORKSHOP
             _ => "模型负责局外决策。完整版可选 SpireAdvisor。"
 #else

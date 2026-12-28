@@ -9,6 +9,7 @@ Check(LocalDecisionPolicy.Choose(Frame(true,"expired")) == null);
 Check(LocalDecisionPolicy.Choose(Frame(true,kind:"unrelated")) == null);
 Check(LocalDecisionPolicy.Choose(Frame(true) with { Scene = "NEventRoom" }) == null);
 Check(LocalDecisionPolicy.Choose(new("t","NEventRoom",new {},new[]{new LegalAction("go","go","continue")}))?.Id == "go");
+Check(LocalDecisionPolicy.Choose(new("t", "NEventRoom", new { }, [new LegalAction("fatal", "leave", "continue", new { lethal = true })])) == null);
 DecisionFrame Rewards(params LegalAction[] actions) => new("t","NRewardsScreen",new {}, actions);
 var linkedGold = new LegalAction("linked","gold or relic","reward",new { type = "GoldReward", exclusiveGroup = 77, quickAction = (string?)null });
 var eliteRelic = new LegalAction("relic","elite relic","reward",new { quickAction = "elite_relic" });
