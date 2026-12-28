@@ -82,7 +82,8 @@ public sealed partial class GameAdapter
 
     internal bool PreviewMapRoute(RoutePlanner planner, DecisionFrame frame, LegalAction choice) =>
         RunManager.Instance.DebugOnlyGetState() is { } run && MapPreference(run) is { } score &&
-        planner.PreviewTravel(frame, choice, score);
+        planner.PreviewTravel(frame, choice, score, run.GameMode == GameMode.Dread && run.Players.Count > 1
+            ? AdvisorLocalChoices.PartyPreview(frame, choice) : null);
 
     private static RouteStep At(MapPoint point) => new(point.coord.row, point.coord.col);
 

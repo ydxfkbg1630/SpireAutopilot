@@ -184,8 +184,19 @@ public sealed partial class GameAdapter
         {
             if (!player.HasOpenPotionSlots && offers.Any(offer => offer.kind == "potion" && offer.isStocked && offer.cost <= player.Gold))
                 foreach (var (descriptor, potion) in discardTargets)
-                    Add(inventory, "腾出药水栏：丢弃 " + descriptor.name, "discard_potion_" + descriptor.slot, descriptor,
+                {
+                    object details = descriptor;
+                    string label = "腾出药水栏：丢弃 " + descriptor.name;
+                    if (LocalAdvisorPotions)
+                    {
+                        var swap = ShopExchange(ShopVisit, descriptor, offers, player.Gold);
+                        if (swap == null) continue;
+                        details = swap;
+                        label = $"丢弃{descriptor.name}，换购{swap.Name}（{swap.Cost} 金币）";
+                    }
+                    Add(inventory, label, "discard_potion_" + descriptor.slot, details,
                         () => nativeTasks.Add(DiscardLocalPotion(player, potion)));
+                }
             foreach (var back in Walk(inventory).OfType<NClickableControl>().Where(node => Enabled(node) && node.GetType().Name == "NBackButton"))
                 Add(back, "关闭商店商品", "close_shop", null, () => Click(back));
         }

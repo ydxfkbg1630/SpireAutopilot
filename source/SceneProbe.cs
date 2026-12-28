@@ -11,6 +11,9 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
+using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Rewards;
@@ -127,8 +130,21 @@ public static class SceneProbe
                 var finished = await Frame(f => f.Scene == "NTreasureRoom" && LocalDecisionPolicy.Choose(f)?.Kind == "continue");
                 Assert("chest_relic_received", player.Relics.Count == beforeChest + 1, new { beforeChest, afterChest = player.Relics.Count });
                 await Execute(finished, LocalDecisionPolicy.Choose(finished)!);
-                await Frame(f => f.Scene == "NMapScreen");
-                await Enter(RoomType.RestSite, "spend_rest_action");
+                var map = NMapScreen.Instance!;
+                await Frame(f => f.Scene == "NMapScreen" && f.Actions.Any(a => a.Kind == "travel"));
+                foreach (var point in Walk(map).OfType<NMapPoint>().Where(p => p.IsEnabled && p.State == MapPointState.Travelable))
+                    point.Point.PointType = MapPointType.RestSite;
+                var route = await Frame(f => f.Scene == "NMapScreen" && f.Actions.Any(a => a.Kind == "travel"));
+                await Execute(route, route.Actions.First(a => a.Kind == "travel"));
+                // A previous event's delayed Proceed fires after the old map has closed.
+                await Wait(() => map.IsTraveling && !map.IsOpen, "map_closed_during_travel");
+                await NEventRoom.Proceed();
+                await Wait(() => !map.IsTraveling && !RunManager.Instance.IsChangingRooms, "campfire_loaded");
+                Assert("late_proceed_reopened_map", map.IsOpen && map.IsTravelEnabled, new { map.IsOpen, map.IsTravelEnabled });
+                Assert("restore_fresh_campfire", game.TryRestoreInterruptedRoom() && !map.IsOpen && !map.IsTravelEnabled, game.Status);
+                map.Open(isOpenedFromTopBar: true);
+                Assert("respect_manual_map", !game.TryRestoreInterruptedRoom() && map.IsOpen && game.Capture() == null, game.Status);
+                map.Close(animateOut: false);
                 var atFire = await Frame(f => f.Scene == "NRestSiteRoom" && f.Actions.Any(a => a.Kind == "rest"));
                 Assert("campfire_spend_before_proceed", atFire.Actions.All(a => a.Kind == "rest") &&
                     game.CurrentUpgrade?.RestOptions.All(o => o.OptionId != "PROCEED") == true, atFire.Actions);

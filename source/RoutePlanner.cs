@@ -117,13 +117,15 @@ public sealed class RoutePlanner
             : saved is { IsPreview: false } && Remaining.Count > 0 ? FindTravel(frame, Remaining[0]) : null;
 
     // SpireAdvisor ranks today's legal moves. Only its chosen first step is authoritative.
-    internal bool PreviewTravel(DecisionFrame frame, LegalAction action, Func<string, double> preference)
+    internal bool PreviewTravel(DecisionFrame frame, LegalAction action, Func<string, double> preference,
+        RouteStep[]? partyPreview = null)
     {
         if (frame.Scene != "NMapScreen" || ancientEntry != null || action.Kind != "travel" ||
             !PlanningRequired || ReadStep(JsonSerializer.SerializeToNode(action.Details)) is not { } first ||
             !frame.Actions.Any(a => a.Id == action.Id && a.Kind == "travel" &&
                 ReadStep(JsonSerializer.SerializeToNode(a.Details)) == first)) return false;
-        var path = Forecast(nodes.Select(pair => (pair.Key, pair.Value["type"]?.ToString() ?? "",
+        var path = partyPreview is { Length: > 0 } && partyPreview[0] == first ? partyPreview :
+            Forecast(nodes.Select(pair => (pair.Key, pair.Value["type"]?.ToString() ?? "",
             (pair.Value["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().ToArray() ?? [])),
             [first], preference);
         if (path.Length == 0) return false;

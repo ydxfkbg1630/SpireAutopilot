@@ -138,7 +138,7 @@ public sealed partial class GameAdapter
             }
         }
         AddProgressButtons(screen, settled > 0 && settled == buttons.Length);
-        return new { rewards = offers, pendingPotions = PendingPotionInfo() };
+        return new { rewards = offers, pendingPotions = PendingPotionInfo(), canLeave };
     }
 
     private static ulong? ExclusiveGroup(NRewardButton button, NRewardsScreen screen)

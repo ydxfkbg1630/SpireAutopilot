@@ -28,6 +28,11 @@ public partial class AutopilotPanel : CanvasLayer
     private Label battleStatus = null!;
     private OptionButton combatAnimationSpeed = null!;
     private SpinBox solverPlayInterval = null!;
+#if !SPIRE_AUTOPILOT_WORKSHOP
+    private CheckBox dynamicHpTarget = null!, protectHalfHp = null!;
+    private SpinBox normalDrop = null!, normalLoss = null!, eliteDrop = null!, eliteLoss = null!;
+    private VBoxContainer hpTargetGroup = null!;
+#endif
     private SpinBox recentRounds=null!,petSize=null!;
     private TextEdit strategy=null!;
     private SpinBox timeout=null!,delay=null!,cardPreview=null!,sessionTurns=null!,sessionKilobytes=null!,sessionRatio=null!;
@@ -213,6 +218,9 @@ public partial class AutopilotPanel : CanvasLayer
         solverPlayInterval.TooltipText = "单人全自动出牌时，每两步之间的停留时间。";
         combatAnimationSpeed.TooltipText = "仅用于单人战斗。";
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        BuildHpTargets(live, config);
+#endif
         localActions = Check(live, "自动领取普通奖励并继续", config.LocalMechanicalActions);
         delay = Number(live, "局外动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
         navigationMode.ItemSelected += _ => ModeChanged();
@@ -553,6 +561,53 @@ public partial class AutopilotPanel : CanvasLayer
         return number;
     }
 
+#if !SPIRE_AUTOPILOT_WORKSHOP
+    private void BuildHpTargets(VBoxContainer live, AutopilotConfig config)
+    {
+        hpTargetGroup = new VBoxContainer { Visible = battleMethod.Selected == (int)CombatMethod.CombatSolver };
+        live.AddChild(hpTargetGroup);
+        dynamicHpTarget = Check(hpTargetGroup, "动态战后血量目标（实验）", config.DynamicHpTarget);
+        dynamicHpTarget.Name = nameof(AutopilotConfig.DynamicHpTarget);
+        dynamicHpTarget.TooltipText = "单人战斗中由本地 SpireAdvisor 估算。首领战和手动指定的正战损目标沿用求解器设置。";
+        var details = new VBoxContainer { Name = "HpTargetDetails", Visible = config.DynamicHpTarget };
+        hpTargetGroup.AddChild(details);
+        dynamicHpTarget.Toggled += enabled => details.Visible = enabled;
+        var grid = new GridContainer { Columns = 3 };
+        grid.AddThemeConstantOverride("h_separation", 12);
+        grid.AddThemeConstantOverride("v_separation", 6);
+        details.AddChild(grid);
+        foreach (var caption in new[] { "战斗类型", "允许胜率下降", "单场战损上限" })
+        {
+            var label = new Label { Text = caption, HorizontalAlignment = HorizontalAlignment.Center };
+            label.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+            label.AddThemeFontSizeOverride("font_size", 15);
+            grid.AddChild(label);
+        }
+        SpinBox Input(string name, double value, bool percent)
+        {
+            var field = new SpinBox
+            {
+                Name = name, MinValue = 0, MaxValue = percent ? 100 : AutopilotConfig.MaxDynamicHpLoss,
+                Step = percent ? .1 : 1, Value = value, Suffix = percent ? "%" : "点",
+                CustomMinimumSize = new(124, 38), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                TooltipText = percent ? "按百分点计算。设置 5% 时，预测胜率可从 80% 降到 75%。" : "设为 0 时不限战损点数。填入正数可限制单场最多放宽多少点战损。"
+            };
+            grid.AddChild(field);
+            return field;
+        }
+        grid.AddChild(new Label { Text = "普通战", HorizontalAlignment = HorizontalAlignment.Center });
+        normalDrop = Input(nameof(AutopilotConfig.NormalWinRateDropPercent), config.NormalWinRateDropPercent, true);
+        normalLoss = Input(nameof(AutopilotConfig.NormalHpLossLimit), config.NormalHpLossLimit, false);
+        grid.AddChild(new Label { Text = "精英战", HorizontalAlignment = HorizontalAlignment.Center });
+        eliteDrop = Input(nameof(AutopilotConfig.EliteWinRateDropPercent), config.EliteWinRateDropPercent, true);
+        eliteLoss = Input(nameof(AutopilotConfig.EliteHpLossLimit), config.EliteHpLossLimit, false);
+        protectHalfHp = Check(details, "半血保护 · 半血及以下追求最低战损", config.ProtectHalfHp);
+        protectHalfHp.Name = nameof(AutopilotConfig.ProtectHalfHp);
+        protectHalfHp.TooltipText = "开启时，提前停搜的路线至少保留一半血量。关闭后，低血量时也使用上方设置。";
+        Note(details, "战损上限填 0 表示不限点数。胜率降幅填 0 表示追求最低战损。");
+    }
+#endif
+
     internal static void BindRow(HBoxContainer row, Control input)
     {
         var label = row.GetChild<Label>(0);
@@ -637,6 +692,12 @@ public partial class AutopilotPanel : CanvasLayer
         Navigation = SelectedNavigation,
         MischiefMode = trickBox.ButtonPressed,
         SolverMaxSpeed = maxSpeed.ButtonPressed,
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        DynamicHpTarget = dynamicHpTarget.ButtonPressed,
+        NormalWinRateDropPercent = normalDrop.Value, NormalHpLossLimit = (int)normalLoss.Value,
+        EliteWinRateDropPercent = eliteDrop.Value, EliteHpLossLimit = (int)eliteLoss.Value,
+        ProtectHalfHp = protectHalfHp.ButtonPressed,
+#endif
         BroadcastMode = broadcast.ButtonPressed,
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,
         AllowNativeUiFallback = fallback.ButtonPressed,
@@ -649,7 +710,13 @@ public partial class AutopilotPanel : CanvasLayer
     internal void RefreshBattleStatus() => SetBattleStatus("");
 #else
     internal Func<string>? ReadSpireAdvisorStatus { get; set; }
-    internal void RefreshBattleStatus() => SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
+    internal void RefreshBattleStatus()
+    {
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        hpTargetGroup.Visible = battleMethod.Selected == (int)CombatMethod.CombatSolver;
+#endif
+        SetBattleStatus(battleMethod.Selected == 2 ? ReadSpireAdvisorStatus?.Invoke() ?? "" : "");
+    }
 #endif
     private void SetBattleStatus(string status)
     {

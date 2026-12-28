@@ -44,7 +44,10 @@ public sealed partial class GameAdapter
     public string Status { get; private set; } = "等待游戏场景。";
     public bool InCombat => CombatManager.Instance.IsInProgress;
     public bool RunActive => RunManager.Instance.IsInProgress;
-    public bool RunFinished => RunManager.Instance.IsGameOver || RunManager.Instance.HasRunEnded;
+    // The last survivor can briefly have zero HP before Fairy in a Bottle
+    // resolves. Do not pause the whole party or write a loss during that hit.
+    public bool RunFinished => RunManager.Instance.HasRunEnded ||
+        RunManager.Instance.IsGameOver && !CombatManager.Instance.IsInProgress;
     public string? RunIdentity => RunManager.Instance.DebugOnlyGetState() is { } run && CoopRun.Local(run) != null
         ? NativeRunIdentity(run) : null;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, RunInstanceIdentity> UnsavedRunIds = new();
@@ -90,6 +93,7 @@ public sealed partial class GameAdapter
         CurrentShop = null;
         SelectedShopCard = null;
         CurrentUpgrade = null;
+        SelectionReadyToConfirm = false;
         ToyScreen = 0;
         dispatch.Clear();
         actions.Clear();
@@ -246,6 +250,10 @@ public sealed partial class GameAdapter
             if (AllowNativeUiFallback && !coop) AddNativeFallback(scene);
             if (actions.Count == 0) { Status = "等待原生可用动作：" + sceneType; return null; }
         }
+        if (LocalAdvisorPotions && hex == null && ToyScreen == 0 && !ShopActionPending &&
+            actions.Any(a => a.Kind is "travel" or "reward" or "rest" or "event" or "relic" or "purchase" or "remove_card" ||
+                a.Kind.StartsWith("replace_potion_", StringComparison.Ordinal)))
+            CaptureLocalPotions(scene, player);
         var state = new
         {
             runKey = NativeRunIdentity(run), dread = DreadSnapshot(run),
@@ -303,7 +311,7 @@ public sealed partial class GameAdapter
         if (screen.IsTravelEnabled && !screen.IsTraveling)
             foreach (var point in points.Where(p => p.IsEnabled && p.State == MapPointState.Travelable))
                 Add(point, $"前往 {point.Point.coord.row} 层 {point.Point.coord.col} 列 · {MapRoomName(point.Point.PointType.ToString())}", "travel",
-                    MapInfo(point.Point), () => screen.OnMapPointSelectedLocally(point));
+                    MapInfo(point.Point), () => SelectMapPoint(screen, point));
         return new { screen.IsTravelEnabled, screen.IsTraveling, map = points.Select(n => MapInfo(n.Point)).ToArray() };
     }
 
@@ -382,6 +390,8 @@ public sealed partial class GameAdapter
             if (Member(scene, name) is Control preview && LiveVisible(preview)) return preview;
         return scene;
     }
+
+    internal bool SelectionReadyToConfirm { get; private set; }
 
     private object CaptureCards(Node scene, Player? player = null, bool localCombatChoice = false)
     {
@@ -463,6 +473,11 @@ public sealed partial class GameAdapter
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
         if (localCombatChoice) return scene.GetType().Name;
+        // A native picker can leave its other tiles clickable during confirmation.
+        // Once the requested count is reached, another click can undo a valid pick.
+        SelectionReadyToConfirm = preview ||
+            scene is NChooseABundleSelectionScreen && Member(scene, "_selectedBundle") is NCardBundle ||
+            selected.Length > 0 && Member(prefs, "MaxSelect") is int limit && limit > 0 && selected.Length >= limit;
         if (player != null && (scene is NDeckUpgradeSelectScreen ||
             (scene is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NSimpleCardSelectScreen &&
              Member(prefs, "MaxSelect") is int max && max > 1)))
@@ -472,6 +487,7 @@ public sealed partial class GameAdapter
             pendingPotions = openedRewardCards && scene is NCardRewardSelectionScreen ? PendingPotionInfo() : null,
             selectionScreen = scene.GetType().Name, selectionInstance = scene.GetInstanceId(),
             selectionSession = completion == null ? (int?)null : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(completion),
+            promptKey = Member(Member(prefs, "Prompt"), "LocEntryKey") as string,
             prompt = Text(Member(prefs, "Prompt")), minSelect = Member(prefs, "MinSelect"), maxSelect = Member(prefs, "MaxSelect"),
             cancelable = Member(prefs, "Cancelable"), manualConfirmation = Member(prefs, "RequireManualConfirmation"), preview,
             selected = selected.Select(SnapshotCard).ToArray(),

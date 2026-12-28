@@ -10,7 +10,7 @@ dotnet run --project source/tests/AndroidConfigTests.csproj -c Release
 
 嵌入资源来自 [SpireAdvisor v1.9.0](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0)。内置推理助手通过本地回环端口 47800 连接模组。
 
-0.5.53（版本码 55301）沿用 0.5.43 的推理资源。安装前先在旧版助手中停止推理，然后覆盖安装。显示「推理已就绪」后，在游戏内「策略 → 局外决策」选择本地优先或仅 SpireAdvisor，在「直播 → 战斗方式」独立配置战斗引擎。
+0.5.54（版本码 55401）沿用 0.5.43 至 0.5.53 的六角色推理资源。安装前先在旧版助手中停止推理，然后覆盖安装。显示「推理已就绪」后，在游戏内「策略 → 局外决策」选择本地优先或仅 SpireAdvisor，在「直播 → 战斗方式」独立配置战斗引擎。
 
 ## 构建助手
 

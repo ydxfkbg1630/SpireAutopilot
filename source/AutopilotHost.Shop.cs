@@ -70,6 +70,8 @@ public partial class AutopilotHost
     private void CancelApprovedShop()
     {
         refusedShopVisit = null;
+        pendingShopSwap = null;
+        lastAdvisorShopAction = null;
         approvedShop = null;
     }
 
@@ -85,7 +87,7 @@ public partial class AutopilotHost
         if (refusedShopVisit == visit) return true;
         if (approvedShop?.Plan.Visit != visit) approvedShop = null;
         if (approvedShop == null && game.CurrentShop is { blocked: false, HasPurchasableOffers: false } empty &&
-            config.LocalMechanicalActions && !config.AdvisorMode)
+            config.LocalMechanicalActions && !config.AdvisorMode && config.Navigation != NavigationEngine.AdvisorOnly)
             StartApprovedShop(ShopPlan.Empty(empty), "本次货架已浏览完成");
         if (approvedShop is not { } active) return false;
 

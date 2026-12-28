@@ -58,6 +58,11 @@ public sealed partial class GameAdapter
         if (ActiveScreenContext.Instance.GetCurrentScreen() is not Node screen || !LiveVisible(screen)) return;
         var parts = recommendation.Id.Split(':');
         var node = parts.Length > 1 && ulong.TryParse(parts[1], out var id) ? GodotObject.InstanceFromId(id) as Node : null;
+        if (recommendation.Details is AdvisorPotion use)
+        {
+            choiceMarker = AdviceMarker.Attach(screen, () => NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(use.Slot));
+            return;
+        }
         if (screen is NMapScreen) return;
         if (recommendation.Details is ShopCardChoice card)
         {

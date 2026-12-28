@@ -158,6 +158,38 @@ public sealed class AutopilotConfig
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
     public bool SolverMaxSpeed { get; set; } = true;
+#if SPIRE_AUTOPILOT_WORKSHOP
+    public bool DynamicHpTarget => false;
+#else
+    public bool DynamicHpTarget { get; set; }
+    public int HpBudgetVersion { get; set; } = 1;
+    public bool ProtectHalfHp { get; set; }
+    public const int MaxDynamicHpLoss = 999;
+    private double normalWinRateDropPercent = 1, eliteWinRateDropPercent = 5;
+    private int normalHpLossLimit, eliteHpLossLimit;
+    public double NormalWinRateDropPercent
+    {
+        get => normalWinRateDropPercent;
+        set => normalWinRateDropPercent = NormalizeDrop(value);
+    }
+    public double EliteWinRateDropPercent
+    {
+        get => eliteWinRateDropPercent;
+        set => eliteWinRateDropPercent = NormalizeDrop(value);
+    }
+    private static double NormalizeDrop(double value) =>
+        double.IsFinite(value) ? Math.Round(Math.Clamp(value, 0, 100), 1, MidpointRounding.AwayFromZero) : 0;
+    public int NormalHpLossLimit
+    {
+        get => normalHpLossLimit;
+        set => normalHpLossLimit = Math.Clamp(value, 0, MaxDynamicHpLoss);
+    }
+    public int EliteHpLossLimit
+    {
+        get => eliteHpLossLimit;
+        set => eliteHpLossLimit = Math.Clamp(value, 0, MaxDynamicHpLoss);
+    }
+#endif
     public bool BroadcastMode { get; set; } = true;
     public bool AdvisorMode { get; set; }
     public bool AutoNextRun { get; set; }
@@ -240,6 +272,20 @@ public sealed class AutopilotConfig
             Write(path, root);
         }
         var config = root.Deserialize<AutopilotConfig>(JsonOptions) ?? throw new InvalidDataException("配置内容为空。");
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        // Old builds saved 10/20 and half-HP protection automatically. A
+        // deliberately zero cap meant strict search, now expressed by zero drop.
+        if (!root.ContainsKey(nameof(HpBudgetVersion)))
+        {
+            if (config.NormalHpLossLimit == 10) config.NormalHpLossLimit = 0;
+            else if (config.NormalHpLossLimit == 0 && root.ContainsKey(nameof(NormalHpLossLimit)))
+                config.NormalWinRateDropPercent = 0;
+            if (config.EliteHpLossLimit == 20) config.EliteHpLossLimit = 0;
+            else if (config.EliteHpLossLimit == 0 && root.ContainsKey(nameof(EliteHpLossLimit)))
+                config.EliteWinRateDropPercent = 0;
+            config.ProtectHalfHp = false;
+        }
+#endif
         if (IsPreviousStrategy(config.Strategy))
             config.Strategy = DefaultStrategy;
         config.sourcePath = path;
