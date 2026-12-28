@@ -34,7 +34,7 @@
   "brightestFlameMaxHpLossLimit": null,
   "ignoreLongTermRewards": false,
   "actTransitionBossHpStrategy": "ProgressionFirst",
-  "finalBossHpStrategy": "MinimizeHpLoss",
+  "finalBossHpStrategy": "ProgressionFirst",
   "acceptableBattleHpLoss": 0,
   "stopAtAcceptableBattleHpLoss": true,
   "performanceMigrationVersion": 251,

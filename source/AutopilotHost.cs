@@ -125,7 +125,7 @@ public partial class AutopilotHost : Node
         panel.ChatAsked += AskChatAsync;
         panel.ChatCleared += ClearChat;
         panel.ReadSpireAdvisorStatus = () => spireAdvisor.Status;
-        if (config.BattleMethod == CombatMethod.SpireAdvisor || config.LocalNavigation) spireAdvisor.Prepare();
+        PrepareLocalModels();
         panel.RefreshBattleStatus();
         combat.SetAutomaticDeploymentAllowed(false);
         combat.PlayerCombatAction += RecordPlayerCombatAction;
@@ -294,7 +294,9 @@ public partial class AutopilotHost : Node
         }
         OnReflectionSettingsChanged(config, value);
         config = value;
-        if (config.BattleMethod == CombatMethod.SpireAdvisor || config.LocalNavigation) spireAdvisor.Prepare();
+        retryRewardApiAt = 0;
+        failedRewardToken = null;
+        PrepareLocalModels();
         if (!keepChat) ClearChat();
         advisedToken = null;
         if (resume && !panel.Guiding) EnableDefault();
@@ -323,6 +325,7 @@ public partial class AutopilotHost : Node
     }
     private void Pause(string reason)
     {
+        CancelHpSampling();
         Record("领航暂停 · " + reason);
         enabled = false;
         ReleaseCombatSpeed();
@@ -338,6 +341,7 @@ public partial class AutopilotHost : Node
         toyOrder = null;
         combat.SetAutomaticDeploymentAllowed(false);
         CombatAdvisor.ModelOpeningEnabled = false;
+        game.ClearArrivalGuard();
         game.ClearPendingReward();
         game.StopObservingPlayerChoice();
         solverBattle = null;
@@ -431,6 +435,11 @@ public partial class AutopilotHost : Node
         if (!enabled || exiting) return;
         bool party = InParty;
         bool localRun = !party && (!game.RunActive || CoopRun.CanAct(MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState()));
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        if (config.DynamicHpTarget && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
+            && !config.LocalNavigation && localRun && game.RunActive)
+            spireAdvisor.PrepareHpCharacter();
+#endif
         CombatAdvisor.ModelOpeningEnabled = localRun && config.AutoCombat && config.BattleMethod == CombatMethod.CombatSolver
             && config.AllowsNavigationApi && ProviderConfigured && (config.ApiKey.Length > 0 ||
                 Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) && endpoint.IsLoopback);
@@ -459,6 +468,7 @@ public partial class AutopilotHost : Node
         if (game.InCombat && !party && !localRun) return;
         if (!config.AutoCombat || !game.InCombat)
         {
+            CancelHpSampling();
             ClearForcedChoice();
             ClearOpening();
             if (solverBattle != null) { game.ClearCombatHighlight(); combat.PauseOwnedAutomation(); spireAdvisor.Reset(); apiCombat.Reset(); }
@@ -682,6 +692,11 @@ public partial class AutopilotHost : Node
                 panel.SetDecision("由你探索地图 · F8 可连接模型");
                 return;
             }
+            if (!config.AdvisorMode && !config.LocalBattleOnly && !InParty && game.TryRestoreInterruptedRoom())
+            {
+                SetStatus("已返回本层，继续处理房间选项。");
+                return;
+            }
             if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
             if (game.InCombat && !game.ChoosingHex)
             {
@@ -698,6 +713,7 @@ public partial class AutopilotHost : Node
                     });
                 return;
             }
+            game.LocalAdvisorPotions = config.Navigation == NavigationEngine.AdvisorOnly && config.LocalNavigation;
             game.AllowNativeUiFallback = config.AllowNativeUiFallback;
             DecisionFrame? frame = game.Capture();
             if (frame is null)
@@ -717,6 +733,20 @@ public partial class AutopilotHost : Node
             if (retained != null && (retained.Token != frame.Token || !SameDecisionSettings(retained.Settings, config) || !frame.Actions.Any(a => a.Id == retained.ActionId))) { retained = null; retainedDecision = null; }
             if (lastActionToken == frame.Token)
             {
+                // A declined purchase can return to an identical shelf. Leave once
+                // the native purchase has settled instead of resubmitting the charge.
+                if (config.Navigation == NavigationEngine.AdvisorOnly && !config.AdvisorMode &&
+                    game.CurrentShop is { blocked: false } && !game.ShopActionPending &&
+                    clock - lastActionTime > 3 && lastAdvisorShopAction is "purchase" or "remove_card" &&
+                    frame.Actions.FirstOrDefault(a => a.Kind == "close_shop") is { } leave)
+                {
+                    if (RunShopAction(frame, leave, "货架保持原状，保留剩余金币"))
+                    {
+                        lastAdvisorShopAction = null;
+                        exitedLocalShop = game.ShopVisit;
+                    }
+                    return;
+                }
                 if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
                 return;
             }
@@ -754,12 +784,17 @@ public partial class AutopilotHost : Node
             if (exitedLocalShop != null && (game.ShopVisit != exitedLocalShop || frame.Scene == "NMapScreen" ||
                 game.CurrentShop is { blocked: false } && clock - lastActionTime > 1))
                 exitedLocalShop = null;
-            bool leavingShop = exitedLocalShop != null && game.AtMerchantEntrance;
+            bool advisorOnly = config.Navigation == NavigationEngine.AdvisorOnly && config.LocalNavigation && !hex;
+            // Closing via Back, Escape or a touch gesture can bypass our close_shop action.
+            // ReturningFromShop is tied to the current room instance, including the fake merchant.
+            bool leavingShop = exitedLocalShop != null && game.AtMerchantEntrance ||
+                advisorOnly && game.ReturningFromShop;
             LegalAction? localAction = leavingShop ? frame.Actions.FirstOrDefault(a => a.Kind == "continue")
                 : hex && frame.Actions.Count == 1 ? frame.Actions[0]
                 : hex && !modelConfigured && !config.LocalNavigation ? frame.Actions.FirstOrDefault(a => a.Kind is "confirm" or "hex_rune" or "hex_forge")
                 : retained == null
-                ? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
+                ? (advisorOnly ? AdvisorProgress(frame) : null)
+                    ?? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
                     ?? (config.LocalNavigation && !InParty && frame.Scene == "NMapScreen" &&
                         frame.Actions is [{ Kind: "travel" } soleExit] ? soleExit : null)
@@ -781,6 +816,8 @@ public partial class AutopilotHost : Node
                     return;
                 }
                 if (!game.TryExecuteCurrent(frame.Token, localAction.Id)) { nextPoll = clock + .15; return; }
+                if (advisorOnly && localAction.Kind == "purchase") pendingShopSwap = null;
+                lastAdvisorShopAction = advisorOnly && game.CurrentShop != null ? localAction.Kind : null;
                 Record("本地执行：" + localAction.Label);
                 lastActionToken = frame.Token;
                 lastActionTime = clock;
@@ -791,6 +828,7 @@ public partial class AutopilotHost : Node
             if (leavingShop || game.CurrentShop is { blocked: true }) return;
             if (config.AdvisorMode) WatchPendingAdvice(frame, requestToken, cts);
             ModelDecision? localDecision = null;
+            bool hybridReward = IsHybridReward(frame);
             if (config.LocalNavigation && retained == null)
             {
                 if (localWaitToken == frame.Token && clock < nextLocalAttempt) return;
@@ -800,7 +838,10 @@ public partial class AutopilotHost : Node
                     panel.SetPetMotion("thinking");
                     panel.SetDecision("正在比较当前选项");
                 }
-                if (!InParty && !hex)
+                AdvisorDecisionStatus status = AdvisorDecisionStatus.NoDecision;
+                if (advisorOnly)
+                    (localDecision, status) = await SpireAdvisorStrategy.ChooseOnlyAsync(frame, cts.Token);
+                else if (!InParty && !hex && !(hybridReward && RewardApiCoolingDown && failedRewardToken == frame.Token))
                     localDecision = await SpireAdvisorStrategy.ChooseAsync(frame, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
                 if (!enabled || exiting || requestGeneration != generation ||
@@ -808,6 +849,22 @@ public partial class AutopilotHost : Node
                 frame = live;
                 if (localDecision != null && !frame.Actions.Any(a => a.Id == localDecision.ActionId))
                     localDecision = null;
+                if (advisorOnly)
+                {
+                    // The scan may have yielded while a purchase, a vote or a picker was settling.
+                    // Only score and execute actions from the re-captured, unchanged native frame.
+                    localDecision = ResolveLocalChoice(frame, localDecision, status);
+                }
+                else if (localDecision == null && hybridReward && (!modelConfigured || RewardApiCoolingDown))
+                {
+                    localDecision = LocalReward(frame);
+                    if (localDecision == null)
+                    {
+                        nextPoll = clock + .25;
+                        SetStatus("等待奖励选项就绪");
+                        return;
+                    }
+                }
                 if (localDecision == null && !modelConfigured) { WaitForLocalChoice(frame); return; }
                 localWaitToken = null;
             }
@@ -863,7 +920,8 @@ public partial class AutopilotHost : Node
                 reason = Redact(decision.Reason);
                 savedModelCalls++;
                 string title = frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene);
-                AddEntry("SpireAdvisor", title, action.Label, reason, outcome, true);
+                string source = reason.Length > 0 ? "本地规则" : "SpireAdvisor";
+                AddEntry(source, title, action.Label, reason, outcome, true);
                 retained = new(frame.Token, pendingEntry, action.Id, reason, config, true);
                 retainedDecision = decision;
                 RememberChatDecision(frame, action.Label, reason, pendingEntry);
@@ -872,12 +930,27 @@ public partial class AutopilotHost : Node
             {
                 string focus = DecisionFocus(frame);
                 BeginModelDecision(frame.Scene, frame.Token, focus);
-                requestFrame = await PrepareNavigation(frame, cts.Token);
-                awaitingModel = true;
-                decision = await provider.DecideAsync(config, requestFrame, cts.Token);
+                using var budget = hybridReward ? CancellationTokenSource.CreateLinkedTokenSource(cts.Token) : null;
+                budget?.CancelAfter(TimeSpan.FromSeconds(6));
+                var token = budget?.Token ?? cts.Token;
+                try
+                {
+                    requestFrame = await PrepareNavigation(frame, token);
+                    awaitingModel = true;
+                    decision = await provider.DecideAsync(config, requestFrame, token);
+                }
+                catch (Exception error) when (hybridReward && !cts.IsCancellationRequested &&
+                    (error is ProviderTransientException or ProviderConfigurationException or TimeoutException or ModelProtocolException ||
+                     error is OperationCanceledException && budget?.IsCancellationRequested == true))
+                {
+                    if (!exiting && enabled && requestGeneration == generation) DeferRewardApi(frame, error);
+                    return;
+                }
                 modelDecisionReturned = true;
                 cts.Token.ThrowIfCancellationRequested();
                 if (!enabled || exiting || requestGeneration != generation) { provider.DiscardLastDecision(); return; }
+                retryRewardApiAt = 0;
+                failedRewardToken = null;
                 RecordUsage(decision.Usage, false);
                 DecisionFrame? fresh = game.Capture();
                 if (fresh == null || !SameAdviceFrame(frame, fresh))
@@ -929,6 +1002,8 @@ public partial class AutopilotHost : Node
                 return;
             }
             if (action.Kind == "close_shop") exitedLocalShop = game.ShopVisit;
+            lastAdvisorShopAction = advisorOnly && game.CurrentShop != null ? action.Kind : null;
+            if (advisorOnly && action.Details is GameAdapter.ShopSwap exchange) pendingShopSwap = exchange;
             reason = retained?.Reason ?? reason;
             if (previewed)
             {
@@ -1125,6 +1200,8 @@ public partial class AutopilotHost : Node
     public override void _ExitTree()
     {
         exiting = true;
+        CancelHpSampling();
+        BindHpSampling(false);
         CombatAdvisor.ModelOpeningEnabled = false;
         ClearOpening();
         ReleaseCombatSpeed();

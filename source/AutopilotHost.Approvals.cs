@@ -18,6 +18,8 @@ public partial class AutopilotHost
     private string AdviceKey(DecisionFrame frame)
     {
         if (game.ReturningFromShop) return "leave-shop:" + game.ShopVisit;
+        if (config.Navigation == NavigationEngine.AdvisorOnly && frame.Actions.Any(a => a.Details is GameAdapter.AdvisorPotion))
+            return frame.Token;
         if (frame.Scene == GameAdapter.HexScreen || config.LocalNavigation && game.CurrentUpgrade != null)
             return frame.Token;
         // A player can buy while the first recommendation is still pending. The
@@ -99,6 +101,9 @@ public partial class AutopilotHost
             game.ClearAdviceHighlight();
             FinishEntry("玩家选择：" + actual.Label);
             if (actual.Kind == "close_shop") exitedLocalShop = game.ShopVisit;
+            if (game.CurrentShop != null) pendingShopSwap = null;
+            if (actual.Id == recommendation.Id && recommendation.Details is GameAdapter.ShopSwap swap)
+                pendingShopSwap = swap;
             bool matchingDiscard = recommendation.Kind.StartsWith("replace_potion_", StringComparison.Ordinal) &&
                 actual.Id == "discard_potion_" + recommendation.Kind["replace_potion_".Length..];
             if (matchingDiscard)

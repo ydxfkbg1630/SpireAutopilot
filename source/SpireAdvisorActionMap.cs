@@ -1,5 +1,6 @@
 #if !SPIRE_AUTOPILOT_WORKSHOP
 using Godot;
+using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.Map;
@@ -15,6 +16,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireAutopilot;
 
@@ -37,35 +39,46 @@ public sealed partial class GameAdapter
     // Policy row numbers refer to SpireAdvisor's canonical action list, never to button order.
     // Resolve native objects against this adapter's captured actions. Dispatch stays with the host.
     internal static LegalAction? AdvisorAction(DecisionFrame frame, Node screen, string kind, string verb,
-        object? source, int index, int aux, object? selection = null)
+        object? source, int index, int aux, object? selection = null, bool only = false)
     {
         LegalAction? One(Func<LegalAction, bool> match) =>
-            frame.Actions.Where(match).Take(2).ToArray() is [var only] ? only : null;
+            frame.Actions.Where(match).Take(2).ToArray() is [var unique] ? unique : null;
         LegalAction? Single(string name) => One(a => a.Kind == name);
         LegalAction? At(Node? node, string name) => node == null || !LiveVisible(node) ? null :
             One(a => a.Id == name + ":" + node.GetInstanceId());
         LegalAction? Related<T>(Func<T, bool> match, params string[] names) where T : Node =>
-            One(a => names.Contains(a.Kind) && ulong.TryParse(a.Id.AsSpan(a.Kind.Length + 1), out ulong id) &&
+            One(a => names.Contains(a.Kind) && a.Id.StartsWith(a.Kind + ":", StringComparison.Ordinal) &&
+                ulong.TryParse(a.Id.AsSpan(a.Kind.Length + 1), out ulong id) &&
                 GodotObject.InstanceFromId(id) is T button && LiveVisible(button) && screen.IsAncestorOf(button) && match(button));
 
         if (verb is "DiscardPotion" or "UsePotion")
         {
-            if (source is not Player owner || (uint)index >= (uint)owner.PotionSlots.Count ||
+            if (source is not Player owner || !ReferenceEquals(owner, CoopRun.Local(RunManager.Instance.DebugOnlyGetState())) ||
+                !CanManagePotions(owner) || (uint)index >= (uint)owner.PotionSlots.Count ||
                 owner.PotionSlots[index] is not { IsQueued: false, HasBeenRemovedFromState: false } held) return null;
-            if (verb == "UsePotion") return kind == "Shop" && held is FoulPotion
-                ? One(a => a.Kind == "throw_foul_potion" && a.Details is MerchantThrow choice && choice.slot == index)
-                : null;
+            if (verb == "UsePotion")
+            {
+                if (kind == "Shop" && held is FoulPotion)
+                    return One(a => a.Kind == "throw_foul_potion" && a.Details is MerchantThrow choice && choice.slot == index);
+                return only ? Single("use_potion_" + index) : null;
+            }
             // A discard on a full reward screen corresponds to a replacement only when the
             // incoming potion is unambiguous. Never choose between several pending bottles.
             return kind switch
             {
                 "Reward" => Single("replace_potion_" + index),
-                "Shop" => Single("discard_potion_" + index),
+                // The shop scanner adds every occupied slot as a standalone discard,
+                // even when the policy has no matching purchase in mind.
+                "Shop" => only ? AdvisorShopSwap(frame, index) : Single("discard_potion_" + index),
                 _ => null
             };
         }
         if (verb == "Proceed")
-            return kind == "Shop" ? Single("close_shop") ?? Single("continue") ?? Single("open_shop") : Single("continue");
+        {
+            if (kind == "Shop") return Single("close_shop") ?? Single("continue") ?? Single("open_shop");
+            var proceed = Single("continue");
+            return Member(proceed?.Details, "lethal") is true ? null : proceed;
+        }
         if (verb == "Skip")
             return kind switch
             {
@@ -76,7 +89,9 @@ public sealed partial class GameAdapter
                 _ => null
             };
         if (verb == "ConfirmSelection" && kind == "CardSelect") return Single("confirm");
-        if (verb == "Cancel" && kind == "CardSelect") return Single("cancel_selection");
+        if (verb == "Cancel" && kind == "CardSelect")
+            return only && (frame.Actions.Any(a => a.Kind is "confirm" or "select_card") ||
+                Items(Member(screen, "_selectedCards")).Any()) ? null : Single("cancel_selection");
         if (verb == "OpenChest" && kind == "Treasure") return Single("open_chest");
         if (source == null) return null;
         if (verb == "Travel" && kind == "Map" && source is MapPoint point)
@@ -99,13 +114,16 @@ public sealed partial class GameAdapter
             var tool = (CrystalSphereMinigame.CrystalSphereToolType)aux;
             if (Member(Member(screen, "_entity"), "CrystalSphereTool") is not CrystalSphereMinigame.CrystalSphereToolType current)
                 return null;
-            return current != tool ? One(a => a.Kind == "scry_tool" && Member(a.Details, "tool") as string == tool.ToString())
-                : Related<NCrystalSphereCell>(c => ReferenceEquals(c.Entity, source), "scry_cell");
+            var cell = Related<NCrystalSphereCell>(c => ReferenceEquals(c.Entity, source), "scry_cell");
+            return current == tool || cell == null ? cell :
+                One(a => a.Kind == "scry_tool" && Member(a.Details, "tool") as string == tool.ToString());
         }
         if (verb != "ChooseOption") return null;
         switch (kind)
         {
             case "CardReward":
+                if (Related<Node>(button => ReferenceEquals(Member(button, "_alternative"), source), "alternative")
+                    is { } direct) return direct;
                 // Reroll may be filtered from the policy's exposed list, shifting ordinals.
                 // The native container follows _extraOptions including any filtered entries.
                 var options = Items(Member(screen, "_extraOptions")).ToArray();
@@ -126,12 +144,21 @@ public sealed partial class GameAdapter
             case "Reward":
                 return Related<NRewardButton>(b => ReferenceEquals(b.Reward, source), "reward");
             case "Shop":
+                if (source is not MerchantEntry { IsStocked: true, EnoughGold: true } entry ||
+                    !ReferenceEquals(entry.Player, CoopRun.Local(RunManager.Instance.DebugOnlyGetState())) ||
+                    entry is MerchantCardRemovalEntry && !entry.Player.Deck.Cards.Any(c => c.IsRemovable)) return null;
                 if (Single("open_shop") is { } enter) return enter;
                 return Related<NMerchantSlot>(b => ReferenceEquals(b.Entry, source), "purchase", "remove_card");
             case "Treasure":
-                if (Member(screen, "_relicCollection") is NTreasureRoomRelicCollection collection &&
-                    (uint)index < (uint)collection.HoldersInUse.Count)
-                    return At(collection.HoldersInUse[index], "relic");
+                // Shared chests can reuse the same holders in a different order after a vote.
+                if (Member(screen, "_relicCollection") is NTreasureRoomRelicCollection collection)
+                {
+                    if (RunManager.Instance.TreasureRoomRelicSynchronizer.CurrentRelics is not { } relics ||
+                        (uint)index >= (uint)relics.Count || !ReferenceEquals(relics[index], source)) return null;
+                    var holder = collection.HoldersInUse.FirstOrDefault(h => h.Index == index &&
+                        LiveVisible(h) && h.Relic.Model.Id == relics[index].Id);
+                    return At(holder, "relic");
+                }
                 return Related<Node>(b => ReferenceEquals(Member(Member(b, "Relic"), "Model") ??
                     Member(b, "RelicModel"), source), "relic");
             default:
