@@ -219,7 +219,11 @@ internal sealed partial class SpireAdvisorBridge
             var scanner = RequireType(assembly, "SpireAdvisor.Decisions.Scanner");
             var scan = Method(scanner, "Scan");
             Patcher.Patch(scan, postfix: Hook(nameof(OnlyCombat)));
-            if (ReferenceEquals(assembly, embedded)) InstallPartyScanner(assembly);
+            if (ReferenceEquals(assembly, embedded))
+            {
+                InstallPartyScanner(assembly);
+                InstallMapProjection(assembly);
+            }
             var assist = RequireType(assembly, "SpireAdvisor.Game.Assist");
             Patcher.Patch(Method(assist, "Frames"), postfix: Hook(nameof(GuardFrames)));
             binding = new Binding(assembly, server, scan.ReturnType, assist);

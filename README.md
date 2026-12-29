@@ -1,7 +1,7 @@
 <div align="center">
-  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.54"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.55"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
   <p>
-  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.54"><img alt="发行版本 0.5.54" src="docs/images/release.svg"></a>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.55"><img alt="发行版本 0.5.55" src="docs/images/release.svg"></a>
   <a href="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml"><img alt="自动测试" src="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="代码许可 Apache 2.0" src="docs/images/license.svg"></a>
   </p>
@@ -9,15 +9,17 @@
   <p><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748"><strong>Steam 订阅</strong></a> · <a href="docs/GUIDE.md"><strong>图文教程</strong></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://github.com/ydxfkbg1630/SpireAutopilot/issues">反馈</a></p>
 </div>
 
-## 下载 v0.5.54
+## 下载 v0.5.55
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版自带 **CombatSolver**，本机算牌，接入自己的 API 后还能走图选牌。完整版另含 **SpireAdvisor**，默认由本机先选，API 补充理由。使用模型服务按提供商规则计费。[纯本地设置](docs/GUIDE.md#engines)
 
 | 安装教程 | 轻量版下载 | 完整版下载 |
 | :--- | :--- | :--- |
-| [**Windows**](docs/GUIDE.md#windows) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Windows.zip) |
-| [**Android**](docs/GUIDE.md#android) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Android-Workshop.zip) | [610 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-Android-PlayerPower.zip) |
-| [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.54/SpireAutopilot-0.5.54-macOS.zip) |
+| [**Windows**](docs/GUIDE.md#windows) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Windows.zip) |
+| [**Android**](docs/GUIDE.md#android) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Workshop.zip) | [610 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-PlayerPower.zip) |
+| [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS.zip) |
+
+**安卓 0.5.54 完整版升级**　[下载 9.57 MB 更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Update-from-0.5.54.zip)，保留原推理助手，把 ZIP 直接导入启动器并覆盖旧版。[查看步骤](docs/GUIDE.md#android)
 
 > **本版验证范围**　六版模组均在 Windows 游戏客户端运行，交叉测试覆盖多人联机、手动顾问、切换自动和海克斯大乱斗。Android 与 macOS 原生实测待补。
 
@@ -58,7 +60,9 @@
 
 **海克斯大乱斗**　选符文、刷新敌方强化、锻造和附魔都能接着处理。拿到「前奏」，先选好起手牌，再交给求解器。[海克斯设置](docs/GUIDE.md#hextech)
 
-**朋友手打，你开领航**　原版联机里，谁想用谁安装。领航只操作自己的角色，可以投票选路、出支援牌、给队友用药。一起玩海克斯时，全队启用同版海克斯。[联机说明](docs/GUIDE.md#coop)
+**[Gravity 重力地图](docs/GUIDE.md#gravity)**　看球上的编号就能跟着走。首领随时可打、走满 15 间再打、全清或自定义房间数，路线都会按本局规则调整。全自动会先亮出路线，再按设定的间隔出发。
+
+**朋友手打，你开领航**　原版联机里，谁想用谁安装。领航只操作自己的角色，可以投票选路、出支援牌、给队友用药。领航结束回合后，队友送牌或能量带来新的出牌机会时，还能撤回结束接着打。[联机说明](docs/GUIDE.md#coop)
 
 <br clear="right">
 
@@ -70,7 +74,7 @@
 
 | 想怎么玩 | 局外决策 |
 | :--- | :--- |
-| 想知道这张牌为什么值得拿 | **SpireAdvisor 优先，API 解释** · 完整版默认，本地先选，模型解释关键选择并接手其余场景 |
+| 想知道这张牌为什么值得拿 | **SpireAdvisor 优先，API 解释** · 完整版默认，本地先选，模型说明这一步的好处并接手其余场景 |
 | 想少用一点 API | **SpireAdvisor 优先，按需调用** · 只有本地处理不了的局面才请模型决策 |
 | 想按自定义打法规划整幕 | **纯 API** · 模型结合当前牌组、资源和策略决定 |
 | 想用本机处理局外决策 | **仅 SpireAdvisor** · 优先采用模型推荐，原版特殊选择由本地规则补齐 |
@@ -90,13 +94,13 @@
 
 | 平台 | 轻量版源码 | 完整版源码 |
 | --- | --- | --- |
-| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.54) | [v0.5.54](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.54) |
-| Android | [android-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.54) | [android](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.54) |
-| macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.54) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.54) |
+| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.55) | [v0.5.55](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.55) |
+| Android | [android-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.55) | [android](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/0.5.55) |
+| macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.55) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.55) |
 
-三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.54/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
+三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.55/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
 
-复建 v0.5.54 内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，仅应用一次完整补丁 `git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.54.patch`，再按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
+复建 v0.5.55 内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，仅应用一次完整补丁 `git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.55.patch`，再按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
 
 </details>
 

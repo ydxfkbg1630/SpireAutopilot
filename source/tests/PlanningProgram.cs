@@ -20,6 +20,59 @@ DecisionFrame Frame(string run = "run-one", int act = 0, int hp = 70, int curren
 }
 ModelDecision Plan(string id = "travel-next", RouteStep[]? route = null) => new(id, "safe", route ?? Full(), "Reach boss");
 
+Test("Gravity discards old edges, highlights a single legal ball, and replans after a party detour", () =>
+{
+    var planner = new RoutePlanner();
+    var ordinary = Frame();
+    planner.Observe(ordinary, "s");
+    planner.Accept(ordinary, Plan());
+    var state = (JsonObject)Frame().State;
+    state["context"] = new JsonObject { ["gravity"] = new JsonObject { ["required"] = 4, ["completed"] = 0 } };
+    state["actMap"] = new JsonArray();
+    var fire = new LegalAction("high", "火堆", "travel", new { row = 14, column = 1, type = "RestSite" });
+    var chest = new LegalAction("low", "宝箱", "travel", new { row = 1, column = 1, type = "Treasure" });
+    var free = new DecisionFrame("free", "NMapScreen", state, [fire, chest]);
+    planner.Observe(free, "s");
+    var request = new DecisionContext().Prepare(free, planner);
+    Check(planner.IsGravity && !planner.PlanningRequired && planner.Remaining.Count == 0 &&
+        planner.PlannedTravel(free) == null && request.ValidateRoute == null && request.Segments == null &&
+        ((JsonObject)request.State)["mapPlanningRequired"]!.GetValue<bool>() == false, "free selection requested a native path");
+    Check(!planner.PreviewTravel(free, fire with { Id = "stale" }, _ => 0), "accepted stale target");
+    Check(planner.PreviewTravel(free, fire, _ => 0) && planner.Remaining is [{ Row: 14, Column: 1 }], "single ball preview");
+    state["currentMapPoint"] = JsonSerializer.SerializeToNode(chest.Details);
+    var moved = free with { Token = "moved", Actions = [fire] };
+    planner.Observe(moved, "s");
+    Check(planner.DisplayPlan == null && planner.PlannedTravel(moved) == fire, "stale preview after teammate selection");
+    planner.Observe(ordinary, "s");
+    Check(!planner.IsGravity && planner.PlanningRequired, "ordinary map must restore edge validation");
+    Reject(() => planner.Accept(ordinary, Plan(route: [new(1, 0), new(3, 0)])));
+});
+
+Test("Gravity drops a free-route preview on restored encounter or lock changes at the same point", () =>
+{
+    var planner = new RoutePlanner();
+    var chest = new LegalAction("chest", "宝箱", "travel", new { row = 2, column = 3, type = "Treasure" });
+    var boss = new LegalAction("boss", "首领", "travel", new { row = 16, column = 3, type = "Boss" });
+    var state = (JsonObject)Frame().State;
+    var rules = new JsonObject { ["required"] = 0, ["completed"] = 0, ["started"] = true,
+        ["lockedAfterUnlock"] = false, ["bossAvailable"] = true };
+    state["context"] = new JsonObject { ["gravity"] = rules };
+    var frame = new DecisionFrame("none", "NMapScreen", state, [chest, boss]);
+    planner.Observe(frame, "s");
+    Check(planner.PreviewTravel(frame, chest, _ => 0), "preview a legal chest");
+    planner.Observe(frame, "s");
+    Check(planner.DisplayPlan != null && planner.PlannedTravel(frame) == null, "stable preview may not auto-select");
+    rules["required"] = 1;
+    rules["bossAvailable"] = false;
+    var custom = frame with { Token = "custom", Actions = [chest] };
+    planner.Observe(custom, "s");
+    Check(planner.DisplayPlan == null && planner.PlannedTravel(custom) == chest, "free preview survived a rule change");
+    Check(planner.PreviewTravel(custom, chest, _ => 0), "preview a sole exit");
+    rules["lockedAfterUnlock"] = true;
+    planner.Observe(custom, "s");
+    Check(planner.DisplayPlan == null, "preview retained obsolete optional stops");
+});
+
 Test("local choice follows the immediate API handoff across patch and snapshot, then expires", () =>
 {
     var context = new DecisionContext();
@@ -158,6 +211,76 @@ Test("SpireAdvisor preview waits for Ancient rewards and rejects an entrance end
     planner.Observe(frame, "local");
     Check(!planner.PreviewTravel(frame, frame.Actions[0], PreviewScore) && planner.DisplayPlan == null,
         "a dead end cannot substitute the other entrance");
+});
+Test("snake follows the full native chain through consecutive camps, shortcuts, and a second boss", () =>
+{
+    RouteStep[] chain = [new(0,3), new(1,0), new(1,4), new(2,4), new(2,2), new(2,0), new(3,3), new(4,3)];
+    object At(RouteStep p) => new { row = p.Row, column = p.Column };
+    var map = chain.Select((p, i) => new { row = p.Row, column = p.Column,
+        type = i switch { 0 => "Ancient", 1 or 2 => "Unknown", 3 or 4 or 5 => "RestSite", _ => "Boss" },
+        children = chain.Skip(i+1).Take(1).Select(At).ToArray() }).Reverse().ToArray();
+    DecisionFrame Here(int i, params int[] targets) => new("snake", "NMapScreen",
+        new { runKey = "S", CurrentActIndex = 0, currentMapPoint = At(chain[i]), actMap = map,
+            player = new { hp = i == 3 ? 1 : 72, maxHp = 80 } },
+        targets.Select(t => new LegalAction("go"+t,"travel","travel",At(chain[t]))).ToArray());
+    var p = new RoutePlanner();
+    for (int i = 0; i < chain.Length-1; ++i)
+    {
+        var frame = i is 3 or 4 ? Here(i, 6, i+1) : Here(i, i+1);
+        p.Observe(frame, "api");
+        Check(!p.PlanningRequired && p.PlannedTravel(frame)?.Id == "go"+(i+1)
+            && p.Remaining.SequenceEqual(chain.Skip(i+1)), "follow native edge at "+i);
+    }
+    var reloaded = new RoutePlanner();
+    var fork = Here(3, 6, 4);
+    reloaded.Observe(fork, "local");
+    Check(reloaded.PlannedTravel(fork)?.Id == "go4", "resume without a saved plan");
+    reloaded.Observe(Here(6) with { Scene = "NRewardsScreen" }, "local");
+    Check(reloaded.Remaining.SequenceEqual(chain.Skip(7)), "manual boss shortcut drops skipped camps");
+    reloaded.Observe(Here(6, 7), "local");
+    Check(reloaded.PlannedTravel(Here(6, 7))?.Id == "go7", "second boss");
+    var ordinaryFork = Here(1, 2, 3);
+    p.Observe(Here(0, 1), "api");
+    p.Observe(ordinaryFork, "api");
+    Check(p.PlanningRequired && p.PlannedTravel(ordinaryFork) == null, "even a saved chain must yield to genuine extra exits");
+});
+Test("a long folded map uses native links, including bosses below the tallest row and partial UI clones", () =>
+{
+    var path = Enumerable.Range(0, 1024).Select(i => new RouteStep(1024 - i / 2, i % 2)).ToArray();
+    var map = path.Select((p, i) => new { row = p.Row, column = p.Column,
+        type = i >= path.Length - 3 ? "Boss" : "Monster",
+        children = path.Skip(i + 1).Take(1).Select(q => new { row = q.Row, column = q.Column }).ToArray() }).ToArray();
+    var entrance = new LegalAction("start", "room", "travel", map[0]);
+    var state = new { runKey = "folded", CurrentActIndex = 0, actMap = map,
+        context = new { map = new[] { map[0], map[0], map[^1] } }, currentMapPoint = new { row = 0, column = 0 } };
+    var frame = new DecisionFrame("long", "NMapScreen", state, [entrance]);
+    var planner = new RoutePlanner();
+    planner.Observe(frame, "local");
+    Check(planner.RouteBranches.Length == 1 && planner.PreviewTravel(frame, entrance, PreviewScore)
+        && planner.Remaining.SequenceEqual(path), "full native path despite virtualized UI");
+    Check(planner.CaptureSegments(frame)?.Expand([1])?.SequenceEqual(path) == true, "descending forced links");
+    planner.Accept(frame, Plan("start", path));
+    var next = frame with { State = state with { currentMapPoint = new { row = path[0].Row, column = path[0].Column } },
+        Actions = [new LegalAction("sideways", "room", "travel", map[1])] };
+    planner.Observe(next, "local");
+    Check(planner.PlannedTravel(next)?.Id == "sideways" && planner.Remaining.Count == 1023, "horizontal step reuses saved plan");
+});
+Test("a loop with a real exit preserves the boss path and a missing future only requests the next step", () =>
+{
+    var frame = Frame();
+    var map = ((JsonObject)frame.State)["context"]!["map"]!.AsArray();
+    map[2]!["children"]!.AsArray().Add(new JsonObject { ["row"] = 1, ["column"] = 0 });
+    var planner = new RoutePlanner();
+    planner.Observe(frame, "local");
+    Check(planner.PreviewTravel(frame, frame.Actions[0], PreviewScore) && planner.Remaining.SequenceEqual(Full()),
+        "a backward edge must not hide a valid exit");
+    map.RemoveAt(2);
+    planner.Observe(frame, "local");
+    var input = new DecisionContext().Prepare(frame, planner);
+    Check(!planner.PlanningRequired && planner.DisplayPlan == null && input.ValidateRoute == null,
+        "a dynamically generated graph can accept a legal single step");
+    planner.Observe(Frame(), "local");
+    Check(planner.PlanningRequired && planner.PreviewTravel(frame, frame.Actions[0], PreviewScore), "planner resumes when the next page is known");
 });
 Test("a branching map retains every route and validates the exact chosen path before commit", () =>
 {

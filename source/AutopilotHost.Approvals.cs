@@ -28,7 +28,8 @@ public partial class AutopilotHost
         if (frame.Actions.FirstOrDefault()?.Details is GameAdapter.MerchantThrow offer)
             return $"merchant:{game.ShopVisit}:{offer.slot}:{offer.heldCount}";
         if (game.CurrentUpgrade is { } upgrade) return "upgrade:" + upgrade.Scope;
-        if (frame.Scene == "NMapScreen") return "map:" + CurrentFloor;
+        if (frame.Scene == "NMapScreen") return frame.Actions.Any(a => a.Kind == "travel" && a.Details is GravityDestination)
+            ? "gravity:" + frame.Token : "map:" + CurrentFloor;
         if (frame.Scene == "NDeckCardSelectScreen" && game.SelectedShopCard is { } cardKey)
             return $"card-preview:{CurrentFloor}:{cardKey}";
         var choices = frame.Actions.Select(action => new

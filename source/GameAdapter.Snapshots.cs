@@ -198,7 +198,28 @@ public sealed partial class GameAdapter
         upgraded = Text(Member(v, "UpgradeValue"))
     }).ToArray();
 
-    private static object[] SnapshotActMap(MegaCrit.Sts2.Core.Runs.IRunState run)
-        => run.Map.GetAllMapPoints().Concat(new[] { run.Map.StartingMapPoint, run.Map.BossMapPoint, run.Map.SecondBossMapPoint }
-            .OfType<MapPoint>()).Distinct().OrderBy(p => p.coord.row).ThenBy(p => p.coord.col).Select(MapInfo).ToArray();
+    // The native grid can omit the entrance, extra bosses and extension rooms.
+    // Follow their actual links too. UI clones may share a coordinate with the real point.
+    private static Dictionary<MapCoord, MapPoint> ActPoints(MegaCrit.Sts2.Core.Runs.IRunState run,
+        IEnumerable<MapPoint>? displayed = null)
+    {
+        var result = new Dictionary<MapCoord, MapPoint>();
+        var queue = new Queue<MapPoint>(run.Map.GetAllMapPoints());
+        queue.Enqueue(run.Map.StartingMapPoint);
+        queue.Enqueue(run.Map.BossMapPoint);
+        if (run.Map.SecondBossMapPoint is { } second) queue.Enqueue(second);
+        if (run.CurrentMapPoint is { } current) queue.Enqueue(current);
+        if (displayed != null) foreach (var point in displayed) queue.Enqueue(point);
+        while (queue.TryDequeue(out var point))
+        {
+            if (point == null || result.TryGetValue(point.coord, out var prior) &&
+                prior.Children.Count >= point.Children.Count) continue;
+            result[point.coord] = point;
+            foreach (var child in point.Children) queue.Enqueue(child);
+        }
+        return result;
+    }
+
+    private static object[] SnapshotActMap(MegaCrit.Sts2.Core.Runs.IRunState run, IEnumerable<MapPoint>? displayed = null)
+        => ActPoints(run, displayed).Values.OrderBy(p => p.coord.row).ThenBy(p => p.coord.col).Select(MapInfo).ToArray();
 }

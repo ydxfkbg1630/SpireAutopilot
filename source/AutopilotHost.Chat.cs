@@ -79,12 +79,12 @@ public partial class AutopilotHost
                 last = last with { State = new JsonObject { ["sameAs"] = "current" } };
             var state = new
             {
+                question,
+                currentOptions = options,
                 runKey,
                 current,
-                currentOptions = options,
                 lastDecision = last,
-                history = chatHistory.ToArray(),
-                question
+                history = chatHistory.ToArray()
             };
             var frame = new DecisionFrame("chat:" + Guid.NewGuid().ToString("N"), "PilotChat", state, actions);
             chatProvider.ResetSession();

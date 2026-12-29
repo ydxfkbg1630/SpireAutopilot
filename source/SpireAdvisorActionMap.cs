@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
@@ -31,7 +32,8 @@ public sealed partial class GameAdapter
     internal static Node? AdvisorScreen(DecisionFrame frame)
     {
         if (ActiveScreenContext.Instance.GetCurrentScreen() is not Node screen || !LiveVisible(screen) ||
-            screen.GetType().Name != frame.Scene || Member(frame.State, "sceneInstance") is ulong id && id != screen.GetInstanceId())
+            (screen is NMapScreen ? nameof(NMapScreen) : screen.GetType().Name) != frame.Scene ||
+            Member(frame.State, "sceneInstance") is ulong id && id != screen.GetInstanceId())
             return null;
         return screen;
     }

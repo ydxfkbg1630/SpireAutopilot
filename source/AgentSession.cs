@@ -20,7 +20,7 @@ public sealed class AgentSession
     private readonly object gate = new();
     private static readonly JsonSerializerOptions TextJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    internal SessionRequest Prepare(SessionIdentity next, bool responses, bool serverState, string stable, string fullStable, string changing, string fullChanging, int maximumTurns, int maximumBytes, double maximumHistoryRatio, bool persistent)
+    internal SessionRequest Prepare(SessionIdentity next, bool responses, bool serverState, string stable, string fullStable, string changing, string fullChanging, int maximumTurns, int maximumBytes, double maximumHistoryRatio, bool persistent, bool single = false)
     {
         lock (gate)
         {
@@ -36,6 +36,20 @@ public sealed class AgentSession
         {
             fullStable = LiveDictionary(fullStable, fullChanging);
             stable = !rebase && lastStable != null ? ExtendDictionary(lastStable, fullStable) : fullStable;
+        }
+        if (single)
+        {
+            // Some local bridges forward just one user message. A complete snapshot
+            // doubles as a new base for subsequent turns with ordinary history.
+            var turn = JsonNode.Parse(fullChanging)!.AsObject();
+            foreach (var field in JsonNode.Parse(fullStable)!.AsObject())
+                turn[field.Key] = field.Value?.DeepClone();
+            if (turn["actions"] is JsonArray buttons && turn["scene"]?.ToString() != "PilotChat")
+                turn["allowedActionIds"] = new JsonArray(buttons.Select(b => b?["id"]?.DeepClone()).ToArray());
+            var one = new[] { Message("user", turn.ToJsonString(TextJson)) };
+            int bytes = Bytes(one);
+            return new SessionRequest(revision, one, one, fullStable, fullStable, null, 0,
+                new AgentSessionInfo("single_snapshot", 1, bytes, reason), bytes);
         }
         if (rebase || stable != lastStable)
             additions.Add(Message("user", rebase ? fullStable : StableAddition(lastStable, stable)));
