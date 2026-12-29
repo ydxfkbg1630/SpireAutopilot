@@ -1,0 +1,3124 @@
+diff --git a/src/HotKernel/Import/HotRootBuilder.cs b/src/HotKernel/Import/HotRootBuilder.cs
+index 9e4496fc..f16b1e43 100644
+--- a/src/HotKernel/Import/HotRootBuilder.cs
++++ b/src/HotKernel/Import/HotRootBuilder.cs
+@@ -1352,7 +1352,7 @@ internal static partial class HotRootBuilder
+                 break;
+ 
+             case ImpaledPower impaled:
+-                PackImpaledPower(impaled, ownerSlot, arrows, ref hot, out aux0, out aux1);
++                PackImpaledPower(state, impaled, ownerSlot, arrows, ref hot, out aux0, out aux1);
+                 break;
+ 
+             case AimPower aim:
+@@ -1664,6 +1664,7 @@ internal static partial class HotRootBuilder
+     }
+ 
+     private static void PackImpaledPower(
++        CombatState state,
+         ImpaledPower impaled,
+         byte ownerSlot,
+         IReadOnlyList<ArrowSlot> arrows,
+@@ -1678,6 +1679,11 @@ internal static partial class HotRootBuilder
+         int enemyIndex = ownerSlot >= 3 && ownerSlot < 3 + HotLimits.MaxEnemies ? ownerSlot - 3 : -1;
+         for (int a = 0; a < impaledArrows.Count; a++)
+         {
++            // Enemy Impaled stacks can contain arrows from several players. Only
++            // the local quiver is projected into this root. Keep the shared hit
++            // counter and retain the strict orphan check for genuinely lost arrows.
++            if (state.Players.Count > 1 && IsPartyArrow(state, arrows, impaledArrows[a]))
++                continue;
+             int arrowIdx = HotImportSupport.ArrowSlotIndex(arrows, impaledArrows[a]);
+             if (arrowIdx < 0)
+                 continue;
+@@ -1695,6 +1701,19 @@ internal static partial class HotRootBuilder
+         aux1 = packedArrows | (packedCount << 25);
+     }
+ 
++    private static bool IsPartyArrow(CombatState state, IReadOnlyList<ArrowSlot> local, ArrowSlot arrow)
++    {
++        foreach (Player player in state.Players)
++        {
++            if (player.PlayerCombatState?.Arrows is not { } slots || ReferenceEquals(local, slots))
++                continue;
++            for (int i = 0; i < slots.Count; i++)
++                if (ReferenceEquals(slots[i], arrow))
++                    return true;
++        }
++        return false;
++    }
++
+     private static int CaptureCardPrivate(CardModel card)
+         => card switch
+         {
+diff --git a/src/HotKernel/Rules/HotCatalog.Cards.cs b/src/HotKernel/Rules/HotCatalog.Cards.cs
+index 5d99ea03..4b866e10 100644
+--- a/src/HotKernel/Rules/HotCatalog.Cards.cs
++++ b/src/HotKernel/Rules/HotCatalog.Cards.cs
+@@ -1138,7 +1138,7 @@ internal static class HotCardCatalog
+                 ops.Add(new HotCardEffectOp(HotCardOpKind.ApplyPowerSelf, HotCardOpFlags.UseCardMagic, (short)ensurePowerDefId(HotPowerId.FastenPower)));
+                 break;
+             case HotCustomCardId.Fear:
+-                ops.Add(new HotCardEffectOp(HotCardOpKind.Attack, HotCardOpFlags.UseCardDamage, 0));
++                // Fear is a skill. Even a zero-base attack adds Strength and triggers on-hit effects.
+                 ops.Add(new HotCardEffectOp(HotCardOpKind.ApplyPowerTarget, HotCardOpFlags.UseCardMagic, (short)ensurePowerDefId(HotPowerId.VulnerablePower)));
+                 break;
+             case HotCustomCardId.FeelNoPain:
+diff --git a/src/HotKernel/Sim/HotCombatEngine.Damage.cs b/src/HotKernel/Sim/HotCombatEngine.Damage.cs
+index abefefa3..1a05e86a 100644
+--- a/src/HotKernel/Sim/HotCombatEngine.Damage.cs
++++ b/src/HotKernel/Sim/HotCombatEngine.Damage.cs
+@@ -338,6 +338,27 @@ internal static partial class HotCombatEngine
+         int cardIdx = RefreshCardIdxByUid(in s, source.CardIdx, source.CardUid);
+         decimal amount = ComputeModifiedDamage(ref s, ref cold, rules, scratch, source.DealerSlot,
+             targetSlot, baseDamage, source.Powered, cardIdx, source.CardDefId, source.CapOnlyModifiers);
++        // CreatureCmd.Damage computes attack damage once, then settles against the state
++        // AFTER BeforeDamageReceived. Its earlier preview is only for hit effects.
++        // Thorns may kill an explosive attacker and spend block before this hit lands.
++        if ((s.ActiveHookMask & (ulong)HotHookMask.BeforeDamageReceived) != 0)
++        {
++            HotHookArgs args = new()
++            {
++                ActorSlot = source.DealerSlot,
++                TargetSlot = targetSlot,
++                CardIdx = RefreshCardIdxByUid(in s, cardIdx, source.CardUid),
++                CardUid = source.CardUid,
++                CardDefId = source.CardDefId,
++                IsPoweredAttack = source.Powered,
++                IsUnblockable = source.Unblockable,
++                Amount = (int)Math.Clamp(amount, 0m, SettlementCeilingDecimal),
++            };
++            DispatchHooks(ref s, ref cold, rules, scratch, HotHookMask.BeforeDamageReceived, ref args);
++            if (scratch.NeedsChoice || (target.Flags & HotCreatureFlags.Alive) == 0 || target.CurrentHp <= 0)
++                return 0;
++        }
++
+         decimal modifiedAmount = PreviewDamageCap(ref s, ref cold, rules, scratch, in source,
+             targetSlot, amount, preBlock: true, phase: 0, out _);
+         decimal remaining = modifiedAmount;
+@@ -380,25 +401,7 @@ internal static partial class HotCombatEngine
+                 && decimal.Truncate(redirectToOsty ? redirectedAmount : remaining) == 0m,
+         };
+ 
+-        if ((s.ActiveHookMask & (ulong)HotHookMask.BeforeDamageReceived) != 0)
+-        {
+-            HotHookArgs args = new()
+-            {
+-                ActorSlot = source.DealerSlot,
+-                TargetSlot = targetSlot,
+-                CardIdx = RefreshCardIdxByUid(in s, cardIdx, source.CardUid),
+-                CardUid = source.CardUid,
+-                CardDefId = source.CardDefId,
+-                IsPoweredAttack = source.Powered,
+-                IsUnblockable = source.Unblockable,
+-                Amount = (int)Math.Clamp(modifiedAmount, 0m, SettlementCeilingDecimal),
+-            };
+-            DispatchHooks(ref s, ref cold, rules, scratch, HotHookMask.BeforeDamageReceived, ref args);
+-            if (scratch.NeedsChoice)
+-                return 0;
+-        }
+-
+-        // Apply the preview's amounts to the live receivers. Block gained during the hook remains available.
++        // Apply the post-hook amounts once to each receiver.
+         if (redirectToWuppy)
+             s.Wuppy.CurrentHp = Math.Max(0, s.Wuppy.CurrentHp - wuppy.Unblocked);
+         blockTarget.Block = Math.Max(0, blockTarget.Block - original.Blocked);
+diff --git a/src/HotSearch/HotBeamRetention.cs b/src/HotSearch/HotBeamRetention.cs
+index 51f27562..49ad77a4 100644
+--- a/src/HotSearch/HotBeamRetention.cs
++++ b/src/HotSearch/HotBeamRetention.cs
+@@ -38,11 +38,35 @@ internal sealed class HotBeamRetention : IDisposable
+         public ushort Rank;
+     }
+ 
++    // Fixed for a sorted bucket, shared by every niche and the subsequent Pareto pass.
++    // Keep live clone counts and selection marks separate from these cached values.
++    private readonly struct ParetoKey
++    {
++        public readonly long Score;
++        public readonly int NetLoss;
++        public readonly ushort Rank;
++        public readonly ushort Remaining;
++
++        public ParetoKey(in HotSearchNode node, bool useRolloutScores, bool preserveTheft, in HpEvalContext hpCtx)
++        {
++            Score = PrimaryScore(in node, useRolloutScores);
++            NetLoss = EffectiveNetHpLossCenti(in node, in hpCtx);
++            Rank = node.SearchRank(useRolloutScores, preserveTheft);
++            Remaining = (ushort)(node.AliveEnemyCount + node.RevivingEnemyCount);
++        }
++
++        [MethodImpl(MethodImplOptions.AggressiveInlining)]
++        public bool CanDominate(in ParetoKey candidate)
++            => Score >= candidate.Score && NetLoss <= candidate.NetLoss
++                && Rank >= candidate.Rank && Remaining <= candidate.Remaining;
++    }
++
+     private int[] _bucketBuffer;
+     private int[] _setupGroupBuffer = [];
+     private int[] _scratchIndices;
+     private int[] _selectedLocalIndices;
+     private PrimarySortKey[] _sortKeys;
++    private ParetoKey[] _paretoKeys;
+     private HotSearchNode[] _localNodes;
+     private byte[] _selectedMarks;
+     private ulong[] _nodeSigs;
+@@ -102,6 +126,7 @@ internal sealed class HotBeamRetention : IDisposable
+         _scratchIndices = ArrayPool<int>.Shared.Rent(cap);
+         _selectedLocalIndices = ArrayPool<int>.Shared.Rent(cap);
+         _sortKeys = ArrayPool<PrimarySortKey>.Shared.Rent(cap);
++        _paretoKeys = ArrayPool<ParetoKey>.Shared.Rent(cap + Math.Min(cap, 2048) + NicheSlotCount * PerNicheParetoTopK);
+         _localNodes = ArrayPool<HotSearchNode>.Shared.Rent(cap);
+         _selectedMarks = ArrayPool<byte>.Shared.Rent(cap);
+         _nodeSigs = ArrayPool<ulong>.Shared.Rent(cap);
+@@ -919,6 +944,7 @@ internal sealed class HotBeamRetention : IDisposable
+             {
+                 ref readonly HotSearchNode n = ref arena.GetRef(bucketNodes[i]);
+                 localNodes[i] = n;
++                _paretoKeys[i] = new ParetoKey(in n, useRolloutScores, preserveTheft, in hpCtx);
+                 if (useRolloutScores && n.HasRolloutScore)
+                     hasRolloutCandidates = true;
+                 else if (!isTurnBoundary && n.HasChoiceLookahead)
+@@ -934,6 +960,7 @@ internal sealed class HotBeamRetention : IDisposable
+             {
+                 ref readonly HotSearchNode n = ref arena.GetRef(bucketNodes[i]);
+                 localNodes[i] = n;
++                _paretoKeys[i] = new ParetoKey(in n, useRolloutScores, preserveTheft, in hpCtx);
+                 if (useRolloutScores && n.HasRolloutScore)
+                     hasRolloutCandidates = true;
+                 else if (!isTurnBoundary && n.HasChoiceLookahead)
+@@ -1001,7 +1028,7 @@ internal sealed class HotBeamRetention : IDisposable
+             selectedCount += SelectTopKUnmarked(
+                 bucketNodes, localNodes, marks, nodeSigs, nodeFineSigs, sigKeys, sigCounts, sigFirstStruct, sigSecondStruct, fineSigKeys, fineSigCounts, sigMask, maxClonesPerSig, maxFineClones,
+                 take: Math.Min(quota - selectedCount, Math.Min(4, Math.Max(1, quota / 8))), paretoExtra: 0, dst[selectedCount..], selectedLocalIdx[selectedCount..], Span<int>.Empty, out _,
+-                new TempoComparer(false, preserveTheft, hpCtx));
++                new TempoComparer(_paretoKeys, preserveTheft, forceStaticScore: useRolloutScores));
+         }
+ 
+         // Pass 1: Enforce two-level caps (coarseSig < maxClonesPerSig, fineSig < maxFineClones) across
+@@ -1068,6 +1095,10 @@ internal sealed class HotBeamRetention : IDisposable
+                         seenKeys[j + 1] = key;
+                     }
+ 
++                    // During this pass marks only become selected and clone counts only
++                    // increase. For each potion signature resume after its last admission.
++                    Span<int> nextByPotion = stackalloc int[MaxDistinctPotionSignatures];
++                    nextByPotion.Clear();
+                     bool anyAdded = true;
+                     while (anyAdded && selectedCount < potionDiversityLimit)
+                     {
+@@ -1075,7 +1106,9 @@ internal sealed class HotBeamRetention : IDisposable
+                         for (int s = 0; s < seenCount && selectedCount < potionDiversityLimit; s++)
+                         {
+                             ulong targetSig = seenKeys[s];
+-                            for (int i = 0; i < count; i++)
++                            int start = nextByPotion[s];
++                            nextByPotion[s] = count;
++                            for (int i = start; i < count; i++)
+                             {
+                                 if (marks[i] != 0)
+                                     continue;
+@@ -1086,6 +1119,7 @@ internal sealed class HotBeamRetention : IDisposable
+                                     marks[i] = 1;
+                                     selectedLocalIdx[selectedCount] = i;
+                                     dst[selectedCount++] = bucketNodes[i];
++                                    nextByPotion[s] = i + 1;
+                                     anyAdded = true;
+                                     break;
+                                 }
+@@ -1318,7 +1352,7 @@ internal sealed class HotBeamRetention : IDisposable
+                 selectedLocalIdx[selectedCount..],
+                 nichePareto.Slice(6 * PerNicheParetoTopK, PerNicheParetoTopK),
+                 out nicheParetoCounts[6],
+-                new StrategyComparer(useRolloutScores, preserveTheft, hpCtx));
++                new StrategyComparer(_paretoKeys, preserveTheft));
+         }
+ 
+         // Niche 2 — Survival / HP Preservation (~18%: min DeathSave [or deferred after PlayerHp when rescuing],
+@@ -1347,7 +1381,7 @@ internal sealed class HotBeamRetention : IDisposable
+                 selectedLocalIdx[selectedCount..],
+                 nichePareto.Slice(1 * PerNicheParetoTopK, PerNicheParetoTopK),
+                 out nicheParetoCounts[1],
+-                new SurvivalComparer(useRolloutScores, preserveTheft, hpCtx, hasAnyStrategy));
++                new SurvivalComparer(_paretoKeys, preserveTheft, hpCtx.AlchemizeGrowthBudget, hasAnyStrategy));
+         }
+ 
+         // Niche 3 — Tempo / Kill Speed (~15%: min DeathSave, min Alive+Reviving, min EnemyHp).
+@@ -1375,7 +1409,7 @@ internal sealed class HotBeamRetention : IDisposable
+                 selectedLocalIdx[selectedCount..],
+                 nichePareto.Slice(2 * PerNicheParetoTopK, PerNicheParetoTopK),
+                 out nicheParetoCounts[2],
+-                new TempoComparer(useRolloutScores, preserveTheft, hpCtx));
++                new TempoComparer(_paretoKeys, preserveTheft));
+         }
+ 
+         // Niche 4 — Generic Persistent Board Investment (~18%: unclamped domain-agnostic state delta, ZERO card IDs).
+@@ -1403,7 +1437,7 @@ internal sealed class HotBeamRetention : IDisposable
+                 selectedLocalIdx[selectedCount..],
+                 nichePareto.Slice(3 * PerNicheParetoTopK, PerNicheParetoTopK),
+                 out nicheParetoCounts[3],
+-                new BoardInvestmentComparer(useRolloutScores, preserveTheft, hpCtx));
++                new BoardInvestmentComparer(_paretoKeys, preserveTheft));
+         }
+ 
+         // Niche 5a — Optionality / Mid-Turn Combo (max PlayableHandCount + Energy/Stars + DrawNextTurn).
+@@ -1431,7 +1465,7 @@ internal sealed class HotBeamRetention : IDisposable
+                 selectedLocalIdx[selectedCount..],
+                 nichePareto.Slice(4 * PerNicheParetoTopK, PerNicheParetoTopK),
+                 out nicheParetoCounts[4],
+-                new OptionalityComparer(useRolloutScores, isTurnBoundary, preserveTheft, preserveEnergy, hpCtx));
++                new OptionalityComparer(_paretoKeys, isTurnBoundary, preserveTheft, preserveEnergy));
+         }
+ 
+         // Niche 5b — True Full-Pool Pareto scanning top-32 from EACH niche (round-robin interleaved so
+@@ -1439,6 +1473,9 @@ internal sealed class HotBeamRetention : IDisposable
+         if (paretoQuota > 0 && selectedCount < quota)
+         {
+             Span<int> paretoPool = stackalloc int[NicheSlotCount * PerNicheParetoTopK];
++            // Keep both dense dominance scans contiguous after the per-node cache.
++            Span<ParetoKey> selectedKeys = _paretoKeys.AsSpan(count, quota);
++            Span<ParetoKey> poolKeys = _paretoKeys.AsSpan(count + quota, paretoPool.Length);
+             int paretoPoolCount = 0;
+ 
+             // Round-robin interleave order: Strategy(6, if active), BoardInvestment(3), Survival(1), Tempo(2), Optionality(4), PureRollout(5), Primary(0).
+@@ -1459,12 +1496,18 @@ internal sealed class HotBeamRetention : IDisposable
+                         || (useTwoLevel && GetSigCount(nodeFineSigs[idx], fineSigKeys, fineSigCounts, sigMask) >= maxFineClones))
+                         continue;
+                     marks[idx] = 2;
++                    poolKeys[paretoPoolCount] = _paretoKeys[idx];
+                     paretoPool[paretoPoolCount++] = idx;
+                 }
+             }
+ 
+             int paretoBudget = Math.Min(paretoQuota, quota - selectedCount);
+             int paretoAdded = 0;
++            if (paretoPoolCount > 0)
++            {
++                for (int s = 0; s < selectedCount; s++)
++                    selectedKeys[s] = _paretoKeys[selectedLocalIdx[s]];
++            }
+ 
+             for (int p = 0; p < paretoPoolCount && paretoAdded < paretoBudget; p++)
+             {
+@@ -1492,17 +1535,17 @@ internal sealed class HotBeamRetention : IDisposable
+                         maxClonesPerSig,
+                         maxFineClones,
+                         selectedLocalIdx[..selectedCount],
++                        selectedKeys[..selectedCount],
+                         paretoPool[..paretoPoolCount],
++                        poolKeys[..paretoPoolCount],
+                         p,
+-                        useRolloutScores,
+                         allowDeathSaveRescue,
+                         preserveTheft,
+                         preserveEnergy,
+                         forcedPotionSlotMask,
+                         requireExplicitPotion,
+                         hasPureGrowth,
+-                        hasRelic,
+-                        in hpCtx))
++                        hasRelic))
+                 {
+                     continue;
+                 }
+@@ -1511,6 +1554,7 @@ internal sealed class HotBeamRetention : IDisposable
+                     continue;
+ 
+                 marks[candIdx] = 1;
++                selectedKeys[selectedCount] = poolKeys[p];
+                 selectedLocalIdx[selectedCount] = candIdx;
+                 dst[selectedCount++] = candNodeId;
+                 paretoAdded++;
+@@ -1714,83 +1758,58 @@ internal sealed class HotBeamRetention : IDisposable
+ 
+     private interface INodeRankComparer
+     {
+-        int Compare(in HotSearchNode a, in HotSearchNode b);
++        int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB);
+     }
+ 
+-    private readonly struct StrategyComparer(
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        HpEvalContext hpCtx) : INodeRankComparer
++    private readonly struct StrategyComparer(ParetoKey[] keys, bool preserveTheft) : INodeRankComparer
+     {
+-        private readonly HpEvalContext _hpCtx = hpCtx;
+-
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
+-            => CompareStrategy(in a, in b, useRolloutScores, preserveTheft, in _hpCtx);
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
++            => CompareStrategy(in a, in b, in keys[idxA], in keys[idxB], preserveTheft);
+     }
+ 
+     private readonly struct SurvivalComparer(
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        HpEvalContext hpCtx,
+-        bool hasAnyStrategyTargets) : INodeRankComparer
++        ParetoKey[] keys, bool preserveTheft, int alchemizeGrowthBudget, bool hasAnyStrategyTargets) : INodeRankComparer
+     {
+-        private readonly HpEvalContext _hpCtx = hpCtx;
+-
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
+-            => CompareSurvival(in a, in b, useRolloutScores, preserveTheft, in _hpCtx, hasAnyStrategyTargets);
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
++            => CompareSurvival(in a, in b, in keys[idxA], in keys[idxB], preserveTheft, alchemizeGrowthBudget, hasAnyStrategyTargets);
+     }
+ 
+     private readonly struct TempoComparer(
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        HpEvalContext hpCtx) : INodeRankComparer
++        ParetoKey[] keys, bool preserveTheft, bool forceStaticScore = false) : INodeRankComparer
+     {
+-        private readonly HpEvalContext _hpCtx = hpCtx;
+-
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
+-            => CompareTempo(in a, in b, useRolloutScores, preserveTheft, in _hpCtx);
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
++            => CompareTempo(in a, in b, in keys[idxA], in keys[idxB], preserveTheft, forceStaticScore);
+     }
+ 
+-    private readonly struct BoardInvestmentComparer(
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        HpEvalContext hpCtx) : INodeRankComparer
++    private readonly struct BoardInvestmentComparer(ParetoKey[] keys, bool preserveTheft) : INodeRankComparer
+     {
+-        private readonly HpEvalContext _hpCtx = hpCtx;
+-
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
+-            => CompareBoardInvestment(in a, in b, useRolloutScores, preserveTheft, in _hpCtx);
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
++            => CompareBoardInvestment(in a, in b, in keys[idxA], in keys[idxB], preserveTheft);
+     }
+ 
+     private readonly struct OptionalityComparer(
+-        bool useRolloutScores,
+-        bool isTurnBoundary,
+-        bool preserveTheft,
+-        bool preserveEnergy,
+-        HpEvalContext hpCtx) : INodeRankComparer
++        ParetoKey[] keys, bool isTurnBoundary, bool preserveTheft, bool preserveEnergy) : INodeRankComparer
+     {
+-        private readonly HpEvalContext _hpCtx = hpCtx;
+-
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
+-            => CompareOptionality(in a, in b, useRolloutScores, isTurnBoundary, preserveTheft, preserveEnergy, in _hpCtx);
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
++            => CompareOptionality(in a, in b, in keys[idxA], in keys[idxB], isTurnBoundary, preserveTheft, preserveEnergy);
+     }
+ 
+     private readonly struct PureRolloutComparer(bool useRolloutScores, bool preserveTheft) : INodeRankComparer
+     {
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
+             => ComparePureRollout(in a, in b, useRolloutScores, preserveTheft);
+     }
+ 
+     private readonly struct ChoiceLookaheadComparer(bool useRolloutScores, bool preserveTheft) : INodeRankComparer
+     {
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-        public int Compare(in HotSearchNode a, in HotSearchNode b)
++        public int Compare(in HotSearchNode a, in HotSearchNode b, int idxA, int idxB)
+             => CompareChoiceLookahead(in a, in b, useRolloutScores, preserveTheft);
+     }
+ 
+@@ -1851,14 +1870,16 @@ internal sealed class HotBeamRetention : IDisposable
+                 continue;
+ 
+             ulong sig = nodeSigs[i];
+-            int rem = maxClonesPerSig - GetSigCount(sig, sigKeys, sigCounts, sigMask);
++            int selectedSlot = FindSigSlot(sig, sigKeys, sigMask);
++            int selected = sigCounts[selectedSlot];
++            int rem = maxClonesPerSig - selected;
+             if (rem <= 0)
+                 continue;
+             if (!fineSigKeys.IsEmpty && GetSigCount(nodeFineSigs[i], fineSigKeys, fineSigCounts, sigMask) >= maxFineClones)
+                 continue;
+ 
+             ulong candStruct = localNodes[i].StructuralHash;
+-            if (candStruct != 0UL && IsStructuralDuplicateInSelected(sig, candStruct, sigKeys, sigCounts, sigFirstStruct, sigSecondStruct, sigMask))
++            if (IsStructuralDuplicate(candStruct, selectedSlot, selected, sigFirstStruct, sigSecondStruct))
+                 continue;
+ 
+             int slot = (int)sig & heapSigMask;
+@@ -1995,18 +2016,8 @@ internal sealed class HotBeamRetention : IDisposable
+         if (heapSize == 0)
+             return 0;
+ 
+-        // Insertion-sort the <= totalK winners best-first (canonical deterministic order).
+-        for (int i = 1; i < heapSize; i++)
+-        {
+-            int key = heap[i];
+-            int j = i - 1;
+-            while (j >= 0 && IsBetter(key, heap[j], bucketNodes, localNodes, comparer))
+-            {
+-                heap[j + 1] = heap[j];
+-                j--;
+-            }
+-            heap[j + 1] = key;
+-        }
++        // Signature bookkeeping has finished. Reuse its index buffer as a stable sort workspace.
++        SortWinners(heap[..heapSize], heapSigWorstIdx[..heapSize], bucketNodes, localNodes, comparer);
+ 
+         int added = 0;
+         int extraCount = 0;
+@@ -2041,6 +2052,61 @@ internal sealed class HotBeamRetention : IDisposable
+         return added;
+     }
+ 
++    private static void SortWinners<TComparer>(
++        Span<int> winners,
++        Span<int> scratch,
++        ReadOnlySpan<int> bucketNodes,
++        ReadOnlySpan<HotSearchNode> localNodes,
++        TComparer comparer)
++        where TComparer : struct, INodeRankComparer
++    {
++        // Each niche starts with a worst-first heap. Insertion sorting the entire heap
++        // is quadratic for large beams, especially when adding the Pareto runners-up.
++        const int run = 8;
++        for (int start = 0; start < winners.Length; start += run)
++        {
++            int end = Math.Min(start + run, winners.Length);
++            for (int i = start + 1; i < end; i++)
++            {
++                int key = winners[i];
++                int j = i;
++                while (j > start && IsBetter(key, winners[j - 1], bucketNodes, localNodes, comparer))
++                {
++                    winners[j] = winners[j - 1];
++                    j--;
++                }
++                winners[j] = key;
++            }
++        }
++
++        bool copyBack = false;
++        for (int width = run; width < winners.Length; width *= 2)
++        {
++            for (int start = 0; start < winners.Length; start += width * 2)
++            {
++                int mid = Math.Min(start + width, winners.Length);
++                int end = Math.Min(mid + width, winners.Length);
++                int left = start, right = mid, dest = start;
++                while (left < mid && right < end)
++                {
++                    // Equal ranks keep the original heap order, just as in insertion sort.
++                    scratch[dest++] = IsBetter(winners[right], winners[left], bucketNodes, localNodes, comparer)
++                        ? winners[right++] : winners[left++];
++                }
++                while (left < mid)
++                    scratch[dest++] = winners[left++];
++                while (right < end)
++                    scratch[dest++] = winners[right++];
++            }
++            Span<int> temp = winners;
++            winners = scratch;
++            scratch = temp;
++            copyBack = !copyBack;
++        }
++        if (copyBack)
++            winners.CopyTo(scratch);
++    }
++
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static void SiftDownHeap<TComparer>(
+         Span<int> heap,
+@@ -2170,7 +2236,7 @@ internal sealed class HotBeamRetention : IDisposable
+     {
+         ref readonly HotSearchNode a = ref localNodes[idxA];
+         ref readonly HotSearchNode b = ref localNodes[idxB];
+-        int cmp = comparer.Compare(in a, in b);
++        int cmp = comparer.Compare(in a, in b, idxA, idxB);
+         return cmp < 0 || (cmp == 0 && TieBreakDeterministic(in a, bucketNodes[idxA], in b, bucketNodes[idxB]) < 0);
+     }
+ 
+@@ -2286,13 +2352,13 @@ internal sealed class HotBeamRetention : IDisposable
+     private static int CompareStrategy(
+         in HotSearchNode a,
+         in HotSearchNode b,
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        in HpEvalContext hpCtx)
++        in ParetoKey aKey,
++        in ParetoKey bKey,
++        bool preserveTheft)
+     {
+         int cmp = a.DeathSaveUseCount.CompareTo(b.DeathSaveUseCount);
+         if (cmp != 0) return cmp;
+-        cmp = b.SearchRank(useRolloutScores, preserveTheft).CompareTo(a.SearchRank(useRolloutScores, preserveTheft));
++        cmp = bKey.Rank.CompareTo(aKey.Rank);
+         if (cmp != 0) return cmp;
+         if (preserveTheft)
+         {
+@@ -2305,38 +2371,39 @@ internal sealed class HotBeamRetention : IDisposable
+         if (cmp != 0) return cmp;
+         cmp = a.RelicDistance.CompareTo(b.RelicDistance);
+         if (cmp != 0) return cmp;
+-        int aNetLoss = EffectiveNetHpLossCenti(in a, in hpCtx);
+-        int bNetLoss = EffectiveNetHpLossCenti(in b, in hpCtx);
++        int aNetLoss = aKey.NetLoss;
++        int bNetLoss = bKey.NetLoss;
+         cmp = aNetLoss.CompareTo(bNetLoss);
+         if (cmp != 0) return cmp;
+-        return PrimaryScore(in b, useRolloutScores).CompareTo(PrimaryScore(in a, useRolloutScores));
++        return bKey.Score.CompareTo(aKey.Score);
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static int CompareSurvival(
+         in HotSearchNode a,
+         in HotSearchNode b,
+-        bool useRolloutScores,
++        in ParetoKey aKey,
++        in ParetoKey bKey,
+         bool preserveTheft,
+-        in HpEvalContext hpCtx,
++        int alchemizeGrowthBudget,
+         bool hasAnyStrategyTargets)
+     {
+         int cmp = a.DeathSaveUseCount.CompareTo(b.DeathSaveUseCount);
+         if (cmp != 0) return cmp;
+-        cmp = b.SearchRank(useRolloutScores, preserveTheft).CompareTo(a.SearchRank(useRolloutScores, preserveTheft));
++        cmp = bKey.Rank.CompareTo(aKey.Rank);
+         if (cmp != 0) return cmp;
+         if (preserveTheft)
+         {
+             cmp = CompareTheft(in a, in b);
+             if (cmp != 0) return cmp;
+         }
+-        int aNetLoss = EffectiveNetHpLossCenti(in a, in hpCtx);
+-        int bNetLoss = EffectiveNetHpLossCenti(in b, in hpCtx);
++        int aNetLoss = aKey.NetLoss;
++        int bNetLoss = bKey.NetLoss;
+         if (hasAnyStrategyTargets)
+         {
+-            aNetLoss -= (a.StrategicHpCredit - a.AlchemizeCount * hpCtx.AlchemizeGrowthBudget)
++            aNetLoss -= (a.StrategicHpCredit - a.AlchemizeCount * alchemizeGrowthBudget)
+                 * HotSearchConstants.HpFixedScale;
+-            bNetLoss -= (b.StrategicHpCredit - b.AlchemizeCount * hpCtx.AlchemizeGrowthBudget)
++            bNetLoss -= (b.StrategicHpCredit - b.AlchemizeCount * alchemizeGrowthBudget)
+                 * HotSearchConstants.HpFixedScale;
+         }
+         cmp = aNetLoss.CompareTo(bNetLoss);
+@@ -2349,20 +2416,24 @@ internal sealed class HotBeamRetention : IDisposable
+         if (cmp != 0) return cmp;
+         cmp = a.EnemyHp.CompareTo(b.EnemyHp);
+         if (cmp != 0) return cmp;
+-        return PrimaryScore(in b, useRolloutScores).CompareTo(PrimaryScore(in a, useRolloutScores));
++        return bKey.Score.CompareTo(aKey.Score);
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static int CompareTempo(
+         in HotSearchNode a,
+         in HotSearchNode b,
+-        bool useRolloutScores,
++        in ParetoKey aKey,
++        in ParetoKey bKey,
+         bool preserveTheft,
+-        in HpEvalContext hpCtx)
++        bool forceStaticScore)
+     {
+         int cmp = a.DeathSaveUseCount.CompareTo(b.DeathSaveUseCount);
+         if (cmp != 0) return cmp;
+-        cmp = b.SearchRank(useRolloutScores, preserveTheft).CompareTo(a.SearchRank(useRolloutScores, preserveTheft));
++        // The protected boss lane uses static scores even in rollout buckets.
++        cmp = forceStaticScore
++            ? b.SearchRank(false, preserveTheft).CompareTo(a.SearchRank(false, preserveTheft))
++            : bKey.Rank.CompareTo(aKey.Rank);
+         if (cmp != 0) return cmp;
+         if (preserveTheft)
+         {
+@@ -2375,24 +2446,24 @@ internal sealed class HotBeamRetention : IDisposable
+         if (cmp != 0) return cmp;
+         cmp = a.EnemyHp.CompareTo(b.EnemyHp);
+         if (cmp != 0) return cmp;
+-        int aNetLoss = EffectiveNetHpLossCenti(in a, in hpCtx);
+-        int bNetLoss = EffectiveNetHpLossCenti(in b, in hpCtx);
++        int aNetLoss = aKey.NetLoss;
++        int bNetLoss = bKey.NetLoss;
+         cmp = aNetLoss.CompareTo(bNetLoss);
+         if (cmp != 0) return cmp;
+-        return PrimaryScore(in b, useRolloutScores).CompareTo(PrimaryScore(in a, useRolloutScores));
++        return forceStaticScore ? b.Score.CompareTo(a.Score) : bKey.Score.CompareTo(aKey.Score);
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static int CompareBoardInvestment(
+         in HotSearchNode a,
+         in HotSearchNode b,
+-        bool useRolloutScores,
+-        bool preserveTheft,
+-        in HpEvalContext hpCtx)
++        in ParetoKey aKey,
++        in ParetoKey bKey,
++        bool preserveTheft)
+     {
+         int cmp = a.DeathSaveUseCount.CompareTo(b.DeathSaveUseCount);
+         if (cmp != 0) return cmp;
+-        cmp = b.SearchRank(useRolloutScores, preserveTheft).CompareTo(a.SearchRank(useRolloutScores, preserveTheft));
++        cmp = bKey.Rank.CompareTo(aKey.Rank);
+         if (cmp != 0) return cmp;
+         if (preserveTheft)
+         {
+@@ -2403,28 +2474,28 @@ internal sealed class HotBeamRetention : IDisposable
+         long bInvest = (long)b.BoardInvestment * 16_000L + (long)b.SetupScore * 18_000L;
+         cmp = bInvest.CompareTo(aInvest);
+         if (cmp != 0) return cmp;
+-        int aNetLoss = EffectiveNetHpLossCenti(in a, in hpCtx);
+-        int bNetLoss = EffectiveNetHpLossCenti(in b, in hpCtx);
++        int aNetLoss = aKey.NetLoss;
++        int bNetLoss = bKey.NetLoss;
+         cmp = aNetLoss.CompareTo(bNetLoss);
+         if (cmp != 0) return cmp;
+         cmp = b.SetupScore.CompareTo(a.SetupScore);
+         if (cmp != 0) return cmp;
+-        return PrimaryScore(in b, useRolloutScores).CompareTo(PrimaryScore(in a, useRolloutScores));
++        return bKey.Score.CompareTo(aKey.Score);
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static int CompareOptionality(
+         in HotSearchNode a,
+         in HotSearchNode b,
+-        bool useRolloutScores,
++        in ParetoKey aKey,
++        in ParetoKey bKey,
+         bool isTurnBoundary,
+         bool preserveTheft,
+-        bool preserveEnergy,
+-        in HpEvalContext hpCtx)
++        bool preserveEnergy)
+     {
+         int cmp = a.DeathSaveUseCount.CompareTo(b.DeathSaveUseCount);
+         if (cmp != 0) return cmp;
+-        cmp = b.SearchRank(useRolloutScores, preserveTheft).CompareTo(a.SearchRank(useRolloutScores, preserveTheft));
++        cmp = bKey.Rank.CompareTo(aKey.Rank);
+         if (cmp != 0) return cmp;
+         if (preserveTheft)
+         {
+@@ -2452,11 +2523,11 @@ internal sealed class HotBeamRetention : IDisposable
+         long bInvest = (long)b.BoardInvestment * 16_000L + (long)b.SetupScore * 18_000L;
+         cmp = bInvest.CompareTo(aInvest);
+         if (cmp != 0) return cmp;
+-        int aNetLoss = EffectiveNetHpLossCenti(in a, in hpCtx);
+-        int bNetLoss = EffectiveNetHpLossCenti(in b, in hpCtx);
++        int aNetLoss = aKey.NetLoss;
++        int bNetLoss = bKey.NetLoss;
+         cmp = aNetLoss.CompareTo(bNetLoss);
+         if (cmp != 0) return cmp;
+-        return PrimaryScore(in b, useRolloutScores).CompareTo(PrimaryScore(in a, useRolloutScores));
++        return bKey.Score.CompareTo(aKey.Score);
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+@@ -2530,29 +2601,30 @@ internal sealed class HotBeamRetention : IDisposable
+         byte maxClonesPerSig,
+         byte maxFineClones,
+         ReadOnlySpan<int> selectedLocalIndices,
++        ReadOnlySpan<ParetoKey> selectedKeys,
+         ReadOnlySpan<int> paretoPoolIndices,
++        ReadOnlySpan<ParetoKey> poolKeys,
+         int candidatePoolPos,
+-        bool useRolloutScores,
+         bool allowDeathSaveRescue,
+         bool preserveTheft,
+         bool preserveEnergy,
+         ushort forcedPotionSlotMask,
+         bool requireExplicitPotion,
+         bool hasPureGrowthTargets,
+-        bool hasRelicTargets,
+-        in HpEvalContext hpCtx)
++        bool hasRelicTargets)
+     {
+-        int candNetLoss = EffectiveNetHpLossCenti(in candidate, in hpCtx);
+-        int candRem = candidate.AliveEnemyCount + candidate.RevivingEnemyCount;
+-        long candPrimary = PrimaryScore(in candidate, useRolloutScores);
++        ref readonly ParetoKey candKey = ref poolKeys[candidatePoolPos];
+ 
+         for (int s = 0; s < selectedLocalIndices.Length; s++)
+         {
++            ref readonly ParetoKey otherKey = ref selectedKeys[s];
++            if (!otherKey.CanDominate(in candKey))
++                continue;
+             ref readonly HotSearchNode other = ref localNodes[selectedLocalIndices[s]];
+             if (DominatesCandidate(
+-                in other, in candidate, candNetLoss, candRem, candPrimary,
+-                useRolloutScores, allowDeathSaveRescue, preserveTheft, preserveEnergy, forcedPotionSlotMask, requireExplicitPotion,
+-                hasPureGrowthTargets, hasRelicTargets, in hpCtx))
++                in other, in candidate, in otherKey, in candKey,
++                allowDeathSaveRescue, preserveTheft, preserveEnergy, forcedPotionSlotMask, requireExplicitPotion,
++                hasPureGrowthTargets, hasRelicTargets))
+             {
+                 return true;
+             }
+@@ -2562,20 +2634,26 @@ internal sealed class HotBeamRetention : IDisposable
+         {
+             if (j == candidatePoolPos)
+                 continue;
++            ref readonly ParetoKey otherKey = ref poolKeys[j];
++            if (!otherKey.CanDominate(in candKey))
++                continue;
+             int otherIdx = paretoPoolIndices[j];
+             if (marks[otherIdx] == 1)
+                 continue; // Already tested via selectedLocalIndices.
+-            if (GetSigCount(nodeSigs[otherIdx], sigKeys, sigCounts, sigMask) >= maxClonesPerSig
+-                || (!fineSigKeys.IsEmpty && GetSigCount(nodeFineSigs[otherIdx], fineSigKeys, fineSigCounts, sigMask) >= maxFineClones))
+-                continue; // Saturated clone cannot be selected in Pass 1; do not let it block unsaturated lines.
+             ref readonly HotSearchNode other = ref localNodes[otherIdx];
+-            if (DominatesCandidate(
+-                in other, in candidate, candNetLoss, candRem, candPrimary,
+-                useRolloutScores, allowDeathSaveRescue, preserveTheft, preserveEnergy, forcedPotionSlotMask, requireExplicitPotion,
+-                hasPureGrowthTargets, hasRelicTargets, in hpCtx))
++            if (!DominatesCandidate(
++                in other, in candidate, in otherKey, in candKey,
++                allowDeathSaveRescue, preserveTheft, preserveEnergy, forcedPotionSlotMask, requireExplicitPotion,
++                hasPureGrowthTargets, hasRelicTargets))
+             {
+-                return true;
++                continue;
+             }
++            // Only an eligible dominator can block this candidate. Consult live clone
++            // counts here so earlier admissions are reflected in both signature caps.
++            if (GetSigCount(nodeSigs[otherIdx], sigKeys, sigCounts, sigMask) >= maxClonesPerSig
++                || (!fineSigKeys.IsEmpty && GetSigCount(nodeFineSigs[otherIdx], fineSigKeys, fineSigCounts, sigMask) >= maxFineClones))
++                continue;
++            return true;
+         }
+ 
+         return false;
+@@ -2585,21 +2663,24 @@ internal sealed class HotBeamRetention : IDisposable
+     private static bool DominatesCandidate(
+         in HotSearchNode other,
+         in HotSearchNode candidate,
+-        int candNetLoss,
+-        int candRem,
+-        long candPrimary,
+-        bool useRolloutScores,
++        in ParetoKey otherKey,
++        in ParetoKey candKey,
+         bool allowDeathSaveRescue,
+         bool preserveTheft,
+         bool preserveEnergy,
+         ushort forcedPotionSlotMask,
+         bool requireExplicitPotion,
+         bool hasPureGrowthTargets,
+-        bool hasRelicTargets,
+-        in HpEvalContext hpCtx)
++        bool hasRelicTargets)
+     {
+-        if (other.SearchRank(useRolloutScores, preserveTheft) < candidate.SearchRank(useRolloutScores, preserveTheft))
++        if (other.EnemyHp > candidate.EnemyHp
++            || other.PlayerHp < candidate.PlayerHp
++            || other.EffectiveDefense < candidate.EffectiveDefense
++            || other.OptionalityScore < candidate.OptionalityScore
++            || other.PlayableHandCount < candidate.PlayableHandCount)
++        {
+             return false;
++        }
+ 
+         if (allowDeathSaveRescue)
+         {
+@@ -2662,23 +2743,10 @@ internal sealed class HotBeamRetention : IDisposable
+                 strictlyBetterSpecial = true;
+         }
+ 
+-        int otherNetLoss = EffectiveNetHpLossCenti(in other, in hpCtx);
+-        if (otherNetLoss > candNetLoss
+-            || other.PlayerHp < candidate.PlayerHp
+-            || other.EffectiveDefense < candidate.EffectiveDefense
+-            || other.EnemyHp > candidate.EnemyHp)
+-        {
+-            return false;
+-        }
+-
+-        int otherRem = other.AliveEnemyCount + other.RevivingEnemyCount;
+-        if (otherRem > candRem
+-            || other.SetupScore < candidate.SetupScore
++        if (other.SetupScore < candidate.SetupScore
+             || other.BoardInvestment < candidate.BoardInvestment
+             || other.MaxDarkEvoke < candidate.MaxDarkEvoke
+             || other.TotalPoisonAndDoom < candidate.TotalPoisonAndDoom
+-            || other.OptionalityScore < candidate.OptionalityScore
+-            || other.PlayableHandCount < candidate.PlayableHandCount
+             || other.OptionalPaidPotionCount > candidate.OptionalPaidPotionCount
+             || other.PotionStrategicCost > candidate.PotionStrategicCost
+             || other.PotionInventoryCreditHp < candidate.PotionInventoryCreditHp)
+@@ -2721,17 +2789,13 @@ internal sealed class HotBeamRetention : IDisposable
+             }
+         }
+ 
+-        long otherPrimary = PrimaryScore(in other, useRolloutScores);
+-        if (otherPrimary < candPrimary)
+-            return false;
+-
+         return strictlyBetterSpecial
+             || other.DeathSaveUseCount < candidate.DeathSaveUseCount
+-            || otherNetLoss < candNetLoss
++            || otherKey.NetLoss < candKey.NetLoss
+             || other.PlayerHp > candidate.PlayerHp
+             || other.EffectiveDefense > candidate.EffectiveDefense
+             || other.EnemyHp < candidate.EnemyHp
+-            || otherRem < candRem
++            || otherKey.Remaining < candKey.Remaining
+             || other.SetupScore > candidate.SetupScore
+             || other.BoardInvestment > candidate.BoardInvestment
+             || other.MaxDarkEvoke > candidate.MaxDarkEvoke
+@@ -2741,7 +2805,7 @@ internal sealed class HotBeamRetention : IDisposable
+             || other.OptionalPaidPotionCount < candidate.OptionalPaidPotionCount
+             || other.PotionInventoryCreditHp > candidate.PotionInventoryCreditHp
+             || other.PotionStrategicCost < candidate.PotionStrategicCost
+-            || otherPrimary > candPrimary;
++            || otherKey.Score > candKey.Score;
+     }
+ 
+     /// <summary>
+@@ -2831,20 +2895,22 @@ internal sealed class HotBeamRetention : IDisposable
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-    private static byte GetSigCount(ulong sig, ReadOnlySpan<ulong> keys, ReadOnlySpan<byte> counts, int mask)
++    private static int FindSigSlot(ulong sig, ReadOnlySpan<ulong> keys, int mask)
+     {
+         int slot = (int)sig & mask;
+         while (true)
+         {
+             ulong k = keys[slot];
+-            if (k == 0UL)
+-                return 0;
+-            if (k == sig)
+-                return counts[slot];
++            if (k == 0UL || k == sig)
++                return slot;
+             slot = (slot + 1) & mask;
+         }
+     }
+ 
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static byte GetSigCount(ulong sig, ReadOnlySpan<ulong> keys, ReadOnlySpan<byte> counts, int mask)
++        => counts[FindSigSlot(sig, keys, mask)];
++
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     internal static ulong ComputeFineTacticalSignature(ulong coarseSig, in HotSearchNode n)
+     {
+@@ -2873,82 +2939,31 @@ internal sealed class HotBeamRetention : IDisposable
+         byte maxCoarse,
+         byte maxFine)
+     {
+-        if (fineKeys.IsEmpty)
+-            return TryConsumeSig(coarseSig, structHash, coarseKeys, coarseCounts, firstStruct, secondStruct, mask, maxCoarse);
+-        if (GetSigCount(coarseSig, coarseKeys, coarseCounts, mask) >= maxCoarse)
+-            return false;
+-        if (structHash != 0UL && IsStructuralDuplicateInSelected(coarseSig, structHash, coarseKeys, coarseCounts, firstStruct, secondStruct, mask))
++        // Both count tables are zeroed alongside their keys at bucket entry. Probe each
++        // table once, committing neither counter until both caps and structural checks pass.
++        int slot = FindSigSlot(coarseSig, coarseKeys, mask);
++        int count = coarseCounts[slot];
++        if (count >= maxCoarse || IsStructuralDuplicate(structHash, slot, count, firstStruct, secondStruct))
+             return false;
+-        if (GetSigCount(fineSig, fineKeys, fineCounts, mask) >= maxFine)
++        if (!fineKeys.IsEmpty && !TryConsumeSimpleSig(fineSig, fineKeys, fineCounts, mask, maxFine))
+             return false;
+-        if (!TryConsumeSig(coarseSig, structHash, coarseKeys, coarseCounts, firstStruct, secondStruct, mask, maxCoarse))
+-            return false;
+-        TryConsumeSimpleSig(fineSig, fineKeys, fineCounts, mask, maxFine);
+-        return true;
+-    }
+ 
+-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-    private static bool TryConsumeSimpleSig(ulong sig, Span<ulong> keys, Span<byte> counts, int mask, byte maxClones)
+-    {
+-        int slot = (int)sig & mask;
+-        while (true)
++        if (count == 0)
+         {
+-            ulong k = keys[slot];
+-            if (k == 0UL)
+-            {
+-                keys[slot] = sig;
+-                counts[slot] = 1;
+-                return true;
+-            }
+-            if (k == sig)
+-            {
+-                byte c = counts[slot];
+-                if (c >= maxClones)
+-                    return false;
+-                counts[slot] = (byte)(c + 1);
+-                return true;
+-            }
+-            slot = (slot + 1) & mask;
++            coarseKeys[slot] = coarseSig;
++            firstStruct[slot] = structHash;
++            secondStruct[slot] = 0UL;
+         }
+-    }
+-
+-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-    private static bool IsStructuralDuplicateInSelected(
+-        ulong sig,
+-        ulong structHash,
+-        ReadOnlySpan<ulong> keys,
+-        ReadOnlySpan<byte> counts,
+-        ReadOnlySpan<ulong> firstStruct,
+-        ReadOnlySpan<ulong> secondStruct,
+-        int mask)
+-    {
+-        int slot = (int)sig & mask;
+-        while (true)
++        else if (count == 1)
+         {
+-            ulong k = keys[slot];
+-            if (k == 0UL)
+-                return false;
+-            if (k == sig)
+-            {
+-                byte c = counts[slot];
+-                if (c == 0)
+-                    return false;
+-                return firstStruct[slot] == structHash || (c >= 2 && secondStruct[slot] == structHash);
+-            }
+-            slot = (slot + 1) & mask;
++            secondStruct[slot] = structHash;
+         }
++        coarseCounts[slot] = (byte)(count + 1);
++        return true;
+     }
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+-    private static bool TryConsumeSig(
+-        ulong sig,
+-        ulong structHash,
+-        Span<ulong> keys,
+-        Span<byte> counts,
+-        Span<ulong> firstStruct,
+-        Span<ulong> secondStruct,
+-        int mask,
+-        byte maxClones)
++    private static bool TryConsumeSimpleSig(ulong sig, Span<ulong> keys, Span<byte> counts, int mask, byte maxClones)
+     {
+         int slot = (int)sig & mask;
+         while (true)
+@@ -2958,8 +2973,6 @@ internal sealed class HotBeamRetention : IDisposable
+             {
+                 keys[slot] = sig;
+                 counts[slot] = 1;
+-                firstStruct[slot] = structHash;
+-                secondStruct[slot] = 0UL;
+                 return true;
+             }
+             if (k == sig)
+@@ -2967,13 +2980,6 @@ internal sealed class HotBeamRetention : IDisposable
+                 byte c = counts[slot];
+                 if (c >= maxClones)
+                     return false;
+-                if (structHash != 0UL)
+-                {
+-                    if (firstStruct[slot] == structHash || (c >= 2 && secondStruct[slot] == structHash))
+-                        return false;
+-                    if (c == 1)
+-                        secondStruct[slot] = structHash;
+-                }
+                 counts[slot] = (byte)(c + 1);
+                 return true;
+             }
+@@ -2981,6 +2987,12 @@ internal sealed class HotBeamRetention : IDisposable
+         }
+     }
+ 
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static bool IsStructuralDuplicate(
++        ulong structHash, int slot, int count, ReadOnlySpan<ulong> firstStruct, ReadOnlySpan<ulong> secondStruct)
++        => count != 0 && structHash != 0UL
++            && (firstStruct[slot] == structHash || (count >= 2 && secondStruct[slot] == structHash));
++
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static bool TryInsertUniqueHash(ulong hash, Span<ulong> keys, int mask)
+     {
+@@ -3209,6 +3221,12 @@ internal sealed class HotBeamRetention : IDisposable
+ 
+     private void EnsureCapacity(int required, int maxQuota)
+     {
++        int requiredParetoKeys = required + maxQuota + NicheSlotCount * PerNicheParetoTopK;
++        if (_paretoKeys.Length < requiredParetoKeys)
++        {
++            ArrayPool<ParetoKey>.Shared.Return(_paretoKeys);
++            _paretoKeys = ArrayPool<ParetoKey>.Shared.Rent(requiredParetoKeys);
++        }
+         if (required > _capacity)
+         {
+             int next = _capacity > 0 ? _capacity : 64;
+@@ -3309,6 +3327,11 @@ internal sealed class HotBeamRetention : IDisposable
+             ArrayPool<PrimarySortKey>.Shared.Return(_sortKeys, clearArray: false);
+             _sortKeys = [];
+         }
++        if (_paretoKeys.Length > 0)
++        {
++            ArrayPool<ParetoKey>.Shared.Return(_paretoKeys);
++            _paretoKeys = [];
++        }
+         if (_localNodes.Length > 0)
+         {
+             ArrayPool<HotSearchNode>.Shared.Return(_localNodes, clearArray: true);
+diff --git a/src/HotSearch/HotNodeArena.cs b/src/HotSearch/HotNodeArena.cs
+index 7cc2f5a0..cfd2fbd7 100644
+--- a/src/HotSearch/HotNodeArena.cs
++++ b/src/HotSearch/HotNodeArena.cs
+@@ -163,6 +163,8 @@ internal sealed class HotNodeArena : IDisposable
+     private readonly List<HotSearchNode[]> _nodeChunks = [];
+     private readonly List<HotChoiceSelection[]> _choiceChunks = [];
+     private int _nodeCount;
++    // AddNode replaces the whole slot. Cold is the sole reference and is immutable after insertion.
++    private int _coldNodeEnd;
+     private int _choiceCount;
+     private int[] _packedNodeIds = ArrayPool<int>.Shared.Rent(InitialPackedIndexCapacity);
+     private int _packedNodeCount;
+@@ -212,6 +214,8 @@ internal sealed class HotNodeArena : IDisposable
+         if (chunkIdx >= _nodeChunks.Count)
+             _nodeChunks.Add(ArrayPool<HotSearchNode>.Shared.Rent(ChunkSize));
+         _nodeChunks[chunkIdx][id & ChunkMask] = node;
++        if (node.Cold is not null)
++            _coldNodeEnd = id + 1;
+         if (node.StateHandle.Length > 0)
+         {
+             EnsurePackedIndexCapacity(_packedNodeCount + 1);
+@@ -367,6 +371,14 @@ internal sealed class HotNodeArena : IDisposable
+         return path;
+     }
+ 
++    private void ReleaseSidecars()
++    {
++        // The reference-free path touches no chunks, even for a very wide pass.
++        for (int i = 0, remaining = _coldNodeEnd; remaining > 0; i++, remaining -= ChunkSize)
++            Array.Clear(_nodeChunks[i], 0, Math.Min(remaining, ChunkSize));
++        _coldNodeEnd = 0;
++    }
++
+     /// <summary>
+     /// Resets the arena for a subsequent pass, keeping chunk 0 warm and returning extra chunks to the pool.
+     /// Clears managed references (<see cref="HotSearchNode.Cold"/>) so dead sidecars are not pinned.
+@@ -378,14 +390,13 @@ internal sealed class HotNodeArena : IDisposable
+         if (_disposed)
+             return;
+ 
+-        for (int i = 0, remaining = _nodeCount; remaining > 0; i++, remaining -= ChunkSize)
+-            Array.Clear(_nodeChunks[i], 0, Math.Min(remaining, ChunkSize));
++        ReleaseSidecars();
+ 
+         while (!retainChunks && _nodeChunks.Count > 1)
+         {
+             HotSearchNode[] tail = _nodeChunks[^1];
+             _nodeChunks.RemoveAt(_nodeChunks.Count - 1);
+-            ArrayPool<HotSearchNode>.Shared.Return(tail, clearArray: true);
++            ArrayPool<HotSearchNode>.Shared.Return(tail);
+         }
+ 
+         while (!retainChunks && _choiceChunks.Count > 1)
+@@ -417,8 +428,9 @@ internal sealed class HotNodeArena : IDisposable
+             _packedNodeIds = [];
+         }
+ 
++        ReleaseSidecars();
+         for (int i = 0; i < _nodeChunks.Count; i++)
+-            ArrayPool<HotSearchNode>.Shared.Return(_nodeChunks[i], clearArray: true);
++            ArrayPool<HotSearchNode>.Shared.Return(_nodeChunks[i]);
+         _nodeChunks.Clear();
+ 
+         for (int i = 0; i < _choiceChunks.Count; i++)
+diff --git a/src/HotSearch/HotParallelExpander.cs b/src/HotSearch/HotParallelExpander.cs
+index 874d85d3..6b820fee 100644
+--- a/src/HotSearch/HotParallelExpander.cs
++++ b/src/HotSearch/HotParallelExpander.cs
+@@ -116,7 +116,7 @@ internal sealed class HotExpansionWorkspace : IDisposable
+     internal const int TurnSetupChoiceResolvedCapacity = 384;
+     internal const int ChoiceTtSize = 1024;
+     internal const int ChoiceTtMask = ChoiceTtSize - 1;
+-    internal const int LocalProbeCacheSize = 256;
++    internal const int LocalProbeCacheSize = 1024;
+     internal const int LocalProbeCacheMask = LocalProbeCacheSize - 1;
+     internal const int MaxPendingForcedBoundsPerWave = 256;
+     internal const int LocalForcedBoundTableSize = 256;
+@@ -155,6 +155,7 @@ internal sealed class HotExpansionWorkspace : IDisposable
+ 
+     public HotStagedChild[] StagedChildren = [];
+     public int StagedChildCount;
++    private int _stagedColdEnd;
+     public HotChoiceSelection[] StagedChoices = [];
+     public int StagedChoiceCount;
+ 
+@@ -221,10 +222,11 @@ internal sealed class HotExpansionWorkspace : IDisposable
+ 
+     public void ResetWave()
+     {
+-        if (StagedChildCount > 0)
++        if (_stagedColdEnd > 0)
+         {
+-            for (int i = 0; i < StagedChildCount; i++)
++            for (int i = 0; i < _stagedColdEnd; i++)
+                 StagedChildren[i].Cold = null;
++            _stagedColdEnd = 0;
+         }
+         if (LocalChoiceTtHasCold)
+         {
+@@ -280,7 +282,7 @@ internal sealed class HotExpansionWorkspace : IDisposable
+         if (StagedChildren.Length < children)
+         {
+             if (StagedChildren.Length > 0)
+-                ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: true);
++                ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: _stagedColdEnd > 0);
+             StagedChildren = ArrayPool<HotStagedChild>.Shared.Rent(children);
+         }
+         if (StagedChoices.Length < choices)
+@@ -303,7 +305,7 @@ internal sealed class HotExpansionWorkspace : IDisposable
+             if (StagedChildCount > 0)
+                 StagedChildren.AsSpan(0, StagedChildCount).CopyTo(grown);
+             if (StagedChildren.Length > 0)
+-                ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: true);
++                ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: _stagedColdEnd > 0);
+             StagedChildren = grown;
+         }
+         int neededChoices = MaxStagedChildrenPerParent * HotLimits.MaxChoicesPerAction;
+@@ -319,6 +321,12 @@ internal sealed class HotExpansionWorkspace : IDisposable
+         }
+         _parentChildStart = StagedChildCount;
+         _parentByteStart = StagingArena.TotalCommittedBytes;
++    }
++
++    // Each wave shares immutable rules and policy. Reuse probes across
++    // sibling parents until the worker receives its next job.
++    public void BeginProbeWave()
++    {
+         if (LocalProbeCache != null)
+         {
+             if (++LocalProbeGen == 0)
+@@ -372,6 +380,9 @@ internal sealed class HotExpansionWorkspace : IDisposable
+     public void AddStagedChild(in HotStagedChild child)
+     {
+         StagedChildren[StagedChildCount++] = child;
++        // Workers overwrite complete slots. Skip the coordinator's cache-line writes on cold-free waves.
++        if (child.Cold is not null)
++            _stagedColdEnd = StagedChildCount;
+     }
+ 
+     public void EnsureForcedEndTurnBuffers()
+@@ -495,7 +506,7 @@ internal sealed class HotExpansionWorkspace : IDisposable
+         if (PendingForcedBounds != null)
+             Array.Clear(PendingForcedBounds);
+         if (StagedChildren.Length > 0)
+-            ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: true);
++            ArrayPool<HotStagedChild>.Shared.Return(StagedChildren, clearArray: _stagedColdEnd > 0);
+         if (StagedChoices.Length > 0)
+             ArrayPool<HotChoiceSelection>.Shared.Return(StagedChoices);
+     }
+@@ -719,10 +730,37 @@ internal sealed class HotParallelExpander : IDisposable
+     private int[] _parentForcedBoundCount;
+     private int _parentMapCapacity;
+     private const int SharedProbeCacheSets = 65_536;
+-    private const int SharedProbeCacheSetMask = SharedProbeCacheSets - 1;
+     private const int SharedProbeCacheEntries = SharedProbeCacheSets * 2;
+     private HotChoiceProbeCacheEntry[]? _sharedProbeCache;
+     private HotRules? _sharedProbeCacheRules;
++    private int _probeInsertions;
++    private bool _probeCapacityChosen;
++    private static int ProbeCacheMask(HotChoiceProbeCacheEntry[] table) => (table.Length >> 1) - 1;
++
++    private void GrowProbeCacheIfNeeded(int inserted)
++    {
++        if (_probeCapacityChosen || (_probeInsertions += inserted) < SharedProbeCacheEntries)
++            return;
++        _probeCapacityChosen = true;
++        // Keep the compact cache for mobile, small fights and memory pressure.
++        if (OperatingSystem.IsAndroid() || !Environment.Is64BitProcess)
++            return;
++        var memory = GC.GetGCMemoryInfo();
++        if (memory.TotalAvailableMemoryBytes < 12L * 1024 * 1024 * 1024 ||
++            memory.HighMemoryLoadThresholdBytes - memory.MemoryLoadBytes < 1536L * 1024 * 1024)
++            return;
++        var before = _sharedProbeCache!;
++        var after = new HotChoiceProbeCacheEntry[SharedProbeCacheEntries * 8];
++        for (int i = before.Length - 1; i >= 0; --i)
++        {
++            ref readonly var entry = ref before[i];
++            if (entry.Meta == 0) continue;
++            int slot = ComputeChoiceProbeCacheSlot(entry.KeyLo, entry.KeyHi, entry.Meta, ProbeCacheMask(after)) << 1;
++            after[slot + 1] = after[slot];
++            after[slot] = entry;
++        }
++        _sharedProbeCache = after;
++    }
+     private HotForcedEndTurnBoundCache? _forcedEndTurnCache;
+     private HotStagedChild[] _standPatResults = new HotStagedChild[32];
+     private bool[] _standPatExecuted = new bool[32];
+@@ -901,6 +939,7 @@ internal sealed class HotParallelExpander : IDisposable
+                 Array.Clear(_sharedProbeCache);
+                 _sharedProbeCacheRules = rules;
+             }
++            GrowProbeCacheIfNeeded(pendingProbes);
+             HotChoiceProbeCacheEntry[] sharedCache = _sharedProbeCache;
+             // Strict deterministic parent-index commit order (2-way MRU; DOP=1 == DOP=8 exact).
+             for (int p = 0; p < parentCount; p++)
+@@ -913,7 +952,7 @@ internal sealed class HotParallelExpander : IDisposable
+                 for (int k = 0; k < pCount; k++)
+                 {
+                     ref readonly HotChoiceProbeCacheEntry e = ref ws.PendingProbeEntries[pStart + k];
+-                    int baseIdx = ComputeChoiceProbeCacheSlot(e.KeyLo, e.KeyHi, e.Meta, SharedProbeCacheSetMask) << 1;
++                    int baseIdx = ComputeChoiceProbeCacheSlot(e.KeyLo, e.KeyHi, e.Meta, ProbeCacheMask(sharedCache)) << 1;
+                     ref HotChoiceProbeCacheEntry w0 = ref sharedCache[baseIdx];
+                     if (w0.Meta == e.Meta && w0.KeyLo == e.KeyLo && w0.KeyHi == e.KeyHi)
+                     {
+@@ -1091,7 +1130,7 @@ internal sealed class HotParallelExpander : IDisposable
+ 
+             int parentTurn = parentNode.Turn;
+             int parentActionsThisTurn = parentNode.ActionsThisTurn;
+-            ushort parentActionCount = parentNode.ActionCount;
++            ushort nextActionCount = (ushort)Math.Min(ushort.MaxValue, parentNode.ActionCount + 1);
+             ushort parentPotionMask = parentNode.PotionMask;
+             byte parentPotionCount = parentNode.PotionCount;
+             byte parentExplicitPotions = parentNode.ExplicitPotionCount;
+@@ -1106,9 +1145,6 @@ internal sealed class HotParallelExpander : IDisposable
+             for (int c = sliceStart; c < sliceEnd; c++)
+             {
+                 ref readonly HotStagedChild staged = ref ws.StagedChildren[c];
+-                ReadOnlySpan<byte> stagedBytes = ws.StagingArena.GetSpan(staged.StagedHandle);
+-
+-                ushort nextActionCount = (ushort)Math.Min(ushort.MaxValue, parentActionCount + 1);
+                 ushort nextPotionMask = (ushort)(parentPotionMask | staged.PotionSlotBit);
+                 byte nextPotionCount = (byte)Math.Min(byte.MaxValue, parentPotionCount + staged.PotionCountDelta);
+                 byte nextExplicitPotions = (byte)Math.Min(byte.MaxValue, parentExplicitPotions + staged.ExplicitPotionDelta);
+@@ -1125,14 +1161,15 @@ internal sealed class HotParallelExpander : IDisposable
+                     && !staged.Summary.IsDefeat
+                     && !staged.Summary.IsEventDefeat;
+ 
+-                HotTtProbeData probe = new(staged.Hash, BuildTtQuality(
+-                    in staged.Summary, in policy, staged.Eval.Score, nextPotionCost, nextActionCount,
+-                    nextPotionMask, nextPotionCount, nextOptionalPaid, nextExplicitPotions, nextActionsThisTurn,
+-                    config.MaxPotionUses, config.MaxOptionalPaidPotions));
+-
++                ReadOnlySpan<byte> stagedBytes = isOngoing ? ws.StagingArena.GetSpan(staged.StagedHandle) : default;
++                HotTtProbeData probe = default;
+                 int resolvedTtSlot = -1;
+                 if (isOngoing && !disableTranspositionPruning)
+                 {
++                    probe = new(staged.Hash, BuildTtQuality(
++                        in staged.Summary, in policy, staged.Eval.Score, nextPotionCost, nextActionCount,
++                        nextPotionMask, nextPotionCount, nextOptionalPaid, nextExplicitPotions, nextActionsThisTurn,
++                        config.MaxPotionUses, config.MaxOptionalPaidPotions));
+                     HotTtResult ttResult = tt.CheckDominance(
+                         in probe,
+                         stagedBytes,
+@@ -4408,7 +4445,7 @@ internal sealed class HotParallelExpander : IDisposable
+         HotChoiceProbeCacheEntry[]? shared = ws.SharedProbeCacheView;
+         if (shared != null)
+         {
+-            int baseIdx = ComputeChoiceProbeCacheSlot(keyLo, keyHi, meta, SharedProbeCacheSetMask) << 1;
++            int baseIdx = ComputeChoiceProbeCacheSlot(keyLo, keyHi, meta, ProbeCacheMask(shared)) << 1;
+             ref readonly HotChoiceProbeCacheEntry se0 = ref shared[baseIdx];
+             if (se0.Meta == meta && se0.KeyLo == keyLo && se0.KeyHi == keyHi)
+             {
+@@ -5881,6 +5918,7 @@ internal sealed class HotParallelExpander : IDisposable
+             _workspaces[w].Scratch.OmitMonsterLogOverflow = omitForSearch;
+             _workspaces[w].ChoiceProbeScratch.OmitMonsterLogOverflow = omitForProbe;
+             _workspaces[w].ForcedEndTurnScratch.OmitMonsterLogOverflow = omitForSearch;
++            _workspaces[w].BeginProbeWave();
+             _workspaces[w].SharedProbeCacheView = _sharedProbeCache;
+             _workspaces[w].PolicyFingerprint = policyFp;
+             _workspaces[w].MeasurePhasePerformance = MeasurePhasePerformance;
+diff --git a/src/HotSearch/HotPlanMaterializer.cs b/src/HotSearch/HotPlanMaterializer.cs
+index 19ea731a..cb100083 100644
+--- a/src/HotSearch/HotPlanMaterializer.cs
++++ b/src/HotSearch/HotPlanMaterializer.cs
+@@ -256,6 +256,7 @@ internal static class HotPlanMaterializer
+                 actionTurn);
+ 
+             // Replay prices use the same before/after inventory as search.
++            int potionCountBefore = potionUses.Count;
+             CombatHotState beforePotion = hotAction.Kind == HotActionKind.UsePotion ? state : default;
+             HotStepResult res = HotCombatEngine.Step(ref state, ref cold, rules, scratch, hotAction, choices);
+             if (!res.Executed)
+@@ -316,6 +317,12 @@ internal static class HotPlanMaterializer
+             bool endedByTurn = hotAction.Kind == HotActionKind.EndTurn || state.PlayerTurnNumber > actionTurn;
+             if (endedByTurn && hotAction.Kind != HotActionKind.EndTurn)
+                 planAction = planAction with { EndsPlayerTurn = true };
++            if (policy.TrackAdvisorySteps && !endedByTurn && stepIdx + 1 < actions.Length)
++                planAction = planAction with
++                {
++                    ExpectedAfterAction = ContinuationStamp.CaptureFromHot(in state, cold, rules),
++                    PotionsConsumed = potionUses.Count - potionCountBefore
++                };
+ 
+             planActions.Add(planAction);
+ 
+diff --git a/src/HotSearch/HotRolloutEvaluator.cs b/src/HotSearch/HotRolloutEvaluator.cs
+index 54076b70..b6525c4a 100644
+--- a/src/HotSearch/HotRolloutEvaluator.cs
++++ b/src/HotSearch/HotRolloutEvaluator.cs
+@@ -161,7 +161,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         public int UnblockedIncoming;
+         public int MinSandpitTurns;
+         public int SteamNextTurnThreat;
+-        public int EscalatingSteamThreat;
++        public bool CriticalDanger;
++        public bool ThiefRaceOffense;
++        public bool SteamRaceOffense;
+         public int PlayerStrength;
+         public int PlayerDexterity;
+         public int AliveEnemies;
+@@ -177,8 +179,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         public ushort LiveThiefMask;
+         public ushort LiveHopperFlutterMask;
+         public ushort SteamPhase1NeedsWeakMask;
+-        public ushort SteamPhase0Mask;
+-        public bool HasLiveEscapingThief;
++        public bool PreserveLiveThief;
+     }
+ 
+     private struct HandUpgradeContext
+@@ -1721,9 +1722,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             if (actionCount <= 0)
+                 return false;
+ 
+-            // Fast path when only EndTurn is legal (or action cap forces EndTurn): skip ComputeFastTurnContext
+-            // and SelectBestPilotAction (~20-25% of all rollout steps), falling back lazily only if NeedsChoice fires.
+-            if (actionCount == 1 && actionBuf[0].Kind == HotActionKind.EndTurn)
++            // An EndTurn-only step can finish without context or a scoring pass.
++            bool endTurnOnly = actionCount == 1 && actionBuf[0].Kind == HotActionKind.EndTurn;
++            if (endTurnOnly)
+             {
+                 HotAction endAct = actionBuf[0];
+                 CombatHotState.CopyLiveFrom(in state, ref preStepState);
+@@ -1767,7 +1768,8 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                         return false;
+                     return true;
+                 }
+-                // EndTurn triggered a choice (e.g. Retain / ToolsOfTheTrade): restore and take normal path.
++                // The normal path still needs the pre-turn context for this choice.
++                // Keep the pre-step snapshot and skip repeating the same probe.
+                 CombatHotState.CopyLiveFrom(in preStepState, ref state);
+                 cold = preEndCold;
+             }
+@@ -1776,6 +1778,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                 in state,
+                 rules,
+                 in evalLookup,
++                pilot,
++                policy.TheftPolicy == SolverTheftPolicy.PreserveResources,
++                aggressiveSteamRace,
+                 enemyHp,
+                 enemyBlock,
+                 enemyIncoming,
+@@ -1807,7 +1812,11 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             while (true)
+             {
+                 int chosenIdx;
+-                if (actionsThisTurn >= MaxActionsPerRolloutTurn)
++                if (endTurnOnly)
++                {
++                    chosenIdx = 0;
++                }
++                else if (actionsThisTurn >= MaxActionsPerRolloutTurn)
+                 {
+                     chosenIdx = FindUnblockedEndTurnIndex(actionBuf, actionCount, blockedActionBits);
+                 }
+@@ -1870,7 +1879,8 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                 }
+                 else
+                 {
+-                    CombatHotState.CopyLiveFrom(in state, ref preStepState);
++                    if (!endTurnOnly)
++                        CombatHotState.CopyLiveFrom(in state, ref preStepState);
+                     preStepCold = cold;
+ 
+                     resolved = ExecuteActionWithGreedyChoices(
+@@ -1882,6 +1892,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                         in evalLookup,
+                         scratch,
+                         chosenAction,
++                        endTurnOnly,
+                         ctx.UnblockedIncoming,
+                         ctx.HasRetainHand,
+                         ctx.MinSandpitTurns < int.MaxValue,
+@@ -2008,6 +2019,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         in HotEvalLookup evalLookup,
+         HotExecScratch scratch,
+         HotAction action,
++        bool alreadyNeedsChoice,
+         int unblockedIncoming,
+         bool hasRetainHand,
+         bool hasActiveSandpit,
+@@ -2017,28 +2029,25 @@ internal sealed class HotRolloutEvaluator : IDisposable
+     {
+         choiceCount = 0;
+ 
+-        HotStepResult res = HotCombatEngine.Step(ref state, ref cold, rules, scratch, action, default);
+-        if (!res.Executed)
+-            return false;
+-
+-        if (res.NeedsChoice)
++        if (!alreadyNeedsChoice)
+         {
+-            // RO-02: Lazily canonicalize + assign deterministic CardUids on the pre-step snapshot
+-            // right before choice enumeration/picking so UID tie-breaks (DOP=1 == DOP=N) and
+-            // recorded HotChoiceSelection UIDs match TryPromoteRolloutVictory / HotPlanMaterializer
+-            // bit-for-bit without paying canonicalization on non-choice steps.
++            HotStepResult first = HotCombatEngine.Step(ref state, ref cold, rules, scratch, action, default);
++            if (!first.Executed || !first.NeedsChoice)
++                return first.Executed;
+             CombatHotState.CopyLiveFrom(in preStepState, ref state);
+             cold = preStepCold;
+-            HotStatePacker.CanonicalizeForPack(ref state, ref cold);
+-            HotParallelExpander.AssignDeterministicCardUids(ref state);
+-            CombatHotState.CopyLiveFrom(in state, ref preStepState);
+-            preStepCold = cold;
+-
+-            res = HotCombatEngine.Step(ref state, ref cold, rules, scratch, action, default);
+-            if (!res.Executed)
+-                return false;
+         }
+ 
++        // Canonicalize the original snapshot before resolving the first choice. The
++        // EndTurn-only probe already restored it, including its cold sidecar.
++        HotStatePacker.CanonicalizeForPack(ref state, ref cold);
++        HotParallelExpander.AssignDeterministicCardUids(ref state);
++        CombatHotState.CopyLiveFrom(in state, ref preStepState);
++        preStepCold = cold;
++        HotStepResult res = HotCombatEngine.Step(ref state, ref cold, rules, scratch, action, default);
++        if (!res.Executed)
++            return false;
++
+         while (res.NeedsChoice)
+         {
+             if (choiceCount >= stepChoices.Length || choiceCount >= HotLimits.MaxChoicesPerAction)
+@@ -2129,8 +2138,19 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             return false;
+         }
+ 
++        // A mandatory singleton has no quality threshold. Keep the same UID
++        // exclusion as the ranked pass, including the GeneratedCard exception.
++        if (optCount == 1 && minCount != 0 && optBuf[0].Kind != HotChoiceKind.None)
++        {
++            HotChoiceSelection only = optBuf[0];
++            if (only.Kind != HotChoiceKind.GeneratedCard && IsUidAlreadyPicked(alreadyPicked, only.Kind, only.CardUidOrIndex))
++                return false;
++            picked = only;
++            return true;
++        }
++
+         bool hasNoneOption = minCount == 0;
+-        for (int i = 0; i < optCount; i++)
++        for (int i = 0; !hasNoneOption && i < optCount; i++)
+         {
+             if (optBuf[i].Kind == HotChoiceKind.None)
+             {
+@@ -2219,6 +2239,26 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         int bestQuality = preferLowestQuality ? int.MaxValue : int.MinValue;
+         ushort bestUid = ushort.MaxValue;
+ 
++        // Pile tutors can enumerate most of a large deck. Build one reverse
++        // lookup for dense UIDs instead of scanning the pile for every option.
++        // Reverse fill preserves FindCardIndexByUid's first-match semantics.
++        bool indexPile = optCount >= 8 && pendingKind is HotChoiceKind.HandCard
++            or HotChoiceKind.DrawPile or HotChoiceKind.DiscardPile or HotChoiceKind.ExhaustPile;
++        Span<ushort> byUid = indexPile ? stackalloc ushort[HotLimits.MaxCards + 1] : Span<ushort>.Empty;
++        if (indexPile)
++        {
++            byUid.Clear();
++            HotPileKind pile = ChoicePile(pendingKind);
++            int start = HotPiles.ZoneStart(in s, pile);
++            int end = start + HotPiles.ZoneCount(in s, pile);
++            for (int i = end - 1; i >= start; i--)
++            {
++                ushort uid = s.Cards[i].CardUid;
++                if (uid != 0 && uid < byUid.Length)
++                    byUid[uid] = (ushort)(i + 1);
++            }
++        }
++
+         for (int i = 0; i < optCount; i++)
+         {
+             HotChoiceSelection opt = optBuf[i];
+@@ -2243,6 +2283,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                 rules,
+                 evalLookup.CardRoles,
+                 opt,
++                opt.Kind == pendingKind ? byUid : ReadOnlySpan<ushort>.Empty,
+                 evalUnblockedIncoming,
+                 evalAvailableEnergy,
+                 isUpgradePrompt,
+@@ -2380,12 +2421,23 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         return false;
+     }
+ 
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static HotPileKind ChoicePile(HotChoiceKind kind)
++        => kind switch
++        {
++            HotChoiceKind.HandCard => HotPileKind.Hand,
++            HotChoiceKind.DrawPile => HotPileKind.Draw,
++            HotChoiceKind.DiscardPile => HotPileKind.Discard,
++            _ => HotPileKind.Exhaust,
++        };
++
+     private static int ComputeGenericChoiceCardQuality(
+         in CombatHotState s,
+         HotColdSidecar? cold,
+         HotRules rules,
+         HotCardRoleFlags[]? cardRoles,
+         HotChoiceSelection opt,
++        ReadOnlySpan<ushort> byUid,
+         int unblockedIncoming,
+         int availableEnergy,
+         bool isUpgradePrompt,
+@@ -2403,14 +2455,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         HotCardDef def = rules.Cards[opt.CardDefId];
+         if (opt.Kind is HotChoiceKind.HandCard or HotChoiceKind.DrawPile or HotChoiceKind.DiscardPile or HotChoiceKind.ExhaustPile)
+         {
+-            HotPileKind pile = opt.Kind switch
+-            {
+-                HotChoiceKind.HandCard => HotPileKind.Hand,
+-                HotChoiceKind.DrawPile => HotPileKind.Draw,
+-                HotChoiceKind.DiscardPile => HotPileKind.Discard,
+-                _ => HotPileKind.Exhaust,
+-            };
+-            int idx = HotCombatEngine.FindCardIndexByUid(in s, pile, opt.CardUidOrIndex);
++            int idx = opt.CardUidOrIndex < byUid.Length
++                ? byUid[opt.CardUidOrIndex] - 1
++                : HotCombatEngine.FindCardIndexByUid(in s, ChoicePile(opt.Kind), opt.CardUidOrIndex);
+             if (idx >= 0)
+             {
+                 return ComputeCardInstanceQuality(
+@@ -3007,6 +3054,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         in CombatHotState s,
+         HotRules rules,
+         in HotEvalLookup lookup,
++        RolloutPilotKind pilot,
++        bool preserveTheft,
++        bool aggressiveSteamRace,
+         Span<int> enemyHp,
+         Span<int> enemyBlock,
+         Span<int> enemyIncoming,
+@@ -3030,6 +3080,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         int playerNextTurnBlock = 0;
+         int slothRemaining = int.MaxValue;
+         int minSandpitTurns = int.MaxValue;
++        bool setupFirst = pilot == RolloutPilotKind.SetupFirst;
+         bool hasActiveScaling = false;
+         bool hasRetainHand = lookup.HasRunicPyramid;
+         bool preservesExcessBlock = false;
+@@ -3076,7 +3127,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                 if (stratagemDefId != 0 && defId == stratagemDefId && p.Amount > 0)
+                     hasStratagemPower = true;
+ 
+-                if (!hasActiveScaling && p.Amount > 0 && defId < rules.Powers.Length && rules.Powers[defId].Type != MegaCrit.Sts2.Core.Entities.Powers.PowerType.Debuff)
++                if (setupFirst && !hasActiveScaling && p.Amount > 0 && defId < rules.Powers.Length && rules.Powers[defId].Type != MegaCrit.Sts2.Core.Entities.Powers.PowerType.Debuff)
+                     hasActiveScaling = true;
+             }
+             else if (p.OwnerSlot >= 3)
+@@ -3244,7 +3295,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             : 0;
+ 
+         bool hasHighCostOrXCard = false;
+-        if (lookup.HasIceCream)
++        if (setupFirst && lookup.HasIceCream && totalIncoming <= defense && s.Energy < 8)
+         {
+             int liveLimit = Math.Min(s.DiscardStart + s.DiscardCount, s.TotalCardCount);
+             for (int idx = 0; idx < liveLimit; idx++)
+@@ -3264,12 +3315,40 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             }
+         }
+ 
++        // These comparisons depend on the state, not on the card or target.
++        // Evaluate them once before scoring all legal actions in that state.
++        int unblocked = Math.Max(0, totalIncoming - defense);
++        bool preserveLiveThief = preserveTheft && liveThiefMask != 0;
++        bool criticalDanger = false, thiefRaceOffense = false, steamRaceOffense = false;
++        if (pilot == RolloutPilotKind.DefensiveTempo)
++        {
++            bool lethalThreat = unblocked >= s.Player.CurrentHp;
++            int postHitHp = s.Player.CurrentHp - unblocked;
++            criticalDanger = lethalThreat
++                || (unblocked > 0 && postHitHp * 4 < Math.Max(1, s.Player.MaxHp));
++            thiefRaceOffense = preserveLiveThief
++                && !lethalThreat
++                && !(unblocked > 0 && postHitHp <= Math.Max(4, s.Player.MaxHp / 8));
++            int steamHpFloor = aggressiveSteamRace
++                ? Math.Max(5, s.Player.MaxHp / 10)
++                : Math.Max(8, s.Player.MaxHp / 5);
++            steamRaceOffense = !thiefRaceOffense
++                && steamPhase0Mask != 0
++                && !lethalThreat
++                && postHitHp > steamHpFloor
++                && (aggressiveSteamRace
++                    || escalatingSteamThreat * 2 >= s.Player.CurrentHp
++                    || postHitHp * 2 >= s.Player.MaxHp);
++        }
++
+         ctx = new FastTurnContext
+         {
+-            UnblockedIncoming = Math.Max(0, totalIncoming - defense),
++            UnblockedIncoming = unblocked,
+             MinSandpitTurns = minSandpitTurns,
+             SteamNextTurnThreat = steamNextTurnThreat,
+-            EscalatingSteamThreat = escalatingSteamThreat,
++            CriticalDanger = criticalDanger,
++            ThiefRaceOffense = thiefRaceOffense,
++            SteamRaceOffense = steamRaceOffense,
+             PlayerStrength = playerStr,
+             PlayerDexterity = playerDex,
+             AliveEnemies = aliveCount,
+@@ -3285,8 +3364,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             LiveThiefMask = liveThiefMask,
+             LiveHopperFlutterMask = liveHopperFlutterMask,
+             SteamPhase1NeedsWeakMask = steamPhase1NeedsWeakMask,
+-            SteamPhase0Mask = steamPhase0Mask,
+-            HasLiveEscapingThief = liveThiefMask != 0,
++            PreserveLiveThief = preserveLiveThief,
+         };
+     }
+ 
+@@ -3612,8 +3690,16 @@ internal sealed class HotRolloutEvaluator : IDisposable
+         strat.HasEmptyPotionSlot = hasEmptyPotionSlot;
+         strat.HasAnyNonMinionEnemy = hasAnyNonMinion;
+ 
+-        // Check whether any unblocked playable attack can end combat right now.
+-        if (ctx.RevivingEnemies == 0 && ctx.AliveEnemies > 0)
++        // These fields are read only by the safe resource-play bonuses and by
++        // SetupFirst's hold guard. Neither applies under a lethal incoming hit.
++        if (lethalThreat)
++            return;
++        bool canHoldLethal = pilot == RolloutPilotKind.SetupFirst;
++        if (!canHoldLethal && ctx.UnblockedIncoming == 0)
++            return;
++
++        // A covered hit already satisfies both resource-play bonuses.
++        if (ctx.UnblockedIncoming > 0 && ctx.RevivingEnemies == 0 && ctx.AliveEnemies > 0)
+         {
+             for (int i = 0; i < actionCount; i++)
+             {
+@@ -3663,6 +3749,11 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             }
+         }
+ 
++        // Only the relic bonus reads the budget outside SetupFirst, and then
++        // only when a lethal is available. Per-card growth uses its own budget.
++        if (!canHoldLethal && (!strat.HasLethalInHand || !relicUnsatisfied))
++            return;
++
+         // Scan Hand + Draw (and Discard if Draw is low) for unplayed growth / counter-advancing cards & remaining HP budget.
+         bool hasUnplayedGrowth = false;
+         bool hasCounterOrTurnTick = (unsatisfiedRelicMask & TurnTickRelicMask) != 0UL;
+@@ -3674,7 +3765,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             : (s.DrawStart + s.DrawCount);
+         for (int idx = 0; idx < liveLimit; idx++)
+         {
+-            // Skip gap if any between Hand and Draw (none in packed layout: Hand[0..HandCount), Draw[DrawStart..), Discard[DiscardStart..))
++            if ((!pureGrowthUnsatisfied || growthBudgetSum >= 60)
++                && (!canHoldLethal || !relicUnsatisfied || hasCounterOrTurnTick))
++                break;
+             ref readonly HotCard c = ref s.Cards[idx];
+             if (c.CardDefId == 0 || c.CardDefId >= rules.Cards.Length)
+                 continue;
+@@ -3695,11 +3788,13 @@ internal sealed class HotRolloutEvaluator : IDisposable
+                 }
+             }
+ 
+-            if (relicUnsatisfied && !hasCounterOrTurnTick)
++            if (canHoldLethal && relicUnsatisfied && !hasCounterOrTurnTick)
+             {
+                 bool exhaustsCard = (c.LocalKeywordsMask & HotCardKeywordMask.Exhaust) != 0
+                     || (c.Flags & HotCardFlags.ExhaustOnNextPlay) != 0;
+-                int starCost = Math.Max(0, HotCombatEngine.GetEffectiveStarCost(in s, in c, cold, rules, isInPlayablePile: false));
++                int starCost = (unsatisfiedRelicMask & StarRelicMask) != 0UL
++                    ? Math.Max(0, HotCombatEngine.GetEffectiveStarCost(in s, in c, cold, rules, isInPlayablePile: false))
++                    : 0;
+                 if (CardAdvancesUnsatisfiedRelic(d.Type, exhaustsCard, starCost, unsatisfiedRelicMask))
+                     hasCounterOrTurnTick = true;
+             }
+@@ -4478,7 +4573,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             prio += Math.Min(missingHp, 20) * 35;
+ 
+         int usefulBlock = ctx.UnblockedIncoming > 0 ? Math.Min(estBlock, ctx.UnblockedIncoming) : 0;
+-        bool preserveLiveThief = policy.TheftPolicy == SolverTheftPolicy.PreserveResources && ctx.HasLiveEscapingThief;
++        bool preserveLiveThief = ctx.PreserveLiveThief;
+         bool targetsLiveThief = preserveLiveThief
+             && (effTarget == TargetType.AllEnemies
+                 || (effTarget == TargetType.AnyEnemy
+@@ -4522,22 +4617,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
+             // otherwise scale Power priority by catalog SetupWeight so scaling engines get played!
+             // Under PreserveResources with a live escaping thief, trade non-lethal HP aggressively
+             // to kill the thief before escape while keeping full lethal/desperate survival guards.
+-            int postHitHp = s.Player.CurrentHp - ctx.UnblockedIncoming;
+-            bool criticalDanger = lethalThreat
+-                || (ctx.UnblockedIncoming > 0 && postHitHp * 4 < Math.Max(1, s.Player.MaxHp));
+-            bool thiefRaceOffense = preserveLiveThief
+-                && !lethalThreat
+-                && !(ctx.UnblockedIncoming > 0 && postHitHp <= Math.Max(4, s.Player.MaxHp / 8));
+-            int steamHpFloor = aggressiveSteamRace
+-                ? Math.Max(5, s.Player.MaxHp / 10)
+-                : Math.Max(8, s.Player.MaxHp / 5);
+-            bool steamRaceOffense = !thiefRaceOffense
+-                && ctx.SteamPhase0Mask != 0
+-                && !lethalThreat
+-                && postHitHp > steamHpFloor
+-                && (aggressiveSteamRace
+-                    || ctx.EscalatingSteamThreat * 2 >= s.Player.CurrentHp
+-                    || postHitHp * 2 >= s.Player.MaxHp);
++            bool criticalDanger = ctx.CriticalDanger;
++            bool thiefRaceOffense = ctx.ThiefRaceOffense;
++            bool steamRaceOffense = ctx.SteamRaceOffense;
+ 
+             if (ctx.UnblockedIncoming > 0)
+             {
+diff --git a/src/HotSearch/HotRouteQuality.cs b/src/HotSearch/HotRouteQuality.cs
+index ecf0b511..87381b91 100644
+--- a/src/HotSearch/HotRouteQuality.cs
++++ b/src/HotSearch/HotRouteQuality.cs
+@@ -286,7 +286,10 @@ internal readonly struct HotSearchPolicy
+         HasRootUpgradeSource = hasUpgradeSource;
+         BattleHpLostSoFar = battleDamage.HpLostSoFar;
+         BattlePotionsUsedSoFar = battleDamage.PotionsUsedSoFar;
+-        AcceptableBattleHpLoss = policy.AcceptableBattleHpLoss;
++        // A cooperative seat may normally accept two more damage to act quickly.
++        // Preserve the zero-loss objective through all preceding bosses in a chain.
++        AcceptableBattleHpLoss = rules.IsBossEncounter && StrategicBossHpRelief == BossHpRelief.None
++            ? 0 : policy.AcceptableBattleHpLoss;
+         HasRenewablePotionShapedRock = root.HasRenewablePotionShapedRock || rules.HasRenewablePotionShapedRock;
+         HasRootCombatGeneratedPotion = rootState.CombatGeneratedPotionMask != 0;
+         HasModifyHealAmountHook = (rootState.ActiveHookMask & (ulong)HotHookMask.ModifyHealAmount) != 0;
+diff --git a/src/HotSearch/HotSearchCoordinator.cs b/src/HotSearch/HotSearchCoordinator.cs
+index 5e2a8d21..41d3f2be 100644
+--- a/src/HotSearch/HotSearchCoordinator.cs
++++ b/src/HotSearch/HotSearchCoordinator.cs
+@@ -1063,8 +1063,24 @@ internal static class HotSearchCoordinator
+ 
+             void CheckEconomicOptimalityCompletion(in HotPassOutcome pass)
+             {
++                // Stop the entire portfolio (including the Smart potion retry), without
++                // claiming to have proved a minimum-loss or maximum-score result.
++                if (bestPass.HasVictory && MeetsBossClearTarget(in bestKey, in hotPolicy))
++                {
++                    practical = true;
++                    return;
++                }
+                 if (!IsEconomicallyOptimal())
+                 {
++                    // Finish the complete pass, including the usual route comparisons.
++                    // A model estimate is a stopping preference, never a pruning bound.
++                    if (bestPass.HasVictory && policy.AdvisorHpFloor is { IsCompletedSuccessfully: true } estimate
++                        && MeetsAdvisorHpFloor(in bestKey, in hotPolicy, estimate.Result))
++                    {
++                        practical = true;
++                        policy.Diagnostics.Info($"[HotSearch] ADVISOR_HP_TARGET floor={estimate.Result} remaining={bestKey.PlayerHp} loss={bestKey.ProjectedBattleHpLost} potions={bestKey.ProjectedBattlePotionCount}");
++                        return;
++                    }
+                     // Finish the entire member first, keeping its normal tie breaks. A
+                     // resource-perfect win is practical, never a proof of the best score.
+                     if (CleanWin() && rewardTarget.Reached(in bestKey, in hotPolicy))
+@@ -6557,7 +6573,10 @@ internal static class HotSearchCoordinator
+ 
+         if (bestUpdated)
+         {
+-            if (!disableUpperBoundEarlyStop)
++            // Compare the full wave before stopping so parallel worker order cannot pick the route.
++            if (MeetsBossClearTarget(in bestVictoryKey, in hotPolicy))
++                stopTargetReached = true;
++            else if (!disableUpperBoundEarlyStop)
+             {
+                 bool isTurn1Win = canCertifyTurn1BfsScore && bestVictoryKey.CombatEndedTurn == hotPolicy.StartTurnNumber;
+                 bool zeroTrackOptimal = HotEconomicUpperBounds.CannotBeat(
+@@ -6596,6 +6615,22 @@ internal static class HotSearchCoordinator
+         }
+     }
+ 
++    internal static bool MeetsAdvisorHpFloor(in HotRouteKey key, in HotSearchPolicy policy, int floor)
++        => floor > 0 && floor < policy.InitialPlayerHp && !policy.IsBossEncounter
++            && policy.StartTurnNumber == 1 && policy.CanStopAtHpTarget && policy.AcceptableBattleHpLoss == 0
++            && key.Won && key.Survives && !key.IsEventDefeat && key.EnemyHp == 0
++            && key.PlayerHp >= floor && key.EndPlayerMaxHp >= policy.InitialPlayerMaxHp
++            && key.DeathSaveUseCount == 0 && key.OutstandingStolen == 0 && !key.ForfeitsGold
++            && key.ProjectedBattlePotionCount == policy.BattlePotionsUsedSoFar
++            && key.PotionMask == 0 && key.OptionalPaidPotionCount == 0
++            && key.AllStrategyTargetsSatisfied && HotPotionPolicy.SatisfiesHardConstraints(in key, in policy);
++
++    private static bool MeetsBossClearTarget(in HotRouteKey key, in HotSearchPolicy policy)
++        => policy.IsActEndingBoss && policy.StrategicBossHpRelief != BossHpRelief.None
++            && key.Won && key.Survives
++            && IsCleanTheftRecovery(in key, in policy)
++            && HotPotionPolicy.SatisfiesHardConstraints(in key, in policy);
++
+     private static bool MeetsPlayerTarget(
+         in HotRouteKey key,
+         in HotSearchPolicy policy,
+diff --git a/src/HotSearch/HotTranspositionTable.cs b/src/HotSearch/HotTranspositionTable.cs
+index 59533fa6..3fd5c6bc 100644
+--- a/src/HotSearch/HotTranspositionTable.cs
++++ b/src/HotSearch/HotTranspositionTable.cs
+@@ -87,6 +87,7 @@ internal sealed class HotTranspositionTable : IDisposable
+     private int _mask;
+     private int _activeEntries;
+     private int _labelCount;
++    private bool _hasColdLabels;
+     private uint _generation;
+     private int _tableVersion;
+     private HotHash128 _lastCheckHash;
+@@ -130,10 +131,11 @@ internal sealed class HotTranspositionTable : IDisposable
+         if (_disposed)
+             return;
+ 
+-        if (_labelCount > 0)
++        // Only the current generation can reach labels and every insert overwrites the whole slot.
++        if (_hasColdLabels)
+         {
+-            // Clear managed Cold references inside active label range.
+-            Array.Clear(_labels, 0, Math.Min(_labelCount, _labels.Length));
++            Array.Clear(_labels, 0, _labelCount);
++            _hasColdLabels = false;
+         }
+ 
+         _generation++;
+@@ -177,8 +179,9 @@ internal sealed class HotTranspositionTable : IDisposable
+                 if (relocated.Length == 0)
+                     label.NodeId = -1;
+             }
+-            else
++            else if (label.StateHandle.Length != 0)
+             {
++                // A label already evicted by an earlier compaction stays fingerprint-only.
+                 label.StateHandle = default;
+             }
+         }
+@@ -500,8 +503,12 @@ internal sealed class HotTranspositionTable : IDisposable
+         return index;
+     }
+ 
+-    private static HotTtLabel CreateLabel(in HotTtProbeData probe, HotStateHandle handle, int nodeId, HotColdSidecar? cold, int nextLabelIdx)
+-        => new()
++    private HotTtLabel CreateLabel(in HotTtProbeData probe, HotStateHandle handle, int nodeId, HotColdSidecar? cold, int nextLabelIdx)
++    {
++        // Covers both newly appended labels and reuse of previously dominated slots.
++        if (cold is not null)
++            _hasColdLabels = true;
++        return new()
+         {
+             StateHandle = handle,
+             NodeId = nodeId,
+@@ -511,6 +518,7 @@ internal sealed class HotTranspositionTable : IDisposable
+             PackedLength = (uint)handle.Length <= ushort.MaxValue ? (ushort)handle.Length : (ushort)0,
+             Active = true,
+         };
++    }
+ 
+     private void GrowTable()
+     {
+@@ -549,7 +557,7 @@ internal sealed class HotTranspositionTable : IDisposable
+         HotTtLabel[] newLabels = ArrayPool<HotTtLabel>.Shared.Rent(newCapacity);
+         Array.Copy(oldLabels, 0, newLabels, 0, _labelCount);
+         _labels = newLabels;
+-        ArrayPool<HotTtLabel>.Shared.Return(oldLabels, clearArray: true);
++        ArrayPool<HotTtLabel>.Shared.Return(oldLabels, clearArray: _hasColdLabels);
+     }
+ 
+     private static HotTtEntry[] RentZeroedEntries(int powerOfTwoCapacity)
+@@ -572,7 +580,7 @@ internal sealed class HotTranspositionTable : IDisposable
+         }
+         if (_labels.Length > 0)
+         {
+-            ArrayPool<HotTtLabel>.Shared.Return(_labels, clearArray: true);
++            ArrayPool<HotTtLabel>.Shared.Return(_labels, clearArray: _hasColdLabels);
+             _labels = [];
+         }
+     }
+diff --git a/src/Runtime/AdvisoryRouteCursor.cs b/src/Runtime/AdvisoryRouteCursor.cs
+new file mode 100644
+index 00000000..6cc246c1
+--- /dev/null
++++ b/src/Runtime/AdvisoryRouteCursor.cs
+@@ -0,0 +1,205 @@
++using CombatSolver.HotKernel;
++using MegaCrit.Sts2.Core.Combat;
++using MegaCrit.Sts2.Core.Context;
++using MegaCrit.Sts2.Core.Entities.Multiplayer;
++using MegaCrit.Sts2.Core.GameActions;
++using MegaCrit.Sts2.Core.GameActions.Multiplayer;
++using MegaCrit.Sts2.Core.Multiplayer.Game;
++using MegaCrit.Sts2.Core.Runs;
++
++namespace CombatSolver;
++
++// Observe native inputs while their cards and potions still exist. Await the action
++// barrier and validate the final state before exposing the remainder of the plan.
++internal sealed class AdvisoryRouteCursor
++{
++    private SolverResult? _source;
++    private int _next;
++    private int _choice;
++    private IReadOnlyList<PlanCardChoice> _expected = [];
++    private readonly List<GameAction> _actions = [];
++
++    private void Reset(SolverResult? source = null)
++    {
++        _source = source;
++        _next = 0;
++        _expected = [];
++        _choice = 0;
++        _actions.Clear();
++    }
++
++    private void Invalidate()
++    {
++        Reset(_source);
++        _next = -1;
++    }
++
++    internal PlanCardChoice? Pending(SolverResult? source, CombatState combat, GameAction? current)
++    {
++        if (source == null || !ReferenceEquals(_source, source) || _next <= 0 ||
++            _choice >= _expected.Count || _actions.Count == 0)
++            return null;
++        var planned = _expected[_choice];
++        // The native end-turn action hands its choices over to several hook actions.
++        // Bind these by phase, since each hook receives a different native action ID.
++        int? turn = LocalContext.GetMe(combat)?.PlayerCombatState?.TurnNumber;
++        bool active = planned.Timing switch
++        {
++            PlanChoiceTiming.Action => ReferenceEquals(_actions[^1], current),
++            PlanChoiceTiming.PlayerTurnEnd => combat.CurrentSide == CombatSide.Player && turn == source.StartTurnNumber,
++            PlanChoiceTiming.EnemyTurn => combat.CurrentSide == CombatSide.Enemy,
++            PlanChoiceTiming.PlayerTurnStart => combat.CurrentSide == CombatSide.Player && turn == source.StartTurnNumber + 1,
++            _ => false
++        };
++        return active ? planned : null;
++    }
++
++    public void ObserveAction(SolverResult? source, GameAction action)
++    {
++        if (!ReferenceEquals(source, _source)) Reset(source);
++        if (source == null || _next < 0) return;
++        var steps = source.BestNode.Actions;
++        while (_next < steps.Count && steps[_next].Turn < source.StartTurnNumber) _next++;
++        if (_choice != _expected.Count || _next >= steps.Count || steps[_next].Turn != source.StartTurnNumber)
++        {
++            Invalidate();
++            return;
++        }
++        try
++        {
++            var step = steps[_next];
++            var player = LocalContext.GetMe(CombatManager.Instance.DebugOnlyGetState());
++            if (player == null || action.OwnerId != player.NetId || !(action switch
++                {
++                    EndPlayerTurnAction when step.Kind == PlanActionKind.EndTurn =>
++                        player.PlayerCombatState?.TurnNumber == step.Turn,
++                    PlayCardAction play when step.Kind == PlanActionKind.PlayCard =>
++                        play.Target?.CombatId == step.TargetCombatId &&
++                        play.NetCombatCard.ToCardModelOrNull() is { } card && card.Id.Entry == step.CardId &&
++                        HotImportSupport.FormatLiveChoiceCardKey(card) == step.CardStateKey,
++                    UsePotionAction use when step.Kind == PlanActionKind.UsePotion =>
++                        use.WasEnqueuedInCombat && use.PotionIndex == step.PotionSlot &&
++                        use.Player.GetPotionAtSlotIndex(step.PotionSlot)?.Id.Entry == step.PotionId &&
++                        (use.TargetId == step.TargetCombatId ||
++                         step.TargetCombatId == null && use.TargetId == player.Creature.CombatId),
++                    _ => false
++                }))
++            {
++                Invalidate();
++                return;
++            }
++            _expected = step.GetActionChoicesInExecutionOrder();
++            if (step.TurnStartChoices is { Count: > 0 } transitions)
++                _expected = [.. _expected, .. transitions];
++            _choice = 0;
++            _actions.Add(action);
++            _next++;
++        }
++        catch (Exception ex)
++        {
++            Invalidate();
++            Entry.Logger.Info($"[CombatSolver] ADVICE_INPUT_SKIPPED reason={ex.GetType().Name}");
++        }
++    }
++
++    public void ObserveChoice(NetPlayerChoiceResult choice, RecordedChoiceContext? context, uint? actionId)
++    {
++        if (_source == null || _next < 0) return;
++        try
++        {
++            if (_choice >= _expected.Count || _actions.Count == 0 ||
++                (_expected[_choice].Timing == PlanChoiceTiming.Action && _actions[^1].Id != actionId) || context == null
++                || !WorldlineAnchorTracker.TryReadChoice(choice, context, out var cards)
++                || !_expected[_choice].Cards.Select(Key).SequenceEqual(cards.Select(Key)))
++            {
++                Invalidate();
++                return;
++            }
++            _choice++;
++        }
++        catch (Exception ex)
++        {
++            Invalidate();
++            Entry.Logger.Info($"[CombatSolver] ADVICE_CHOICE_SKIPPED reason={ex.GetType().Name}");
++        }
++        static (string, int, string) Key(PlanCardToken card) => (card.CardId, card.UpgradeLevel, card.StateKey);
++    }
++
++    public int Consume(SolverResult source, LiveCombatStamp actual)
++    {
++        try
++        {
++            if (!ReferenceEquals(source, _source) || _next <= 0 || _actions.Count == 0 ||
++                _choice != _expected.Count || _next >= source.BestNode.Actions.Count ||
++                source.BestNode.Actions[_next].Turn != source.StartTurnNumber ||
++                _actions.Any(action => !action.CompletionTask.IsCompletedSuccessfully || action.Exception != null ||
++                    action is not (PlayCardAction { PlayerChoiceContext: not null } or UsePotionAction { PlayerChoiceContext: not null })))
++                return 0;
++            var expected = source.BestNode.Actions[_next - 1].ExpectedAfterAction;
++            if (expected == null) return 0;
++            if (expected.StateText == actual.StateText) return _next;
++            Entry.Logger.Info($"[CombatSolver] ADVICE_DRIFT {expected.DescribeFirstDifference(new(actual.StateText))}");
++            return 0;
++        }
++        finally { Reset(); }
++    }
++}
++
++internal static partial class SolverController
++{
++    public static PlanCardChoice? PendingAdviceChoice
++        => _combat.FullAutoEnabled || _combat.ShowcaseMode || _deployment != null ||
++           _combat.LatestResult == null || _combat.State == null || _search != null
++            ? null : _combat.Advice.Pending(_combat.LatestResult, _combat.State, RunManager.Instance.ActionExecutor.CurrentlyRunningAction);
++
++    public static bool TryAdvanceAdvice(CombatState state, LiveCombatStamp stamp)
++    {
++        AssertMainThread();
++        if (_combat.FullAutoEnabled || _combat.ShowcaseMode || _combat.AutomaticSearchPaused ||
++            _combat.HexStep != null || _search != null || _deployment != null ||
++            !ReferenceEquals(_combat.State, state) ||
++            !ReferenceEquals(CombatManager.Instance.DebugOnlyGetState(), state) ||
++            RunManager.Instance.NetService?.Type != NetGameType.Singleplayer ||
++            !CanSolve(state, out _) ||
++            RunManager.Instance.ActionExecutor.CurrentlyRunningAction != null ||
++            !RunManager.Instance.ActionQueueSet.IsEmpty ||
++            !RunManager.Instance.ActionExecutor.FinishedExecutingActions().IsCompletedSuccessfully)
++            return false;
++        var player = LocalContext.GetMe(state)!;
++        int turn = player.PlayerCombatState!.TurnNumber;
++        if ((_combat.LatestResult == null || _combat.LatestResult.StartTurnNumber < turn) &&
++            _combat.ContinuationSource is { } root && turn > root.StartTurnNumber)
++        {
++            // Keep the original root so forecast offsets stay relative to its first
++            // turn even after several intra-turn slices. The complete post-draw state
++            // is authoritative, including RNG, enemies, piles and all phase choices.
++            var actual = new ContinuationStamp(stamp.StateText);
++            if (!root.TryCreateContinuation(actual, player.Creature.CurrentHp,
++                BattleDamageTracker.Observe(state), out var next) || next?.StartTurnNumber != turn)
++            {
++                var checkpoint = root.Continuations.FirstOrDefault(c => c.StartTurnNumber == turn);
++                string reason = checkpoint?.ExpectedState.DescribeFirstDifference(actual) ?? "route_exhausted";
++                Entry.Logger.Info($"[CombatSolver] ADVICE_TURN_MISS turn={turn} reason={reason}");
++                return false;
++            }
++            _combat.LatestResult = next;
++            _combat.LatestStamp = stamp;
++            _combat.RetainedRouteCheckedTurn = turn;
++            _combat.Divergence.RecordValidatedRoute(_combat.Divergence.CurrentInputSequence);
++            _combat.ContinuationsReused++;
++            BattleDamageTracker.RegisterPlan(state, next);
++            Entry.Logger.Info($"[CombatSolver] ADVICE_TURN_REUSED from_turn={root.StartTurnNumber} turn={turn} validation=exact_state_text remaining_turns={next.SearchedTurns}");
++            return true;
++        }
++        if (_combat.LatestResult is not { } source || turn != source.StartTurnNumber) return false;
++        int consumed = _combat.Advice.Consume(source, stamp);
++        if (consumed == 0) return false;
++        var remainder = source.AdvanceAdvice(consumed, new(stamp.StateText), player.Creature.CurrentHp,
++            BattleDamageTracker.Observe(state));
++        _combat.LatestResult = remainder;
++        _combat.LatestStamp = stamp;
++        _combat.Divergence.RecordValidatedRoute(_combat.Divergence.CurrentInputSequence);
++        Entry.Logger.Info($"[CombatSolver] ADVICE_REUSED turn={source.StartTurnNumber} remaining={remainder.BestNode.ActionCount} validation=exact_state_text");
++        return true;
++    }
++}
+diff --git a/src/Runtime/CombatDiagnosticJournal.cs b/src/Runtime/CombatDiagnosticJournal.cs
+index 39005425..853f4e17 100644
+--- a/src/Runtime/CombatDiagnosticJournal.cs
++++ b/src/Runtime/CombatDiagnosticJournal.cs
+@@ -134,6 +134,10 @@ internal sealed class CombatDiagnosticJournal : IDisposable
+ 
+     internal static bool IsProcessPerformanceEvent(string message)
+         => message.StartsWith("[CombatSolver/Test] HEAP_RECLAIM ", StringComparison.Ordinal)
++            || message.StartsWith("[CombatSolver/Test] FULL_AUTO_STOP ", StringComparison.Ordinal)
++            || message.StartsWith("[CombatSolver/Test] FULL_AUTO_PAUSED ", StringComparison.Ordinal)
++            || message.StartsWith("[CombatSolver/Test] COMPLETE_ROUTE_RECALCULATION_", StringComparison.Ordinal)
++            || message.StartsWith("[CombatSolver/Test] SEARCH_REUSE_MISS ", StringComparison.Ordinal)
+             || message.StartsWith("[CombatSolver/Test] GC_SEARCH_ALLOCATION_LIMIT ", StringComparison.Ordinal)
+             || message.StartsWith("[CombatSolver/Test] GC_ALLOCATION_CAPACITY ", StringComparison.Ordinal)
+             || message.StartsWith("[CombatSolver/Test] GC_FRAGMENTATION_COMPACTION ", StringComparison.Ordinal)
+diff --git a/src/Runtime/Entry.cs b/src/Runtime/Entry.cs
+index d90f581a..a8657772 100644
+--- a/src/Runtime/Entry.cs
++++ b/src/Runtime/Entry.cs
+@@ -146,6 +146,7 @@ public static class Entry
+         patcher.RegisterPatch<RewardGridObservationPatch>();
+         patcher.RegisterPatch<CombatPileObservationPatch>();
+         patcher.RegisterPatch<HandObservationPatch>();
++        patcher.RegisterPatch<HexHandPromptPatch>();
+         patcher.RegisterPatch<HandUpgradeObservationPatch>();
+         patcher.RegisterPatch<HookPlayerChoiceBegunObservationPatch>();
+         patcher.RegisterPatch<CombatInstantModePatch>();
+diff --git a/src/Runtime/Hextech/HexArena.Search.cs b/src/Runtime/Hextech/HexArena.Search.cs
+index b1b936c1..883d97bd 100644
+--- a/src/Runtime/Hextech/HexArena.Search.cs
++++ b/src/Runtime/Hextech/HexArena.Search.cs
+@@ -56,7 +56,8 @@ internal static partial class HexArena
+         }
+     }
+ 
+-    private static object[] Search(object[] root, ulong id, CancellationToken token, int[] costs, bool requirePotion)
++    private static object[] Search(object[] root, ulong id, CancellationToken token, int[] costs, bool requirePotion,
++        bool clearFirst)
+     {
+         var watch = Stopwatch.StartNew();
+         int evaluated = 0;
+@@ -137,7 +138,14 @@ internal static partial class HexArena
+                     if (won || lost || turns > 0 || step is { Hand: -1, Potion: -1 })
+                     {
+                         if (bestCompleted == null || score > bestCompleted.Score) bestCompleted = candidate;
+-                        if (won && hp >= startHp && cost == 0 && (!requirePotion || used) && (!forcedAvailable || forced)) { early = true; break; }
++                        if (won && (!requirePotion || used) && (!forcedAvailable || forced)
++                            && (clearFirst || hp >= startHp && cost == 0))
++                        {
++                            // Return the qualifying win itself, not a higher-scoring partial play.
++                            bestCompleted = candidate;
++                            early = true;
++                            break;
++                        }
+                     }
+                     if (!won && !lost && turns < 3 && me.PlayerCombatState != null &&
+                         !(party && step.Hand < 0 && step.Potion < 0))
+diff --git a/src/Runtime/Hextech/HexArena.cs b/src/Runtime/Hextech/HexArena.cs
+index 35fa213d..5447c542 100644
+--- a/src/Runtime/Hextech/HexArena.cs
++++ b/src/Runtime/Hextech/HexArena.cs
+@@ -55,7 +55,7 @@ internal static partial class HexArena
+         translator ??= new HexGraph(source[0].GetType().Assembly, (Assembly)source[3], game, hex);
+         fork ??= new HexGraph(game, hex, game, hex);
+         var root = translator.CopyRoot(source[0], source[1], source[2]);
+-        return Search(root, id, token, (int[])source[5], (bool)source[6]);
++        return Search(root, id, token, (int[])source[5], (bool)source[6], (bool)source[7]);
+     }
+ 
+     private static void Initialize(Assembly hex, Dictionary<string,Dictionary<string,string>> localization)
+@@ -104,6 +104,9 @@ internal static partial class HexArena
+     private static void InstallCombatHooks(Assembly hex, Type[] types)
+     {
+         var harmony = new Harmony("local.spire.autopilot.hexarena");
++        harmony.Patch(AccessTools.DeclaredMethod(typeof(MegaCrit.Sts2.Core.Commands.CardSelectCmd), "FromHand"),
++            prefix: new HarmonyMethod(typeof(HexHandPromptPatch), nameof(HexHandPromptPatch.Prefix)),
++            postfix: new HarmonyMethod(typeof(HexHandPromptPatch), nameof(HexHandPromptPatch.Postfix)));
+         harmony.Patch(AccessTools.PropertyGetter(typeof(NetSingleplayerGameService), "NetId"),
+             postfix: new HarmonyMethod(typeof(HexArena), nameof(UseSeatId)));
+         foreach (Type patch in types)
+diff --git a/src/Runtime/Hextech/HexHandPriority.cs b/src/Runtime/Hextech/HexHandPriority.cs
+new file mode 100644
+index 00000000..8e41d201
+--- /dev/null
++++ b/src/Runtime/Hextech/HexHandPriority.cs
+@@ -0,0 +1,49 @@
++namespace CombatSolver;
++
++internal static class HexHandPriority
++{
++    internal enum Action { Other, Discard, Exhaust }
++
++    internal static Action Resolve(string? prompt, string? source) => prompt switch
++    {
++        "TO_DISCARD" => Action.Discard,
++        "TO_EXHAUST" => Action.Exhaust,
++        "TO_UPGRADE" or "TO_TRANSFORM" or "TO_REMOVE" => Action.Other,
++        _ => source switch
++        {
++            "TYRANNY_POWER" or "TYRANNY" => Action.Exhaust,
++            "TOOLS_OF_THE_TRADE_POWER" or "TOOLS_OF_THE_TRADE" or "SURVIVOR" or "PREPARED"
++                or "ACROBATICS" or "DAGGER_THROW" or "HIDDEN_DAGGERS" or "GAMBLERS_BREW"
++                or "GAMBLING_CHIP" or "CALCULATED_GAMBLE" => Action.Discard,
++            _ => Action.Other
++        }
++    };
++
++    internal readonly record struct Ranked(int Score, string Id, uint Instance, int Index)
++        : IComparable<Ranked>
++    {
++        public int CompareTo(Ranked other)
++        {
++            int order = other.Score.CompareTo(Score);
++            if (order != 0) return order;
++            order = string.CompareOrdinal(Id, other.Id);
++            return order != 0 ? order : Instance.CompareTo(other.Instance);
++        }
++    }
++
++    // Positive scores also allow the extra pick in an optional discard/exhaust.
++    internal static int Score(Action action, string id, int quality, bool junk, bool sly, bool playable,
++        bool retain, int damage, int block, int draw, int incoming, int hp, int enemyHp)
++    {
++        bool onDiscard = sly || id is "TACTICIAN" or "REFLEX";
++        if (onDiscard && action == Action.Discard)
++            return 100 + Math.Min(draw, 5) + (enemyHp > 0 && damage >= enemyHp ? 50 : 0);
++        if (junk) return id is "BURN" or "DECAY" or "REGRET" or "DOUBT" or "SHAME" ? 80 : 60;
++        int keep = quality + (retain ? 4 : 0) + Math.Min(draw, 4) * 4 + (onDiscard ? 10 : 0);
++        if (!playable) return action == Action.Discard ? 20 - Math.Min(keep, 19) : 4 - keep;
++        keep += Math.Min(damage, 40) + (incoming >= hp ? 8 : 3) * Math.Min(Math.Min(block, incoming), 40);
++        if (damage >= enemyHp && enemyHp > 0) keep += 140;
++        if (block > 0 && incoming == 0 && damage == 0 && draw == 0) keep -= 4;
++        return -keep;
++    }
++}
+diff --git a/src/Runtime/Hextech/HexNativeActions.Choices.cs b/src/Runtime/Hextech/HexNativeActions.Choices.cs
+index 31534f14..bc1606b3 100644
+--- a/src/Runtime/Hextech/HexNativeActions.Choices.cs
++++ b/src/Runtime/Hextech/HexNativeActions.Choices.cs
+@@ -1,6 +1,7 @@
+ using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+ using MegaCrit.Sts2.Core.Entities.Cards;
+ using MegaCrit.Sts2.Core.Entities.Players;
++using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+ using MegaCrit.Sts2.Core.Models;
+ using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+ using MegaCrit.Sts2.Core.TestSupport;
+@@ -38,18 +39,33 @@ internal static partial class HexNativeActions
+             if (limit == 0) return [];
+             int mandatory = Math.Clamp(min, 0, limit);
+             var pcs = me.PlayerCombatState;
+-            var source = pcs?.PlayPile.Cards.LastOrDefault()?.Id.Entry ?? origin;
+             var pile = cards[0].Pile?.Type;
+             bool inHand = pile == PileType.Hand;
+-            bool discard = inHand && source is "SURVIVOR" or "PREPARED" or "ACROBATICS" or "DAGGER_THROW"
+-                or "HIDDEN_DAGGERS" or "GAMBLERS_BREW" or "GAMBLING_CHIP" or "CALCULATED_GAMBLE";
++            var request = inHand ? HexHandPromptPatch.For(me) : default;
++            var source = request.Source ?? pcs?.PlayPile.Cards.LastOrDefault()?.Id.Entry ?? origin;
++            var action = inHand ? HexHandPriority.Resolve(request.Prompt, source) : HexHandPriority.Action.Other;
++            int incoming = 0, enemyHp = 0;
++            if (action != HexHandPriority.Action.Other && me.Creature.CombatState is { } combat)
++            {
++                foreach (var enemy in combat.Enemies)
++                {
++                    if (!enemy.IsAlive) continue;
++                    if (enemy.IsHittable)
++                        enemyHp = enemyHp == 0 ? enemy.CurrentHp + enemy.Block : Math.Min(enemyHp, enemy.CurrentHp + enemy.Block);
++                    if (enemy.Monster?.NextMove?.Intents is not { } intents) continue;
++                    foreach (var intent in intents)
++                        if (intent is AttackIntent attack)
++                            incoming += attack.GetTotalDamage(combat.PlayerCreatures, enemy);
++                }
++                incoming = Math.Max(0, incoming - me.Creature.Block);
++            }
+             bool remove = inHand
+                 ? source is not ("ARMAMENTS" or "HAND_TRICK" or "NIGHTMARE" or "DUAL_WIELD" or
+                     "DECISIONS_DECISIONS" or "HEIRLOOM_HAMMER" or "TRANSFIGURE")
+                 : pile == PileType.Draw && source is "CHARGE" or "SEANCE";
+             // Generated-card screens use 0..1 even when a selection is required.
+             if (pile is null or PileType.None) mandatory = Math.Max(mandatory, 1);
+-            var ranked = new (int Score, int Index)[cards.Count];
++            var ranked = new HexHandPriority.Ranked[cards.Count];
+             for (int i = 0; i < cards.Count; i++)
+             {
+                 var card = cards[i];
+@@ -62,28 +78,46 @@ internal static partial class HexNativeActions
+                 };
+                 value += 2 * card.CurrentUpgradeLevel + (card.Enchantment != null ? 2 : 0);
+                 if (card.Type == CardType.Power) value += 2;
+-                if (card.Type is CardType.Status or CardType.Curse or CardType.Quest ||
+-                    card.Keywords.Contains(CardKeyword.Unplayable))
++                bool junk = card.Type is CardType.Status or CardType.Curse or CardType.Quest;
++                bool unplayable = card.Keywords.Contains(CardKeyword.Unplayable);
++                bool affordable = !unplayable;
++                if (junk || (unplayable && action == HexHandPriority.Action.Other))
+                     value = -10;
+                 else if (pcs != null && !card.IsCanonical && card.CombatState != null &&
+                     !card.EnergyCost.CostsX && source is not ("DECISIONS_DECISIONS" or "HAND_TRICK"))
+                 {
+                     int cost = card.EnergyCost.GetResolved();
+-                    if (cost > pcs.Energy) value -= 4;
+-                    if (cost == 0) value += 2;
++                    if (cost > pcs.Energy)
++                    {
++                        affordable = false;
++                        if (action == HexHandPriority.Action.Other) value -= 4;
++                    }
++                    else if (cost == 0) value += 2;
++                }
++                int score = remove ? 2 - value : value;
++                if (action != HexHandPriority.Action.Other && pcs != null)
++                {
++                    int Read(string key) => card.DynamicVars.TryGetValue(key, out var v)
++                        ? (int)Math.Clamp(v.BaseValue, 0m, 10000m) : 0;
++                    int hits = Math.Clamp(Math.Max(Read("HitCount"), Read("Repeat")), 1, 100);
++                    score = HexHandPriority.Score(action, card.Id.Entry, value, junk, card.IsSlyThisTurn,
++                        affordable && card.GetStarCostWithModifiers() <= pcs.Stars, card.ShouldRetainThisTurn,
++                        Math.Max(Read("Damage"), Read("CalculatedDamage")) * hits,
++                        Math.Max(Read("Block"), Read("CalculatedBlock")), Read("Cards"), incoming,
++                        me.Creature.CurrentHp, enemyHp);
+                 }
+-                if (discard && (card.IsSlyThisTurn || card.Id.Entry is "TACTICIAN" or "REFLEX")) value = -20;
+-                ranked[i] = (remove ? 2 - value : value, i);
++                // Preserve the native sorted order of generated rewards and draw-pile setup.
++                uint key = inHand ? NetCombatCardDb.Instance.TryGetCardId(card, out var id) ? id : 0 : (uint)i;
++                ranked[i] = new(score, inHand ? card.Id.Entry : string.Empty, key, i);
+             }
+-            Array.Sort(ranked, static (a, b) =>
+-                a.Score != b.Score ? b.Score.CompareTo(a.Score) : a.Index.CompareTo(b.Index));
++            Array.Sort(ranked);
+             int count = mandatory;
+             while (count < limit && ranked[count].Score > 0) count++;
+             var result = new int[count];
+             for (int i = 0; i < count; i++) result[i] = ranked[i].Index;
+             if (source == "PRELUDE" && pile == PileType.Draw && count > 1)
+             {
+-                int incoming = me.Creature.CombatState is { } state
++                incoming = me.Creature.CombatState is { } state
+                     ? state.Enemies.Where(e => e.IsAlive).Sum(e => e.Monster!.NextMove.Intents
+                         .OfType<AttackIntent>().Sum(a => a.GetTotalDamage(state.PlayerCreatures, e))) : 0;
+                 int guards = Math.Min(count - 1, Math.Max(0, (incoming - me.Creature.Block + 4) / 5));
+diff --git a/src/Runtime/Hextech/HexSimulation.cs b/src/Runtime/Hextech/HexSimulation.cs
+index 8d3802cf..a3333037 100644
+--- a/src/Runtime/Hextech/HexSimulation.cs
++++ b/src/Runtime/Hextech/HexSimulation.cs
+@@ -55,6 +55,9 @@ internal static class HexSimulation
+         var me = LocalContext.GetMe(state) ?? throw new InvalidOperationException("本地玩家尚未就位");
+         ulong id = me.NetId;
+         var settings = SolverSettings.Capture();
++        bool clearFirst = ActEndingBossPolicy.ResolveStrategicHpRelief(
++            ActEndingBossPolicy.ResolveHpRelief(state), settings.ActTransitionBossHpStrategy,
++            settings.FinalBossHpStrategy) != BossHpRelief.None;
+         var strategy = SolverController.CapturePotionStrategy(state, settings.PotionPolicy, settings.PotionThresholds);
+         var costs = me.PotionSlots.Select((p,i) => p == null ? int.MaxValue :
+             strategy.Resolve(i, p.Id.Entry) switch
+@@ -93,7 +96,7 @@ internal static class HexSimulation
+                 }
+                 if (gameRules != hex) throw new InvalidOperationException("海克斯规则已更新，请重启游戏");
+                 using var isolated = AssemblyLoadContext.EnterContextualReflection(search.Method.Module.Assembly);
+-                object[] r = search([.. frozen, hex, localization, costs, require], id, token);
++                object[] r = search([.. frozen, hex, localization, costs, require, clearFirst], id, token);
+                 return new((int)r[0], (int)r[1], (int)r[2], (int[][])r[3], (int)r[4], (int)r[5], (int[])r[6]);
+             }
+         };
+diff --git a/src/Runtime/NativeChoiceRuntime.cs b/src/Runtime/NativeChoiceRuntime.cs
+index 20c574b2..23c7fa59 100644
+--- a/src/Runtime/NativeChoiceRuntime.cs
++++ b/src/Runtime/NativeChoiceRuntime.cs
+@@ -1881,6 +1881,28 @@ internal sealed class CombatPileObservationPatch : IPatchMethod
+         => NativeChoiceRuntime.EndDeferredObservation(__state, __result);
+ }
+ 
++// FromHand calls an installed ICardSelector synchronously, before its first
++// await. Scope the native request to that invocation, including nested hooks
++// and implicit all/none selections which never reach GetSelectedCards.
++internal sealed class HexHandPromptPatch : IPatchMethod
++{
++    public static string PatchId => "combat_solver_hex_hand_prompt";
++    public static string Description => "识别海克斯模拟与回放中的手牌操作";
++    public static ModPatchTarget[] GetTargets() => HandObservationPatch.GetTargets();
++
++    internal readonly record struct Request(Player Player, string? Prompt, string? Source);
++    [ThreadStatic] private static Request current;
++    internal static Request For(Player player) => ReferenceEquals(current.Player, player) ? current : default;
++
++    public static void Prefix(Player player, CardSelectorPrefs prefs, AbstractModel? source, out Request __state)
++    {
++        __state = current;
++        current = new Request(player, prefs.Prompt?.LocEntryKey, source?.Id.Entry);
++    }
++
++    public static void Postfix(Request __state) => current = __state;
++}
++
+ internal sealed class HandObservationPatch : IPatchMethod
+ {
+     public static string PatchId => "combat_solver_native_choice_hand";
+diff --git a/src/Runtime/SolvedRouteCache.cs b/src/Runtime/SolvedRouteCache.cs
+index 4e82d543..efa063f7 100644
+--- a/src/Runtime/SolvedRouteCache.cs
++++ b/src/Runtime/SolvedRouteCache.cs
+@@ -17,7 +17,7 @@ namespace CombatSolver;
+ internal sealed class SolvedRouteCache
+ {
+     private const int MaximumEntries = 64;
+-    private const int IdentitySchema = 2;
++    private const int IdentitySchema = 3;
+     private readonly Lazy<string> _path;
+ 
+     internal SolvedRouteCache(string path)
+@@ -49,6 +49,7 @@ internal sealed class SolvedRouteCache
+         int AscensionLevel,
+         HotCombatRulesSnapshot Rules,
+         string? Encounter,
++        BossHpRelief EncounterRelief,
+         string[] Modifiers,
+         byte[] Native,
+         string StateText,
+@@ -96,6 +97,7 @@ internal sealed class SolvedRouteCache
+             AscensionLevel: 0,
+             Rules: new HotCombatRulesSnapshot(default, 0, 0, null),
+             Encounter: null,
++            EncounterRelief: BossHpRelief.None,
+             Modifiers: Array.Empty<string>(),
+             Native: Array.Empty<byte>(),
+             StateText: string.Empty,
+@@ -167,6 +169,7 @@ internal sealed class SolvedRouteCache
+             AscensionLevel: state.RunState.AscensionLevel,
+             Rules: root.Rules,
+             Encounter: state.Encounter?.Id.Entry,
++            EncounterRelief: root.BossHpRelief,
+             Modifiers: state.Modifiers.Select(modifier => modifier.Id.Entry).ToArray(),
+             Native: writer.Buffer.AsSpan(0, writer.BytePosition).ToArray(),
+             StateText: root.ContinuationStamp.StateText,
+diff --git a/src/Runtime/SolverController.cs b/src/Runtime/SolverController.cs
+index 2a74126a..80383e44 100644
+--- a/src/Runtime/SolverController.cs
++++ b/src/Runtime/SolverController.cs
+@@ -46,6 +46,12 @@ internal sealed record CombatExecutionStatsForBugReport(
+ 
+ internal static partial class SolverController
+ {
++    // The pilot's optional viewing pace is independent of the saved native
++    // deployment delay and never adds time to search or turn setup.
++    internal static double PilotActionIntervalSeconds { get; set; }
++#if SPIRE_EMBEDDED
++    internal static Func<CombatState, CancellationToken, Task<int>?>? PilotHpFloor { get; set; }
++#endif
+     private static SolverCombatSession _combat = new();
+     private static SolverSearchSession? _search;
+     private static SolverDeploymentSession? _deployment;
+@@ -517,6 +523,9 @@ internal static partial class SolverController
+                 Entry.Logger.Journal.Bind("debug")))
+         {
+             Interaction = interaction,
++#if SPIRE_EMBEDDED
++            TrackAdvisorySteps = !_combat.FullAutoEnabled && !_combat.ShowcaseMode,
++#endif
+             PredictPotionReward = settings.PredictPotionReward,
+             TranspositionPruningDisabledMask =
+                 UnattendedTestRunner.TranspositionPruningDisabledMaskOverride,
+@@ -1032,6 +1041,9 @@ internal static partial class SolverController
+                 return;
+             }
+             CapturedHotRoot capturedHotRoot = CombatRootSnapshot.CaptureHotRoot(state);
++            if (reason == SearchReason.Manual && !deployWhenReady &&
++                TryAdvanceAdvice(state, LiveCombatStamp.FromContinuation(capturedHotRoot.ContinuationStamp)))
++                return;
+             CombatBugReportExporter.RecordCheckpoint(
+                 state,
+                 $"search_request_{reason}",
+@@ -1132,6 +1144,10 @@ internal static partial class SolverController
+                         _combat.ContinuationSource.StartTurnNumber,
+                         _combat.ContinuationSource.ProjectedBattleHpLost,
+                         difference);
++#if SPIRE_EMBEDDED
++                    if (expected != null)
++                        _combat.PendingCompleteProjectionBaseline.CaptureRemaining(_combat.ContinuationSource, currentTurn);
++#endif
+                 }
+                 Entry.Logger.Info(
+                     $"[CombatSolver/Test] SEARCH_REUSE_MISS turn={currentTurn} " +
+@@ -1183,6 +1199,27 @@ internal static partial class SolverController
+                 includeTurnSetup: false,
+                 theftPolicy: theftPolicy,
+                 interaction: search.Interaction);
++#if SPIRE_EMBEDDED
++            // Only the first live request can spend this fight's HP allowance.
++            // Route repairs, turn setup, replays and manual targets keep their own policy.
++            if (PilotHpFloor is { } estimate && _combat.SearchesStarted == 1
++                && !searchPolicy.FixedBudget && searchPolicy.CanStopAtHpTarget
++                && searchPolicy.AcceptableBattleHpLoss == 0 && theftPolicy == null
++                && state.Players.Count == 1 && state.Players[0].PlayerCombatState?.TurnNumber == 1
++                && state.Encounter?.RoomType is RoomType.Monster or RoomType.Elite
++                && state.RunState.CurrentRoom?.RoomType is RoomType.Monster or RoomType.Elite)
++            {
++                try
++                {
++                    if (estimate(state, token) is { } floor)
++                        searchPolicy = searchPolicy with { AdvisorHpFloor = floor };
++                }
++                catch (Exception ex)
++                {
++                    Entry.Logger.Warn($"[CombatSolver] HP estimate skipped: {ex.GetType().Name}");
++                }
++            }
++#endif
+             search.MaxDegreeOfParallelism = searchPolicy.MaxDegreeOfParallelism;
+             setupStage = "combat_root_snapshot";
+             CombatRootSnapshot rootSnapshot = CombatRootSnapshot.Capture(
+@@ -1303,7 +1340,10 @@ internal static partial class SolverController
+                     SolverResult finalizedResult = search.Interaction.FinalizeWorkerResult(result);
+                     token.ThrowIfCancellationRequested();
+                     search.CompletedCSharpSearch = true;
+-                    if (SearchProgressGuards.ShouldStoreInRouteCache(
++                    // Strict cached wins may be reused, but a relaxed result
++                    // must never be stored under the strict policy's cache key.
++                    if ((searchPolicy.AdvisorHpFloor is not { IsCompletedSuccessfully: true } hpEstimate || hpEstimate.Result <= 0)
++                        && SearchProgressGuards.ShouldStoreInRouteCache(
+                             finalizedResult.ResultScope == SolverResultScope.SearchCompletion,
+                             search.Interaction.StopRequested,
+                             finalizedResult.IsPreliminary))
+@@ -1518,11 +1558,17 @@ internal static partial class SolverController
+     public static void SetFullAuto(NGame host, CombatState state, bool enabled)
+     {
+         AssertMainThread();
++        _combat.PendingStaleSearchTurn = null;
+         SolverDispatcher.Ensure(host);
+         ResetFullAutoDriftReplanState();
+         LastFullAutoPausedForConsecutiveDriftForTesting = false;
+         if (!enabled)
+         {
++#if SPIRE_EMBEDDED
++            if (ReferenceEquals(_combat.State, state) && _combat.WorseRouteStop != null
++                && ReferenceEquals(_combat.LatestResult, _combat.WorseRouteStop))
++                _combat.PausedAfterWorseRoute = true;
++#endif
+             _combat.FullAutoEnabled = false;
+             Entry.Logger.Info("[CombatSolver/Test] FULL_AUTO enabled=false reason=user");
+             SolverOverlay.RefreshControls();
+@@ -2385,6 +2431,32 @@ internal static partial class SolverController
+         LastSearchFailureForTesting = null;
+     }
+ 
++    private static void ResumeStaleFullAutoSearch(CombatState state, int turn)
++    {
++        // A relic, a delayed setup effect or another mod can change the root while
++        // a worker is searching. Only resume after the game's action barrier.
++        var player = LocalContext.GetMe(state);
++        if (!_combat.FullAutoEnabled || _combat.AutomaticSearchPaused || _solverDisabled ||
++            _combat.ShowcaseMode || _combat.RouteFrozen || _combat.LatestResult != null ||
++            _search != null || _deployment != null || _deferredSearchCts != null ||
++            !ReferenceEquals(_combat.State, state) || !IsSamePlayableTurn(state, turn) ||
++            player?.Creature.IsAlive != true || CombatManager.Instance.IsPlayerReadyToEndTurn(player))
++        {
++            _combat.PendingStaleSearchTurn = null;
++            return;
++        }
++        var run = RunManager.Instance;
++        if (run.IsPaused || run.NetService?.Type != NetGameType.Singleplayer ||
++            !CanSolve(state, out _) || PlayerTurnSetupCoordinator.IsManaging(state) ||
++            run.ActionExecutor.CurrentlyRunningAction != null || !run.ActionQueueSet.IsEmpty ||
++            !run.ActionExecutor.FinishedExecutingActions().IsCompletedSuccessfully ||
++            NGame.Instance is not { } host)
++            return;
++        _combat.PendingStaleSearchTurn = null;
++        Entry.Logger.Info($"[CombatSolver/Test] SEARCH_STALE_RETRY turn={turn}");
++        RequestSearch(host, state, SearchReason.FullAuto);
++    }
++
+     public static void MonitorCombatPresence()
+     {
+         AssertMainThread();
+@@ -2401,6 +2473,8 @@ internal static partial class SolverController
+             BeginCombat(current);
+         }
+         BattleDamageTracker.Observe(current);
++        if (_combat.PendingStaleSearchTurn is { } retryTurn)
++            ResumeStaleFullAutoSearch(current, retryTurn);
+         // SL may replace the combat after TurnStarted. Reattach at the playable boundary.
+         // 初始化请求独立于用户通过 Ctrl+F9 选择的可见性。
+         if (SolverOverlay.InitializationPending && !IsSearching && !IsDeploying
+@@ -2608,12 +2682,20 @@ internal static partial class SolverController
+ 
+     internal static void RecordWorldlineAction(CombatReplayRecording recording, GameAction action,
+         INetAction netAction, string origin, long sequence)
+-        => _combat.Worldline.RecordAction(recording, action, netAction, origin, sequence);
++    {
++        _combat.Worldline.RecordAction(recording, action, netAction, origin, sequence);
++        if (!_combat.FullAutoEnabled && origin == "player")
++            _combat.Advice.ObserveAction(_combat.LatestResult, action);
++    }
+ 
+     internal static void RecordWorldlineChoice(CombatReplayRecording recording,
+         NetPlayerChoiceResult result,
+         RecordedChoiceContext? context, string origin, long sequence, uint? duringActionId)
+-        => _combat.Worldline.RecordChoice(recording, result, context, origin, sequence, duringActionId);
++    {
++        _combat.Worldline.RecordChoice(recording, result, context, origin, sequence, duringActionId);
++        if (!_combat.FullAutoEnabled && origin == "player")
++            _combat.Advice.ObserveChoice(result, context, duringActionId);
++    }
+ 
+     internal static void CaptureWorldlinePreEnd(CombatState state) => _combat.Worldline.CapturePreEnd(state);
+     internal static string? WorldlineAnchorCheckpointIdForTesting => _combat.Worldline.AnchorCheckpointId;
+@@ -2750,6 +2832,12 @@ internal static partial class SolverController
+                 FormatSearchResultStale(search.PlayerInputObserved));
+             SearchCompletionNotifier.Notify(SearchCompletionNotificationKind.Stale);
+             Entry.Logger.Info($"[CombatSolver/Test] SEARCH_STALE generation={generation} player_input={search.PlayerInputObserved}");
++#if SPIRE_EMBEDDED
++            if (_combat.FullAutoEnabled && !search.StoppedByUser && !search.Interaction.StopRequested &&
++                !search.Cancellation.IsCancellationRequested && ReferenceEquals(currentState, searchedState) &&
++                IsSamePlayableTurn(searchedState, search.StartTurnNumber))
++                _combat.PendingStaleSearchTurn = search.StartTurnNumber;
++#endif
+             return;
+         }
+ 
+@@ -2885,6 +2973,17 @@ internal static partial class SolverController
+         if (recalculationBaseline != null
+             && result.ProjectedBattleHpLost > recalculationBaseline.ProjectedBattleHpLost)
+         {
++#if SPIRE_EMBEDDED
++            if (recalculationBaseline.OnlySettledDamageChanged(result))
++            {
++                Entry.Logger.Info(
++                    $"[CombatSolver/Test] COMPLETE_ROUTE_RECALCULATION_SETTLED turn={result.StartTurnNumber} " +
++                    $"observed_loss={result.BattleHpLostSoFar} previous_remaining={recalculationBaseline.RemainingLoss} " +
++                    $"remaining={result.ProjectedBattleHpLost - result.BattleHpLostSoFar} " +
++                    $"player_hp={result.Snapshot.PlayerHp} potions={result.PotionCount}");
++                return;
++            }
++#endif
+             result.RecalculatedAfterCompleteProjection = true;
+             result.PreviousProjectedBattleHpLost = recalculationBaseline.ProjectedBattleHpLost;
+             result.RecalculationStateDifference = recalculationBaseline.StateDifference;
+@@ -2893,7 +2992,9 @@ internal static partial class SolverController
+                 $"original_turn={recalculationBaseline.StartTurnNumber} current_turn={result.StartTurnNumber} " +
+                 $"previous_projected_battle_hp_lost={recalculationBaseline.ProjectedBattleHpLost} " +
+                 $"current_projected_battle_hp_lost={result.ProjectedBattleHpLost} " +
+-                $"increase={result.ProjectedBattleHpLossIncrease} {recalculationBaseline.StateDifference}");
++                $"increase={result.ProjectedBattleHpLossIncrease} observed_loss={result.BattleHpLostSoFar} " +
++                $"remaining={result.ProjectedBattleHpLost - result.BattleHpLostSoFar} " +
++                $"player_dead={result.Snapshot.PlayerDead} potions={result.PotionCount} {recalculationBaseline.StateDifference}");
+             _combat.BugReportIssues.Record(
+                 CombatBugReportIssueKind.RecalculationHpLossIncreased,
+                 $"预计战损 {recalculationBaseline.ProjectedBattleHpLost} → {result.ProjectedBattleHpLost}，" +
+@@ -3041,9 +3142,36 @@ internal static partial class SolverController
+         Entry.Logger.Warn("[CombatSolver/Showcase] ROUTE_MISMATCH stopped=true replan=false");
+     }
+ 
++    // The pilot owns the entire single-player run, including the final losing turn.
++    // A solver error, a partial Hextech step or a newly observed risk is not a loss verdict.
++    private static bool FollowLossRoute(CombatState state, SolverResult result)
++    {
++#if SPIRE_EMBEDDED
++        return (result.OnlyDeathRoutesFound || result.IsDefeatProven)
++            && _combat.FullAutoEnabled && !_solverDisabled && !_combat.ShowcaseMode
++            && ReferenceEquals(_combat.State, state) && state.Players.Count == 1
++            && RunManager.Instance.NetService?.Type == NetGameType.Singleplayer;
++#else
++        return false;
++#endif
++    }
++
+     private static void StartFullAutoDeployment(NGame host, CombatState state, SolverResult result)
+     {
+-        if (_stopFullAutoOnWorseRecalculation
++        bool followLoss = FollowLossRoute(state, result);
++        bool resumedWorseRoute = false;
++#if SPIRE_EMBEDDED
++        if (_combat.PausedAfterWorseRoute && ReferenceEquals(_combat.WorseRouteStop, result)
++            && ReferenceEquals(_combat.State, state) && ReferenceEquals(_combat.LatestResult, result)
++            && _combat.LatestStamp == LiveCombatStamp.Capture(state))
++        {
++            resumedWorseRoute = true;
++            Entry.Logger.Info($"[CombatSolver/Test] FULL_AUTO_RESUME reason=reviewed_recalculation turn={result.StartTurnNumber}");
++        }
++        _combat.WorseRouteStop = null;
++        _combat.PausedAfterWorseRoute = false;
++#endif
++        if (!followLoss && !resumedWorseRoute && _stopFullAutoOnWorseRecalculation
+             && !result.WasReused
+             && result.ProjectedBattleHpLossIncrease > 0)
+         {
+@@ -3051,6 +3179,9 @@ internal static partial class SolverController
+                 CombatBugReportIssueKind.FullAutoStoppedAfterWorseRecalculation,
+                 $"第 {result.StartTurnNumber} 回合，预计战损 {result.PreviousProjectedBattleHpLost} → {result.ProjectedBattleHpLost}");
+             _combat.FullAutoEnabled = false;
++#if SPIRE_EMBEDDED
++            _combat.WorseRouteStop = result;
++#endif
+             _liveLastStopReason = "worse_recalculation";
+             ResetFullAutoDriftReplanState();
+             LastFullAutoStoppedForWorseRecalculationForTesting = true;
+@@ -3074,7 +3205,7 @@ internal static partial class SolverController
+             Entry.Logger.Info($"[CombatSolver/Test] FULL_AUTO_STOP reason=combat_end_turn turn={result.StartTurnNumber}");
+             return;
+         }
+-        if (_stopFullAutoOnDeathTurn && result.DeathTurn == result.StartTurnNumber)
++        if (!followLoss && _stopFullAutoOnDeathTurn && result.DeathTurn == result.StartTurnNumber)
+         {
+             _combat.BugReportIssues.Record(
+                 CombatBugReportIssueKind.FullAutoStoppedAtDeathTurn,
+@@ -3104,7 +3235,7 @@ internal static partial class SolverController
+         bool hasCurrentTurnPlan = result.BestNode.Actions.Any(action =>
+             action.Turn == result.StartTurnNumber
+             && (action.IsExecutable || action.Kind == PlanActionKind.EndTurn));
+-        if (!hasCurrentTurnPlan)
++        if (!hasCurrentTurnPlan && !(result.DeathTurn == result.StartTurnNumber && FollowLossRoute(state, result)))
+         {
+             _combat.ContinuationSource = null;
+             Entry.Logger.Warn(
+@@ -3368,20 +3499,24 @@ internal static partial class SolverController
+                         $"powers={string.Join(',', player.Creature.Powers.Select(power =>
+                             $"{power.Id.Entry}:{power.Amount}/{power.AmountOnTurnStart}"))}");
+                 }
+-                SolverOverlay.ShowDeploymentStep(turn, actionIndex + 1, actions.Count, null);
++                double viewingDelay = _combat.FullAutoEnabled ? PilotActionIntervalSeconds : 0d;
++                bool showCard = viewingDelay > 0d && (actionIndex + 1 < actions.Count || hexStep != null);
++                SolverOverlay.ShowDeploymentStep(turn, actionIndex + 1, actions.Count, showCard ? actionTitle : null);
+                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+-                if ((actionIndex + 1 < actions.Count || hexStep != null)
+-                    && deploymentSettings.DeploymentInterActionDelaySeconds > 0d)
++                double interval = showCard ? viewingDelay : deploymentSettings.DeploymentInterActionDelaySeconds;
++                if ((actionIndex + 1 < actions.Count || hexStep != null) && interval > 0d)
+                 {
+-                    await WaitForDeploymentDelayAsync(
+-                        host,
+-                        deploymentSettings.DeploymentInterActionDelaySeconds,
+-                        token);
++                    await WaitForDeploymentDelayAsync(host, interval, token, realTime: showCard);
+                 }
+             }
+ 
+             if (CombatManager.Instance.IsInProgress && IsSamePlayableTurn(state, turn))
+             {
++                bool finishLoss = result.DeathTurn == turn && FollowLossRoute(state, result);
++                // A terminal action may have killed the simulated player before an
++                // explicit EndTurn was recorded. Keep the original choice plan if present.
++                if (finishLoss && plannedEndTurn == null && !actions.Any(action => action.EndsPlayerTurn))
++                    plannedEndTurn = new PlanAction(PlanActionKind.EndTurn, turn);
+                 if (plannedEndTurn == null)
+                 {
+                     if (hexStep != null)
+@@ -3404,7 +3539,7 @@ internal static partial class SolverController
+                     return;
+                 }
+                 Player player = LocalContext.GetMe(state)!;
+-                if (hexStep == null && _combat.FullAutoEnabled
++                if (hexStep == null && _combat.FullAutoEnabled && !finishLoss
+                     && (_stopFullAutoOnDeathTurn || _stopFullAutoOnWorseRecalculation))
+                 {
+                     await UnattendedTestRunner.ApplyScheduledPreEndTurnDriftAsync(state, turn);
+@@ -3445,6 +3580,26 @@ internal static partial class SolverController
+                 SolverOverlay.ShowEndTurnDeploymentStep();
+                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                 token.ThrowIfCancellationRequested();
++                if (finishLoss)
++                {
++                    var run = RunManager.Instance;
++                    var manager = CombatManager.Instance;
++                    while (true)
++                    {
++                        token.ThrowIfCancellationRequested();
++                        if (!ReferenceEquals(_deployment, deployment) || !manager.IsInProgress || manager.IsOverOrEnding
++                            || !IsSamePlayableTurn(state, turn) || !FollowLossRoute(state, result)
++                            || !player.Creature.IsAlive || manager.IsPlayerReadyToEndTurn(player))
++                            return;
++                        if (!run.IsPaused && !manager.IsPaused && !manager.PlayerActionsDisabled
++                            && run.ActionQueueSynchronizer.CombatState == ActionSynchronizerCombatState.PlayPhase
++                            && run.ActionQueueSet.IsEmpty && run.ActionExecutor.CurrentlyRunningAction == null
++                            && run.ActionExecutor.FinishedExecutingActions().IsCompleted)
++                            break;
++                        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
++                    }
++                    Entry.Logger.Info($"[CombatSolver/Test] FULL_AUTO_FINISH_LOSS turn={turn} action_count={actions.Count}");
++                }
+                 if (hexStep != null && !hexStep.IsCurrent(state))
+                 {
+                     _combat.LastSolverDeployedTurn = null;
+@@ -3700,13 +3855,14 @@ internal static partial class SolverController
+     private static async Task WaitForDeploymentDelayAsync(
+         NGame host,
+         double seconds,
+-        CancellationToken token)
++        CancellationToken token,
++        bool realTime = false)
+     {
+         SceneTreeTimer delay = host.GetTree().CreateTimer(
+             seconds,
+             processAlways: false,
+             processInPhysics: false,
+-            ignoreTimeScale: false);
++            ignoreTimeScale: realTime);
+         await AwaitSceneTreeTimerAsync(host, delay).WaitAsync(token);
+     }
+ 
+diff --git a/src/Runtime/SolverControllerSessions.cs b/src/Runtime/SolverControllerSessions.cs
+index 500acdfb..fb9ccdfc 100644
+--- a/src/Runtime/SolverControllerSessions.cs
++++ b/src/Runtime/SolverControllerSessions.cs
+@@ -7,7 +7,41 @@ namespace CombatSolver;
+ internal sealed record CompleteProjectionBaseline(
+     int StartTurnNumber,
+     int ProjectedBattleHpLost,
+-    string StateDifference);
++    string StateDifference)
++{
++#if SPIRE_EMBEDDED
++    private int _turn;
++    private int _observedLoss;
++    private string[] _remainingPotions = [];
++    public int? RemainingLoss { get; private set; }
++
++    // Use the old route's gross per-turn damage. Net HP misses damage that was
++    // later healed, and a continuation can include already-consumed potions.
++    public void CaptureRemaining(SolverResult previous, int turn)
++    {
++        if (turn <= previous.StartTurnNumber || !previous.HpLostByTurn.ContainsKey(turn))
++            return;
++        _turn = turn;
++        _observedLoss = previous.BattleHpLostSoFar;
++        RemainingLoss = previous.HpLostByTurn.Where(x => x.Key >= turn).Sum(x => x.Value);
++        int remaining = previous.PotionCountByTurn.Where(x => x.Key >= turn).Sum(x => x.Value);
++        _remainingPotions = previous.PlannedPotionIds.TakeLast(remaining).ToArray();
++    }
++
++    public bool OnlySettledDamageChanged(SolverResult next)
++    {
++        int future = next.ProjectedBattleHpLost - next.BattleHpLostSoFar;
++        return RemainingLoss is int planned && next.StartTurnNumber == _turn
++            && next.BattleHpLostSoFar > _observedLoss && future >= 0 && future <= planned
++            && next.BoundaryReason == SearchBoundaryReason.None && next.CombatEndedTurn.HasValue
++            && !next.IsPreliminary && !next.DeathTurn.HasValue && !next.OnlyDeathRoutesFound && !next.IsDefeatProven
++            && next.Snapshot is { AllEnemiesDead: true, PlayerDead: false, PlayerHp: > 0, HasRisk: false,
++                DeathSaveUseCount: 0, ProjectedDeathSaveUseCount: 0, DeathSaveHpRestored: 0 }
++            && (next.PotionCount == 0 || (next.PotionCount == _remainingPotions.Length
++                && next.PlannedPotionIds.SequenceEqual(_remainingPotions)));
++    }
++#endif
++}
+ 
+ internal sealed class SearchProgressDisplayState(long startedAtTick)
+ {
+@@ -68,12 +102,19 @@ internal sealed class SolverCombatSession
+ 
+     public CombatState? State { get; set; }
+     public SolverResult? LatestResult { get; set; }
++#if SPIRE_EMBEDDED
++    // Acknowledge only the exact stopped projection across a pause/resume.
++    public SolverResult? WorseRouteStop { get; set; }
++    public bool PausedAfterWorseRoute { get; set; }
++#endif
+     public HexRouteStep? HexStep { get; set; }
+     public LiveCombatStamp? LatestStamp { get; set; }
+     public SolverResult? ContinuationSource { get; set; }
+     public ReplanDivergenceTracker Divergence { get; } = new();
++    public AdvisoryRouteCursor Advice { get; } = new();
+     public SearchInteractionState? StoppedSearch { get; set; }
+     public bool FullAutoEnabled { get; set; }
++    public int? PendingStaleSearchTurn { get; set; }
+     public bool RouteFrozen { get; set; }
+     public int? RetainedRouteCheckedTurn { get; set; }
+     public long NextRetainedValidityCheckAt { get; set; }
+diff --git a/src/Runtime/WorldlineAnchorTracker.cs b/src/Runtime/WorldlineAnchorTracker.cs
+index 01fe5791..7f1675fd 100644
+--- a/src/Runtime/WorldlineAnchorTracker.cs
++++ b/src/Runtime/WorldlineAnchorTracker.cs
+@@ -589,7 +589,7 @@ internal sealed class WorldlineAnchorTracker(CombatBugReportUploadPolicy uploadP
+     private static (string, int, string) ChoiceIdentity(PlanCardToken card)
+         => (card.CardId, card.UpgradeLevel, card.StateKey);
+ 
+-    private static bool TryReadChoice(NetPlayerChoiceResult result, RecordedChoiceContext context,
++    internal static bool TryReadChoice(NetPlayerChoiceResult result, RecordedChoiceContext context,
+         out IReadOnlyList<PlanCardToken> cards)
+     {
+         cards = [];
+diff --git a/src/Search/ActEndingBossPolicy.cs b/src/Search/ActEndingBossPolicy.cs
+index 9f647786..9833bbbe 100644
+--- a/src/Search/ActEndingBossPolicy.cs
++++ b/src/Search/ActEndingBossPolicy.cs
+@@ -1,4 +1,5 @@
+ using MegaCrit.Sts2.Core.Combat;
++using MegaCrit.Sts2.Core.Map;
+ using MegaCrit.Sts2.Core.Rooms;
+ using MegaCrit.Sts2.Core.Runs;
+ 
+@@ -200,17 +201,43 @@ internal static class ActEndingBossPolicy
+         if (combatState.Encounter?.RoomType != RoomType.Boss)
+             return BossHpRelief.None;
+ 
+-        RunState runState = combatState.RunState as RunState
+-            ?? throw new InvalidOperationException("Boss 战没有可识别的 RunState。");
+-        if (runState.CurrentActIndex < runState.Acts.Count - 1)
+-            return BossHpRelief.ActClearHeal;
+-
+-        // Final act. A single boss is the run's last fight; when the act has two, only the second one is,
+-        // and HP carries from the first into it exactly like a normal fight.
+-        return runState.Act.SecondBossEncounter is not { } second
+-            || second.Id == combatState.Encounter.Id
+-                ? BossHpRelief.RunEnding
+-                : BossHpRelief.None;
++        if (combatState.RunState is not RunState run || run.CurrentActIndex < 0
++            || run.CurrentActIndex >= run.Acts.Count || run.Map is not { } map
++            || run.CurrentMapPoint is not { PointType: MapPointType.Boss } current)
++            return BossHpRelief.None;
++
++        // The encounter id can repeat. Use the live node, including modded chains in earlier acts.
++        if (!IsLastBossPoint(current, map.BossMapPoint, map.SecondBossMapPoint))
++            return BossHpRelief.None;
++        if (map.SecondBossMapPoint == null && run.Act.SecondBossEncounter != null
++            && current.coord.Equals(map.BossMapPoint.coord))
++            return BossHpRelief.None;
++
++        return run.CurrentActIndex == run.Acts.Count - 1 ? BossHpRelief.RunEnding : BossHpRelief.ActClearHeal;
++    }
++
++    internal static bool IsLastBossPoint(MapPoint? current, MapPoint? first, MapPoint? second)
++    {
++        if (current?.PointType != MapPointType.Boss || first == null)
++            return false;
++        // Some saves restore the two canonical nodes before restoring the edge.
++        if (second != null && current.coord.Equals(first.coord))
++            return false;
++        if (current.Children.Count == 0)
++            return true;
++
++        // Inspect only reachable rooms. A boss on a mutually exclusive branch doesn't follow this one.
++        var pending = new Stack<MapPoint>(current.Children);
++        var visited = new HashSet<MapPoint>(ReferenceEqualityComparer.Instance);
++        while (pending.TryPop(out var point))
++        {
++            if (point.PointType == MapPointType.Boss)
++                return false;
++            if (!visited.Add(point)) continue;
++            foreach (var child in point.Children)
++                pending.Push(child);
++        }
++        return true;
+     }
+ 
+     public static bool IsRecoveryFight(CombatState combatState)
+diff --git a/src/Search/CombatPlan.cs b/src/Search/CombatPlan.cs
+index 5d16dc76..8b567869 100644
+--- a/src/Search/CombatPlan.cs
++++ b/src/Search/CombatPlan.cs
+@@ -169,6 +169,9 @@ internal sealed record PlanAction(
+     string CardEnchantmentId = "")
+ {
+     public bool IsExecutable => Kind is PlanActionKind.PlayCard or PlanActionKind.UsePotion;
++    // Run-local validation only. Never serialize transient replay states into saved routes.
++    internal ContinuationStamp? ExpectedAfterAction { get; init; }
++    internal int PotionsConsumed { get; init; }
+     public string ActionTitle => Kind == PlanActionKind.UsePotion ? PotionTitle : CardTitle;
+ 
+     public IReadOnlyList<PlanCardChoice> GetActionChoicesInExecutionOrder()
+@@ -493,19 +496,48 @@ internal sealed class SolverResult
+             return false;
+         }
+ 
+-        int searchedTurns = Math.Max(1, BestNode.Actions
++        continuation = BuildContinuation(cached, currentHp, battleDamage);
++        return true;
++    }
++
++    internal SolverResult AdvanceAdvice(int consumed, ContinuationStamp stamp, int currentHp, BattleDamageSnapshot damage)
++        => BuildContinuation(new CachedContinuation(stamp, StartTurnNumber, 0), currentHp, damage, consumed);
++
++    private SolverResult BuildContinuation(CachedContinuation cached, int currentHp,
++        BattleDamageSnapshot battleDamage, int consumed = 0)
++    {
++        SelectedSearchPlan plan = BestNode;
++        var counts = PotionCountByTurn;
++        var costs = PotionStrategicCostByTurn;
++        var kills = KillsAfterAction;
++        if (consumed > 0)
++        {
++            PlanAction[] remaining = BestNode.Actions.Skip(consumed).ToArray();
++            plan = new SelectedSearchPlan(remaining, remaining.Length, BestNode.Score);
++            kills = KillsAfterAction.Where(pair => pair.Key >= consumed)
++                .ToDictionary(pair => pair.Key - consumed, pair => pair.Value);
++            int used = BestNode.Actions.Take(consumed).Where(action => action.Turn == StartTurnNumber)
++                .Sum(action => action.PotionsConsumed);
++            if (used > 0)
++            {
++                int cost = PotionUses.TakeLast(PotionCount).Take(used).Sum(use => use.StrategicHpCost);
++                counts = new Dictionary<int, int>(counts) { [StartTurnNumber] = counts.GetValueOrDefault(StartTurnNumber) - used };
++                costs = new Dictionary<int, int>(costs) { [StartTurnNumber] = costs.GetValueOrDefault(StartTurnNumber) - cost };
++            }
++        }
++        int searchedTurns = Math.Max(1, plan.Actions
+             .Select(action => action.Turn)
+             .Where(turn => turn >= cached.StartTurnNumber)
+             .DefaultIfEmpty(cached.StartTurnNumber)
+             .Max() - cached.StartTurnNumber + 1);
+         int totalRemainingLoss = Math.Max(0, currentHp - Snapshot.PlayerHp);
+-        int remainingPotionCount = PotionCountByTurn
++        int remainingPotionCount = counts
+             .Where(item => item.Key >= cached.StartTurnNumber)
+             .Sum(item => item.Value);
+-        int remainingExplicitPotionCount = BestNode.Actions.Count(action =>
++        int remainingExplicitPotionCount = plan.Actions.Count(action =>
+             action.Kind == PlanActionKind.UsePotion
+             && action.Turn >= cached.StartTurnNumber);
+-        int remainingPotionCost = PotionStrategicCostByTurn
++        int remainingPotionCost = costs
+             .Where(item => item.Key >= cached.StartTurnNumber)
+             .Sum(item => item.Value);
+         Dictionary<int, int> soldByTurn = SoldHpByTurn.ToDictionary(item => item.Key, item => item.Value);
+@@ -523,7 +555,7 @@ internal sealed class SolverResult
+             ApproximationDetails = Forecast.ApproximationDetails,
+             MonsterAiCountersByRound = Forecast.MonsterAiCountersByRound.Skip(cached.ForecastOffset).ToList(),
+         };
+-        continuation = new SolverResult
++        return new SolverResult
+         {
+             StartTurnNumber = cached.StartTurnNumber,
+             TurnSetupChoices = TurnSetupChoices,
+@@ -531,7 +563,7 @@ internal sealed class SolverResult
+             TranspositionCount = TranspositionCount,
+             TranspositionLimitBypasses = TranspositionLimitBypasses,
+             StandPatCacheCount = StandPatCacheCount,
+-            BestNode = BestNode,
++            BestNode = plan,
+             Snapshot = Snapshot,
+             Forecast = slicedForecast,
+             ExpandedNodes = 0,
+@@ -586,10 +618,10 @@ internal sealed class SolverResult
+             MaxBlockByTurn = MaxBlockByTurn,
+             ActualBlockByTurn = ActualBlockByTurn,
+             EnergyLeftByTurn = EnergyLeftByTurn,
+-            PotionCountByTurn = PotionCountByTurn,
+-            PotionStrategicCostByTurn = PotionStrategicCostByTurn,
+-            PotionUses = PotionUses,
+-            KillsAfterAction = KillsAfterAction,
++            PotionCountByTurn = counts,
++            PotionStrategicCostByTurn = costs,
++            PotionUses = consumed > 0 ? PotionUses.TakeLast(remainingPotionCount).ToArray() : PotionUses,
++            KillsAfterAction = kills,
+             CombatEndedTurn = CombatEndedTurn,
+             DeathTurn = DeathTurn,
+             OnlyDeathRoutesFound = OnlyDeathRoutesFound,
+@@ -604,7 +636,6 @@ internal sealed class SolverResult
+             PreviousProjectedBattleHpLost = PreviousProjectedBattleHpLost,
+             RecalculationStateDifference = RecalculationStateDifference,
+         };
+-        return true;
+     }
+ 
+     public string Format()
+diff --git a/src/Search/SearchPolicySnapshot.cs b/src/Search/SearchPolicySnapshot.cs
+index 212b8306..ee5b81d7 100644
+--- a/src/Search/SearchPolicySnapshot.cs
++++ b/src/Search/SearchPolicySnapshot.cs
+@@ -18,6 +18,7 @@ internal sealed record SearchPolicySnapshot(
+     SearchDiagnosticsSink Diagnostics)
+ {
+     public bool PredictPotionReward { get; init; }
++    internal bool TrackAdvisorySteps { get; init; }
+     public bool Act3BossStrategy { get; init; }
+ 
+     internal static bool IsAct3BossEncounter(int actIndex, string? encounterId)
+@@ -63,6 +64,10 @@ internal sealed record SearchPolicySnapshot(
+ 
+     public bool StopAtAcceptableBattleHpLoss { get; init; } = true;
+ 
++    // Optional estimate for this live search only. A missing, late or zero
++    // estimate keeps the normal search. Never block a worker on inference.
++    internal Task<int>? AdvisorHpFloor { get; init; }
++
+     public bool CanStopAtHpTarget => StopAtAcceptableBattleHpLoss
+         && (!EffectiveHasGrowthTargets || GrowthOpportunityTargets.IsBounded);
+ 

@@ -123,13 +123,14 @@ public sealed partial class GameAdapter
         Node? scene = hex ?? ActiveScreenContext.Instance.GetCurrentScreen() as Node;
         if (scene == null || !LiveVisible(scene)) { Status = "等待可操作场景。"; return null; }
         // Menu/settings/deck inspection screens intentionally have no gameplay actions.
-        string sceneType = scene.GetType().Name;
+        string sceneType = scene is NMapScreen ? nameof(NMapScreen) : scene.GetType().Name;
         if (IsBlocked(sceneType)) { Status = "等待返回游戏决策界面。"; return null; }
         if (sceneType is "NEventRoom" or "NMapScreen" && HexStagePending(run))
         { Status = "等待本幕海克斯与遗物效果结算"; return null; }
         if (hex == null && coop && AwaitParty(scene, player)) return null;
         if (scene is not (NRewardsScreen or NCardRewardSelectionScreen)) openedRewardCards = false;
         object extra;
+        object[]? capturedMap = null;
         if (hex != null)
         {
             var selection = CaptureHex(hex);
@@ -145,7 +146,7 @@ public sealed partial class GameAdapter
         }
         else if (scene is NMapScreen mapScreen)
         {
-            extra = CaptureMap(mapScreen);
+            extra = CaptureMap(mapScreen, run, out capturedMap);
             // Browsing the map and the travel animation expose side controls, never a route decision.
             if (actions.Count == 0) { Status = "等待地图开放移动。"; return null; }
         }
@@ -260,10 +261,11 @@ public sealed partial class GameAdapter
             currentMapPoint = run.CurrentMapCoord is { } coordinate ? new { row = coordinate.row, column = coordinate.col } : null,
             sceneType, sceneInstance = scene.GetInstanceId(), run.CurrentActIndex, run.ActFloor,
             run.TotalFloor, run.AscensionLevel, room = run.CurrentRoom?.GetType().Name,
-            actMap = SnapshotActMap(run),
+            actMap = capturedMap ?? (GravityMap.Active(run) ? [] : SnapshotActMap(run)),
             player = SnapshotPlayer(player), context = extra, team = (object?)null, votes = (object?)null,
             // Visible controls include enabled/selection state, but exclude position, animation, frame clock and VFX.
-            controls = Walk(CardSelectionScope(scene)).Where(n => n is NClickableControl || n is NCardHolder).Where(LiveVisible)
+            // On a virtualized map only the travel actions matter. Scrolling can recycle distant controls.
+            controls = scene is NMapScreen ? [] : Walk(CardSelectionScope(scene)).Where(n => n is NClickableControl || n is NCardHolder).Where(LiveVisible)
                 .Select(n => new { id = n.GetInstanceId(), type = n.GetType().Name, enabled = n is NClickableControl b ? b.IsEnabled : Member(n, "_isClickable") }).ToArray()
         };
         var stable = JsonSerializer.Serialize(new { state, actions });
@@ -305,14 +307,39 @@ public sealed partial class GameAdapter
         return true;
     }
 
-    private object CaptureMap(NMapScreen screen)
+    private object CaptureMap(NMapScreen screen, IRunState run, out object[] graph)
     {
-        var points = Walk(screen).OfType<NMapPoint>().Where(n => n.Point != null).OrderBy(n => n.Point.coord.row).ThenBy(n => n.Point.coord.col).ToArray();
+        var points = Walk(screen).OfType<NMapPoint>().Where(n => n.Point != null && !n.IsQueuedForDeletion()).ToArray();
+        var gravity = GravityMap.Read(run);
+        if (gravity != null)
+        {
+            graph = [];
+            var legal = points.Where(p => p.IsEnabled && p.State == MapPointState.Travelable && gravity.Available.Contains(p.Point.coord))
+                .OrderBy(p => p.Point.coord.row).ThenBy(p => p.Point.coord.col).ThenByDescending(LiveVisible)
+                .DistinctBy(p => p.Point.coord).ToArray();
+            var offer = gravity.Offer(legal.Any(p => p.Point.PointType == MapPointType.Boss));
+            var progress = !offer.started ? "本幕起点" : offer.bossAvailable ? "首领已解锁" :
+                $"再过 {offer.remaining} 间解锁首领";
+            // Don't decide on a partial set while the map or a new round of voting is being built.
+            if (screen.IsTravelEnabled && !screen.IsTraveling && legal.Length == gravity.Available.Count)
+                foreach (var point in legal)
+                {
+                    var p = point.Point;
+                    var detail = new GravityDestination(p.coord.row, p.coord.col, p.PointType.ToString(),
+                        p.Quests.Select(q => new { id = q.Id.ToString(), name = ModelTitle(q) }).ToArray());
+                    Add(point, $"前往{MapRoomName(detail.type)} · {progress}", "travel",
+                        detail, () => SelectMapPoint(screen, point));
+                }
+            return new { screen.IsTravelEnabled, screen.IsTraveling, gravity = offer };
+        }
         if (screen.IsTravelEnabled && !screen.IsTraveling)
-            foreach (var point in points.Where(p => p.IsEnabled && p.State == MapPointState.Travelable))
+            foreach (var point in points.Where(p => p.IsEnabled && p.State == MapPointState.Travelable)
+                .OrderBy(p => p.Point.coord.row).ThenBy(p => p.Point.coord.col).ThenByDescending(LiveVisible)
+                .DistinctBy(p => p.Point.coord))
                 Add(point, $"前往 {point.Point.coord.row} 层 {point.Point.coord.col} 列 · {MapRoomName(point.Point.PointType.ToString())}", "travel",
                     MapInfo(point.Point), () => SelectMapPoint(screen, point));
-        return new { screen.IsTravelEnabled, screen.IsTraveling, map = points.Select(n => MapInfo(n.Point)).ToArray() };
+        graph = SnapshotActMap(run, points.Select(n => n.Point));
+        return new { screen.IsTravelEnabled, screen.IsTraveling, map = graph };
     }
 
     private static string MapRoomName(string type) => type switch
@@ -362,7 +389,7 @@ public sealed partial class GameAdapter
                 }
             }
         }
-        return new { eventId, optionId, eventKey = $"{eventId}.{optionId}", ancient,
+        return new { eventId, optionId, eventKey = $"{eventId}.{optionId}", ancient, shared = evt.IsShared,
             description = Text(option.Description), lethal, relic = SnapshotModel(relic), card, costRelic, costCard };
     }
 

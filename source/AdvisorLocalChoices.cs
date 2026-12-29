@@ -64,7 +64,7 @@ internal static class AdvisorLocalChoices
         if (state.Get("dread").Text("mode") != "Dread" || !state.Get("team").Get("allies").Items().Any()) return null;
         if (frame.Scene == "NMapScreen")
         {
-            if (ranked[0].Kind != "travel") return null;
+            if (ranked[0].Kind != "travel" || state.Get("context").Get("gravity").ValueKind == JsonValueKind.Object) return null;
             var route = PartyForecast(state, ranked);
             return route.Length == 0 ? null : ranked.FirstOrDefault(a => a.Kind == "travel" &&
                 Point(JsonSerializer.SerializeToElement(a.Details)) == route[0]);
@@ -126,6 +126,35 @@ internal static class AdvisorLocalChoices
         return cards.FirstOrDefault(r => Attack(r.Card))?.Action;
     }
 
+    // Limit automatic recovery to individual native ancient offers. Exclude votes,
+    // lethal options and unrelated buttons even if another mod adds them to the room.
+    internal static LegalAction? RecoverAncient(DecisionFrame frame)
+    {
+        if (frame.IsCombatDecision || frame.PlanProperty != null || frame.Actions.Count == 0) return null;
+        if (frame.Scene == "NDeckCardSelectScreen")
+        {
+            // Precise Scissors opens a mandatory, individual removal after the ancient pick.
+            // Keep ordinary event trades, shops, previews and multi-card plans separate.
+            var state = JsonSerializer.SerializeToElement(frame.State);
+            var prompt = state.Get("context");
+            if (state.Text("room") != "EventRoom" || state.Number("ActFloor") != 1 ||
+                !state.Get("player").Get("relics").Items().Any(r => r.Text("id") == "RELIC.PRECISE_SCISSORS") ||
+                prompt.Text("promptKey") != "TO_REMOVE" || prompt.Number("minSelect") != 1 || prompt.Number("maxSelect") != 1 ||
+                prompt.Get("cancelable").ValueKind != JsonValueKind.False || prompt.Yes("preview") ||
+                prompt.Get("selected").Items().Any() || prompt.Text("selectedCardKey").Length > 0 ||
+                frame.Actions.Any(a => a.Kind != "select_card")) return null;
+            return Choose(frame);
+        }
+        if (frame.Scene != "NEventRoom" || frame.Actions.Any(a => a.Kind != "event")) return null;
+        var safe = frame.Actions.Where(a =>
+        {
+            var info = JsonSerializer.SerializeToElement(a.Details);
+            return info.Yes("ancient") && info.Get("shared").ValueKind == JsonValueKind.False &&
+                info.Get("lethal").ValueKind == JsonValueKind.False && info.Text("optionId").Length > 0;
+        }).ToArray();
+        return safe.Length == 0 ? null : Choose(frame with { Actions = safe });
+    }
+
     internal static LegalAction? Choose(DecisionFrame frame)
     {
         var choice = ChooseLocal(frame);
@@ -183,8 +212,18 @@ internal static class AdvisorLocalChoices
     private static double Life(JsonElement player) =>
         player.Number("hp", 1) / (double)Math.Max(1, player.Number("maxHp", 1));
 
-    private static RouteStep? Point(JsonElement p) => p.Number("row", -1) >= 0 && p.Number("column", -1) >= 0
-        ? new RouteStep(p.Number("row"), p.Number("column")) : null;
+    private static RouteStep? Point(JsonElement p) =>
+        p.Get("row") is { ValueKind: JsonValueKind.Number } row && row.TryGetInt32(out var r) &&
+        p.Get("column") is { ValueKind: JsonValueKind.Number } column && column.TryGetInt32(out var c)
+            ? new RouteStep(r, c) : null;
+
+    private static IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> MapNodes(JsonElement state)
+    {
+        foreach (var item in state.Get("actMap").Items().Concat(state.Get("context").Get("map").Items()))
+            if (Point(item) is { } step)
+                yield return (step, item.Text("type"), item.Get("children").Items().Select(Point)
+                    .OfType<RouteStep>().OrderBy(c => c.Column).ToArray());
+    }
 
     private static bool BossNext(JsonElement state)
     {
@@ -193,7 +232,7 @@ internal static class AdvisorLocalChoices
         var fire = map.FirstOrDefault(p => Point(p) == here);
         if (fire.Text("type") != "RestSite") return false;
         var exits = fire.Get("children").Items().ToArray();
-        return exits.Length > 0 && exits.All(child => Point(child) is { } step && step.Row > here.Row &&
+        return exits.Length > 0 && exits.All(child => Point(child) is { } step && step != here &&
             map.Any(p => Point(p) == step && p.Text("type") == "Boss"));
     }
 
@@ -201,6 +240,7 @@ internal static class AdvisorLocalChoices
     {
         if (frame.Scene != "NMapScreen" || first.Kind != "travel") return null;
         var state = JsonSerializer.SerializeToElement(frame.State);
+        if (state.Get("context").Get("gravity").ValueKind == JsonValueKind.Object) return null;
         if (state.Get("dread").Text("mode") != "Dread" || !state.Get("team").Get("allies").Items().Any()) return null;
         var path = PartyForecast(state, [first]);
         return path.Length > 0 ? path : null;
@@ -217,13 +257,8 @@ internal static class AdvisorLocalChoices
             x.ValueKind == JsonValueKind.String && x.GetString()?.Length > 0));
         int relics = team.Min(p => p.Get("relics").Items().Count());
         int act = Math.Clamp(state.Number("CurrentActIndex"), 0, 2);
-        var graph = new Dictionary<RouteStep, (string Type, RouteStep[] Next)>();
-        foreach (var node in state.Get("context").Get("map").Items())
-            if (Point(node) is { } step)
-                graph[step] = (node.Text("type"), node.Get("children").Items().Select(Point).OfType<RouteStep>()
-                    .Where(c => c.Row > step.Row).OrderBy(c => c.Column).ToArray());
+        var graph = RoutePlanner.ExitOrder(MapNodes(state)).ToDictionary(n => n.Step, n => (n.Type, Next: n.Children));
         if (graph.Count == 0) return [];
-        int last = graph.Keys.Max(k => k.Row);
         // Use a conservative fraction of observed party damage, since the weakest
         // seat won't take every hit. Re-anchor to actual HP on each new vote.
         int Reserve(string type, int life) => type switch
@@ -235,14 +270,39 @@ internal static class AdvisorLocalChoices
             _ => life
         };
         var cache = new Dictionary<(RouteStep Step, bool Bought, int Life, bool Exposed), (double Score, RouteStep? Next)>();
-        (double Score, RouteStep? Next) Walk(RouteStep step, bool bought, int life, bool exposed)
+        (double Score, RouteStep? Next) Walk(RouteStep root, bool spent, int hpLeft, bool risk)
         {
-            var key = (step, bought, life, exposed);
-            if (cache.TryGetValue(key, out var cached)) return cached;
-            if (!graph.TryGetValue(step, out var node)) return (double.NegativeInfinity, null);
-            int after = Reserve(node.Type, life);
+            var start = (root, spent, hpLeft, risk);
+            if (cache.TryGetValue(start, out var cached)) return cached;
+            if (!graph.ContainsKey(root)) return (double.NegativeInfinity, null);
+            var stack = new Stack<(RouteStep, bool, int, bool)>();
+            stack.Push(start);
+            while (stack.TryPeek(out var key))
+            {
+                var (step, bought, life, exposed) = key;
+                var node = graph[step];
+                int after = Reserve(node.Type, life);
+                bool paid = bought || node.Type == "Shop" && gold >= 95;
+                bool danger = node.Type == "Elite" || exposed && node.Type != "RestSite";
+                double future = node.Next.Length == 0 ? 0 : double.NegativeInfinity;
+                RouteStep? best = null;
+                foreach (var child in node.Next)
+                {
+                    var next = (child, paid, Math.Max(0, after), danger);
+                    if (!cache.TryGetValue(next, out var score)) { stack.Push(next); break; }
+                    if (score.Score > future) (future, best) = (score.Score, child);
+                }
+                if (stack.Peek() != key) continue;
+                cache[key] = (Value(node.Type, step, bought, life, exposed, after) + .82 * future, best);
+                stack.Pop();
+            }
+            return cache[start];
+        }
+
+        double Value(string type, RouteStep step, bool bought, int life, bool exposed, int after)
+        {
             bool early = act == 0 && step.Row <= 9;
-            double value = node.Type switch
+            double value = type switch
             {
                 "Shop" when bought => -.4,
                 "Shop" => gold switch { >= 340 => 10, >= 230 => 6, >= 150 => 3, >= 95 => 1, _ => -.4 },
@@ -264,16 +324,7 @@ internal static class AdvisorLocalChoices
                 value -= .5 * Math.Max(0, 20 - after);
                 if (after <= 0) value -= 24;
             }
-            double future = node.Next.Length == 0 && (node.Type == "Boss" || step.Row == last)
-                ? 0 : double.NegativeInfinity;
-            RouteStep? best = null;
-            foreach (var child in node.Next)
-            {
-                var next = Walk(child, bought || node.Type == "Shop" && gold >= 95, Math.Max(0, after),
-                    node.Type == "Elite" || exposed && node.Type != "RestSite");
-                if (next.Score > future) (future, best) = (next.Score, child);
-            }
-            return cache[key] = (value + .82 * future, best);
+            return value;
         }
         bool priorElite = Point(state.Get("currentMapPoint")) is { } previous &&
             graph.TryGetValue(previous, out var prior) && prior.Type == "Elite";
@@ -298,17 +349,205 @@ internal static class AdvisorLocalChoices
 
     private static LegalAction? Travel(Row[] rows, JsonElement state, JsonElement player, string role)
     {
-        static RouteStep? At(JsonElement p) => p.Number("row", -1) >= 0 && p.Number("column", -1) >= 0
-            ? new RouteStep(p.Number("row"), p.Number("column")) : null;
         var travel = rows.Where(r => r.Kind == "travel").ToArray();
+        if (state.Get("context").Get("gravity") is { ValueKind: JsonValueKind.Object } gravity)
+            return GravityTravel(travel, state, gravity, null);
         if (travel.Length < 2) return travel.FirstOrDefault()?.Action;
         var preference = RouteGuide.PreviewPreference(role, state.Get("dread").ValueKind == JsonValueKind.Object,
             state.Number("CurrentActIndex"), Life(player), player.Number("Gold", player.Number("gold")));
-        var graph = state.Get("context").Get("map").Items().Where(p => At(p) != null)
-            .Select(p => (At(p)!, p.Text("type"), p.Get("children").Items().Select(At).OfType<RouteStep>().ToArray()));
-        var route = RoutePlanner.Forecast(graph, travel.Select(r => At(r.Data)).OfType<RouteStep>(), preference);
-        if (route.Length != 0) return travel.First(r => At(r.Data) == route[0]).Action;
+        var route = RoutePlanner.Forecast(MapNodes(state), travel.Select(r => Point(r.Data)).OfType<RouteStep>(), preference);
+        if (route.Length != 0) return travel.First(r => Point(r.Data) == route[0]).Action;
         return Best(travel, r => preference(r.Data.Text("type")))?.Action;
+    }
+
+    // Gravity preserves coordinates as identities only. Rank the entire native offer,
+    // including balls beyond the policy's input limit, afresh after each room.
+    internal static LegalAction? GravityChoice(DecisionFrame frame, LegalAction? suggestion = null)
+        => GravityOrder(frame, suggestion, null).FirstOrDefault()?.Action;
+
+    // The first stop is always drawn from the current legal offer. The rest is a
+    // display-only projection, refreshed from real resources at the next map vote.
+    internal static RouteStep[] GravityForecast(DecisionFrame frame, LegalAction? first = null)
+        => GravityOrder(frame, null, first).Select(r => r.Step).ToArray();
+
+    private static IEnumerable<GravityStop> GravityOrder(DecisionFrame frame, LegalAction? suggestion, LegalAction? first)
+    {
+        if (frame.Scene != "NMapScreen" || frame.IsCombatDecision || (first ?? suggestion) is { Kind: not "travel" }) return [];
+        var state = frame.State is JsonElement snapshot ? snapshot : JsonSerializer.SerializeToElement(frame.State);
+        if (state.Get("context").Get("gravity") is not { ValueKind: JsonValueKind.Object } gravity) return [];
+        var travel = frame.Actions.Where(a => a.Kind == "travel")
+            .Select(a => new Row(a, a.Details is JsonElement data ? data : JsonSerializer.SerializeToElement(a.Details)));
+        return GravityOrder(travel, state, gravity, suggestion, first);
+    }
+
+    private static LegalAction? GravityTravel(IEnumerable<Row> travel, JsonElement state, JsonElement gravity, LegalAction? suggestion)
+        => GravityOrder(travel, state, gravity, suggestion, null).FirstOrDefault()?.Action;
+
+    private sealed record GravityStop(RouteStep Step, string Type, LegalAction? Action = null);
+
+    private static IEnumerable<GravityStop> GravityOrder(IEnumerable<Row> travel, JsonElement state, JsonElement gravity,
+        LegalAction? suggestion, LegalAction? first)
+    {
+        var rooms = travel.Where(r => !r.Data.Yes("lethal"))
+            .Select(r => (r.Action, Type: r.Data.Text("type"), Step: Point(r.Data)))
+            .Where(r => r.Step != null).Select(r => new GravityStop(r.Step!, r.Type, r.Action)).ToArray();
+        if (rooms.Length == 0) yield break;
+
+        var player = state.Get("player");
+        var team = state.Get("team").Get("allies").Items()
+            .Where(p => p.Number("hp") > 0 && p.Get("alive").ValueKind != JsonValueKind.False).Append(player).ToArray();
+        double life = team.Min(Life);
+        int gold = team.Max(p => p.Number("Gold", p.Number("gold")));
+        int relics = team.Min(p => p.Get("relics").Items().Count(r => !r.Yes("isMelted") && !r.Yes("isUsedUp")));
+        static string PotionId(JsonElement p) => p.ValueKind == JsonValueKind.String ? p.ToString() : p.Text("id");
+        static bool Foul(string id) => id is "FOUL_POTION" or "POTION.FOUL_POTION";
+        var stock = team.Select(p => p.Get("potions").Items().Select(PotionId).Where(id => id.Length > 0).ToArray()).ToArray();
+        bool foul = stock.Any(belt => belt.Any(Foul));
+        bool supplied = stock.All(belt => belt.Any(id => !Foul(id)));
+        var deck = player.Get("deck").Items().Where(c => c.Text("type") is "Attack" or "Skill" or "Power" &&
+            c.Text("rarity") != "Basic").ToArray();
+        int act = Math.Clamp(state.Number("CurrentActIndex"), 0, 2);
+        int cards = deck.Length, fires = rooms.Count(r => r.Type == "RestSite");
+        bool hasAttack = deck.Any(c => c.Text("type") == "Attack");
+        bool upgrade = deck.Any(c => c.Yes("canUpgrade")) && !deck.Any(c => c.Yes("IsUpgraded"));
+        bool justRested = state.Text("room") == "RestSiteRoom", justShopped = state.Text("room") == "MerchantRoom";
+        int required = gravity.Number("required"), completed = gravity.Number("completed");
+        int remaining = gravity.Yes("bossAvailable") ? 0 : Math.Max(0, gravity.Number("remaining", required - completed));
+        bool locked = gravity.Yes("lockedAfterUnlock") && required > 0;
+        var votes = state.Get("votes").Items().Select(v => Point(v.Get("coord"))).OfType<RouteStep>().ToArray();
+
+        GravityStop? Pick(IEnumerable<GravityStop> offers, bool initial)
+        {
+            bool developing = act == 0 && (cards < 2 || cards < 4 && !hasAttack);
+            // The "all encounters" setting can require dozens of rooms. Reserve
+            // a fire for each six-room stretch before spending extras on upgrades.
+            bool spareFire = fires > Math.Max(1, (remaining + 5) / 6);
+            // Digging with a shovel can leave the same upgrade available at the next fire.
+            bool firstUpgrade = spareFire && !justRested && upgrade;
+            bool canRecover = fires > 0 && remaining > 1;
+            bool eliteReady = !developing && (supplied || relics >= 3) &&
+                life >= (supplied ? .65 : .78) && (canRecover || life >= .88);
+
+            // Keep room for cards and spending after the opening treasure. On short
+            // custom maps an unlocked boss can arrive while we still have only starters.
+            // Count any detours from native progress so loading a save keeps the limit.
+            bool canShop = !justShopped && (foul || gold >= 140);
+            bool needCards = developing || act == 0 && cards < 3 && !supplied;
+            bool optional = (initial ? gravity.Yes("bossAvailable") : remaining == 0) && !locked;
+            // With no requirement the boss is available straight out of the Ancient.
+            // Spend optional stops on concrete needs instead of imposing a room count.
+            bool free = optional && required == 0;
+            int extra = completed - required;
+            int prepLimit = required is > 0 and <= 6 ? Math.Min(2, required) : 0;
+            bool prepare = free || optional && extra >= 0 && extra < prepLimit;
+            bool emergencyStop = optional && (free ? life < .72 : extra >= 0 && extra <= prepLimit && life < .55);
+            int Priority(string type) => type switch
+            {
+                "RestSite" when emergencyStop => 110,
+                "Treasure" when free => 109,
+                "Shop" when free && canShop && (foul || gold >= 230) => 108,
+                "Shop" when prepare && canShop && (needCards || !supplied) => 108,
+                "Monster" when prepare && needCards && life >= .7 => 105,
+                "RestSite" when free && upgrade && !justRested => 103,
+                "Boss" => 100,
+                "Ancient" => 99,
+                "RestSite" when life < .5 || remaining <= 1 && life < .76 => 95,
+                "Shop" when remaining == 1 && canShop => 94,
+                "Monster" when completed > 0 && remaining is 1 or 2 && needCards &&
+                    life >= (canRecover ? .65 : .78) => 92,
+                "Treasure" => 90,
+                "Shop" when canShop && (foul || gold >= 230) => 85,
+                "RestSite" when remaining <= 1 || life < .65 && spareFire => 80,
+                "Monster" when developing && life >= .55 => 75,
+                "RestSite" when firstUpgrade => 72,
+                "Elite" when eliteReady && remaining > 1 => 70,
+                "Shop" when gold >= 160 || life < .5 && gold >= 75 => 65,
+                "Monster" when !supplied && life >= .65 && remaining > 2 => 60,
+                "Unknown" => 55,
+                "RestSite" when spareFire || life < .65 => 50,
+                "Monster" when life >= .5 => 45,
+                "RestSite" => 40,
+                "Shop" => 30,
+                "Monster" => 20,
+                "Elite" => 10,
+                _ => 35
+            };
+            return offers.MaxBy(r => (Priority(r.Type), initial ? votes.Count(v => v == r.Step) : 0,
+                initial && r.Action?.Id == suggestion?.Id, -r.Step.Row, -r.Step.Column));
+        }
+
+        var next = first == null ? Pick(rooms, true) : rooms.FirstOrDefault(r => r.Action?.Id == first.Id);
+        if (next == null) yield break;
+        if (first != null && !ReferenceEquals(next.Action, first) &&
+            Point(JsonSerializer.SerializeToElement(first.Details)) != next.Step) yield break;
+        yield return next;
+
+        // The real decision stops at the yield above. For the forecast, keep one
+        // sorted queue per room type so even "all encounters" ranks only a handful
+        // of alternatives each step. Boss order comes directly from Gravity.
+        if (gravity.Get("started").ValueKind == JsonValueKind.False ||
+            next.Type == "Ancient" && !gravity.Yes("started")) yield break;
+        var bosses = gravity.Get("bosses").Items().Select(Point).OfType<RouteStep>().Distinct().ToArray();
+        var boss = rooms.FirstOrDefault(r => r.Type == "Boss") ??
+            (bosses.Length == 0 ? null : new GravityStop(bosses[0], "Boss"));
+        var selected = new HashSet<RouteStep> { next.Step };
+        var pending = rooms.Where(r => r.Type != "Boss" && r.Step != next.Step)
+            .DistinctBy(r => r.Step)
+            .OrderBy(r => r.Step.Row).ThenBy(r => r.Step.Column)
+            .GroupBy(r => r.Type).ToDictionary(g => g.Key, g => new Queue<GravityStop>(g));
+        while (next.Type != "Boss")
+        {
+            // Approximate the cost and reward of a stop only inside this forecast.
+            completed++;
+            remaining = Math.Max(0, remaining - 1);
+            justRested = next.Type == "RestSite";
+            justShopped = next.Type == "Shop";
+            switch (next.Type)
+            {
+                case "Monster":
+                    life -= .07 + .03 * act;
+                    gold += 15;
+                    cards++;
+                    hasAttack = true;
+                    break;
+                case "Elite":
+                    life -= .22 + .04 * act;
+                    gold += 30;
+                    cards++;
+                    relics++;
+                    supplied = false;
+                    break;
+                case "Unknown":
+                    life -= .02 + .01 * act;
+                    break;
+                case "RestSite":
+                    fires--;
+                    if (life < .72) life = Math.Min(1, life + .25);
+                    else upgrade = false;
+                    break;
+                case "Shop":
+                    if (gold >= 75) supplied = true;
+                    gold = Math.Max(0, gold - 180);
+                    foul = false;
+                    break;
+                case "Treasure":
+                    gold += 30;
+                    relics++;
+                    break;
+            }
+            if (remaining == 0 && (locked || boss == null)) break;
+            var options = pending.Values.Select(q => q.Peek());
+            next = Pick(remaining == 0 ? options.Append(boss!) : options, false);
+            if (next == null || next.Type == "Boss") break;
+            pending[next.Type].Dequeue();
+            if (pending[next.Type].Count == 0) pending.Remove(next.Type);
+            selected.Add(next.Step);
+            yield return next;
+        }
+        if (remaining > 0 || boss == null) yield break;
+        if (selected.Add(boss.Step)) yield return boss;
+        foreach (var step in bosses.Skip(Array.IndexOf(bosses, boss.Step) + 1))
+            if (selected.Add(step)) yield return new(step, "Boss");
     }
 
     private static LegalAction? Rest(Row[] rows, JsonElement player, JsonElement team)

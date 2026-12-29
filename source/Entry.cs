@@ -2,6 +2,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireAutopilot;
 
@@ -27,6 +28,7 @@ public static class Entry
         OfficialSolver.SuppressExternalSolvers();
         InstallSolverVisibility();
         if (GodotObject.IsInstanceValid(host)) return;
+        RunManager.Instance.RunStarted += GravityMap.InstallBossContinuation;
         host = new AutopilotHost { Name = "SpireAutopilotHost", ProcessMode = Node.ProcessModeEnum.Always };
         __instance.AddChild(host);
     }

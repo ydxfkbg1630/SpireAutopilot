@@ -17,6 +17,7 @@ public sealed partial class CombatBridge
     private object? _combat;
     private bool _ownsFullAuto;
     private bool _engagedThisCombat;
+    private string? _safetyPause;
     private readonly Dictionary<string, Func<bool>> _booleanGetters = new(StringComparer.Ordinal);
     private long _nextProgressAt;
     private SolverProgressView _progress = new("waiting", "等待战斗求解器");
@@ -133,6 +134,7 @@ public sealed partial class CombatBridge
             if (progress.Mode == "search" || !deploy) return _progress = progress;
         }
         if (deploy) return _progress = captured.Mode == "deployment" ? captured : new("deployment", "自动出牌");
+        if (_safetyPause != null) return _progress = new("waiting", _safetyPause, Detail: "可手动操作，或暂停后恢复领航以重新求解");
         return _progress = captured.Mode == "waiting" ? captured : new("waiting", Status);
     }
 
@@ -192,6 +194,7 @@ public sealed partial class CombatBridge
         bool active = ReadBoolean("FullAutoEnabled");
         if (active)
         {
+            _safetyPause = null;
             // The user explicitly started this pilot. Its pause button must also stop
             // a solver that was already automatic when the pilot took control.
             _ownsFullAuto = true;
@@ -202,7 +205,7 @@ public sealed partial class CombatBridge
         }
         if (_engagedThisCombat)
         {
-            Status = "求解器已暂停；切换自动驾驶开关可重新接管";
+            Status = _safetyPause ??= PauseReason();
             return false;
         }
 
@@ -224,6 +227,31 @@ public sealed partial class CombatBridge
         _engagedThisCombat = active;
         Status = active ? "求解器接管战斗" : "等待求解器接受战斗";
         return active;
+    }
+
+    private string PauseReason()
+    {
+        // Read once per stop. The live telemetry also materializes the remaining action list.
+        string? reason = null;
+        try
+        {
+            var snapshot = _controller?.Assembly.GetType("CombatSolver.Api.LiveAutoPilotApi")?
+                .GetMethod("CaptureTelemetry", StaticMembers)?.Invoke(null, null);
+            reason = snapshot?.GetType().GetProperty("LastStopReason")?.GetValue(snapshot) as string;
+        }
+        catch (TargetInvocationException) { /* Pausing must still work during room teardown. */ }
+        Godot.GD.Print($"[SpireAutopilot] Solver paused: {reason ?? "unspecified"}");
+        return reason switch
+        {
+            "worse_recalculation" => "新路线预计会多掉血，求解器已暂停",
+            "consecutive_drift_replans" => "战局连续偏离预计路线，求解器已暂停",
+            "native_choice_paused" => "请先完成战斗中的选择",
+            "live_end_turn_risk" or "death_turn" => "结束回合有致命风险，求解器已暂停",
+            "potion_policy_unsatisfied" => "当前用药限制下求解器已暂停",
+            _ when reason?.StartsWith("deploy_failure:", StringComparison.Ordinal) == true => "执行出牌时中断，求解器已暂停",
+            _ when reason?.StartsWith("search_failure:", StringComparison.Ordinal) == true => "战斗求解中断，求解器已暂停",
+            _ => "求解器已暂停"
+        };
     }
 
     private static bool AutoAnthonyIsLoaded()
@@ -314,6 +342,7 @@ public sealed partial class CombatBridge
         _combat = null;
         _ownsFullAuto = false;
         _engagedThisCombat = false;
+        _safetyPause = null;
         _nextProgressAt = 0;
         SolverProgressCapture.Reset();
     }
