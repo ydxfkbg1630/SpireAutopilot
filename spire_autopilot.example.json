@@ -36,5 +36,5 @@
   "AllowNativeUiFallback": true,
   "Temperature": null,
   "UseJsonMode": false,
-  "ThinkingEnabled": true
+  "ThinkingEnabled": false
 }

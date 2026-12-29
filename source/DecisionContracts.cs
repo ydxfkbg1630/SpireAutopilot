@@ -8,7 +8,7 @@ public sealed record DecisionFrame(string Token, string Scene, object State, IRe
     [System.Text.Json.Serialization.JsonIgnore]
     internal RouteSegments? Segments { get; init; }
 }
-internal sealed record RouteSegments(string Legend, IReadOnlyList<RouteStep[]> Paths)
+internal sealed record RouteSegments(string Legend, IReadOnlyList<RouteStep[]> Paths, bool LongMap = false)
 {
     internal RouteStep[]? Expand(IEnumerable<int> ids)
     {

@@ -56,6 +56,7 @@ public partial class AutopilotHost : Node
     private string? lastActionToken;
     private double lastActionTime;
     private string? retryToken;
+    private string? invalidEventFrame;
     private int retryCount;
 #if SPIRE_AUTOPILOT_WORKSHOP
     private string ConfigPath => Path.Combine(OS.GetUserDataDir(), "spire_autopilot_workshop.json");
@@ -192,7 +193,7 @@ public partial class AutopilotHost : Node
         RefreshPartySession();
         if (!exiting)
         {
-            game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && !InParty);
+            game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && !InParty, enabled && !config.LocalBattleOnly);
             panel.SetRouteObstacles(game.VisibleRouteAreas());
         }
         UpdateRunExperience();
@@ -219,6 +220,9 @@ public partial class AutopilotHost : Node
             UpdatePresentation();
         }
         if (!enabled || busy || clock < nextPoll) return;
+        // Plan as soon as the map opens. The visible preview and the previous
+        // action's cooldown overlap, so a long interval is only paid once.
+        if (WaitingForNavigation && !game.TravelReady) return;
         nextPoll = clock + .5;
         _ = TickAsync();
     }
@@ -336,6 +340,7 @@ public partial class AutopilotHost : Node
         CancelHpSampling();
         Record("领航暂停 · " + reason);
         enabled = false;
+        navigationReadyAt = 0;
         ReleaseCombatSpeed();
         generation++;
         bool cancelled = modelThinking;
@@ -391,6 +396,7 @@ public partial class AutopilotHost : Node
         if (journalRun == identity) return;
         StopExplanations();
         journalRun = identity;
+        navigationReadyAt = 0;
         combatEntry = 0;
         game.StopObservingPlayerChoice();
         pendingEntry = 0;
@@ -719,7 +725,12 @@ public partial class AutopilotHost : Node
                 SetStatus("已返回本层，继续处理房间选项。");
                 return;
             }
-            if (!config.AdvisorMode && game.TryHandleTutorial()) { SetStatus("已确认教学提示。"); return; }
+            if (!config.AdvisorMode && !WaitingForNavigation && game.TryHandleTutorial())
+            {
+                NavigationSent(null);
+                SetStatus("已确认教学提示。");
+                return;
+            }
             if (game.InCombat && !game.ChoosingHex)
             {
                 if (advisedToken != null) ResetAdvice();
@@ -752,6 +763,8 @@ public partial class AutopilotHost : Node
                 return;
             }
             requestScene = frame.Scene;
+            if (WaitingForNavigation && frame.Scene != "NMapScreen") return;
+            if (invalidEventFrame != frame.Token) invalidEventFrame = null;
             requestToken = config.AdvisorMode ? AdviceKey(frame) : frame.Token;
             if (config.AdvisorMode && HandleCurrentAdvice(frame, requestToken)) return;
             if (retained != null && (retained.Token != frame.Token || !SameDecisionSettings(retained.Settings, config) || !frame.Actions.Any(a => a.Id == retained.ActionId))) { retained = null; retainedDecision = null; }
@@ -771,7 +784,11 @@ public partial class AutopilotHost : Node
                     }
                     return;
                 }
-                if (clock - lastActionTime > 15) { Pause("上一步仍待场景确认，已暂停。F9 可重新读取。"); panel.ReportFault("scene", scene: frame.Scene); }
+                if (Time.GetTicksMsec() >= navigationReadyAt + 15_000)
+                {
+                    Pause("上一步仍待场景确认，已暂停。F9 可重新读取。");
+                    panel.ReportFault("scene", scene: frame.Scene);
+                }
                 return;
             }
             if (game.ToyScreen != 0)
@@ -819,7 +836,8 @@ public partial class AutopilotHost : Node
                 : retained == null
                 ? (advisorOnly ? AdvisorProgress(frame) : null)
                     ?? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
-                    ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement") ?? route.PlannedTravel(frame)
+                    ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement")
+                    ?? (advisorOnly && frame.Actions.Any(a => a.Details is GameAdapter.AdvisorPotion) ? null : route.PlannedTravel(frame))
                     ?? (config.LocalNavigation && !InParty && frame.Scene == "NMapScreen" &&
                         frame.Actions is [{ Kind: "travel" } soleExit] ? soleExit : null)
                     ?? (frame.Scene == "NSimpleCardsViewScreen" ? LocalDecisionPolicy.Choose(frame) : null)
@@ -829,8 +847,11 @@ public partial class AutopilotHost : Node
             {
                 savedModelCalls++;
                 bool travel = localAction.Kind == "travel";
-                if (travel && config.LocalNavigation && !InParty) game.PreviewMapRoute(route, frame, localAction);
-                BeginCurrent(config.AdvisorMode ? "顾问" : "领航", travel ? "沿本幕路线前进" : SceneTitle(frame.Scene), frame.Token);
+                if (travel && (route.IsGravity || config.LocalNavigation && !InParty))
+                    game.PreviewMapRoute(route, frame, localAction);
+                BeginCurrent(config.AdvisorMode ? "顾问" : "领航", travel
+                    ? route.IsGravity ? "重力地图 · 下一站" : "沿本幕路线前进"
+                    : SceneTitle(frame.Scene), frame.Token);
                 panel.SetPetMotion(config.AdvisorMode ? "waiting" : "working");
                 panel.SetDecision(Redact(localAction.Label));
                 if (config.AdvisorMode)
@@ -839,13 +860,10 @@ public partial class AutopilotHost : Node
                     WaitForPlayer(frame, localAction);
                     return;
                 }
-                if (!game.TryExecuteCurrent(frame.Token, localAction.Id)) { nextPoll = clock + .15; return; }
+                if (!await ExecuteNavigationAsync(frame, localAction, false, cts.Token)) { nextPoll = clock + .15; return; }
                 if (advisorOnly && localAction.Kind == "purchase") pendingShopSwap = null;
                 lastAdvisorShopAction = advisorOnly && game.CurrentShop != null ? localAction.Kind : null;
                 Record("本地执行：" + localAction.Label);
-                lastActionToken = frame.Token;
-                lastActionTime = clock;
-                nextPoll = clock + (frame.Scene == "NRewardsScreen" ? .12 : Math.Max(.3, config.DecisionDelaySeconds));
                 SetStatus("已提交：" + localAction.Label);
                 return;
             }
@@ -873,11 +891,24 @@ public partial class AutopilotHost : Node
                 frame = live;
                 if (localDecision != null && !frame.Actions.Any(a => a.Id == localDecision.ActionId))
                     localDecision = null;
-                if (advisorOnly)
+                if (route.IsGravity && (localDecision != null || advisorOnly || !modelConfigured || frame.Actions.Count > 93))
+                {
+                    var proposal = frame.Actions.FirstOrDefault(a => a.Id == localDecision?.ActionId);
+                    if ((proposal == null || proposal.Kind == "travel") &&
+                        AdvisorLocalChoices.GravityChoice(frame, proposal) is { } ball && ball != proposal)
+                        localDecision = new ModelDecision(ball.Id, config.Navigation == NavigationEngine.AdvisorExplained
+                            ? "" : "按当前资源和首领解锁进度选择下一站。");
+                }
+                else if (advisorOnly || frame.Scene == "NMapScreen" && localDecision == null && !modelConfigured)
                 {
                     // The scan may have yielded while a purchase, a vote or a picker was settling.
                     // Only score and execute actions from the re-captured, unchanged native frame.
                     localDecision = ResolveLocalChoice(frame, localDecision, status);
+                    // A potion remains a real decision. When the advisor chooses travel,
+                    // follow the recorded chain even if its scanner only saw the boss.
+                    if (localDecision != null && frame.Actions.Any(a => a.Id == localDecision.ActionId && a.Kind == "travel")
+                        && route.PlannedTravel(frame) is { } next && next.Id != localDecision.ActionId)
+                        localDecision = new ModelDecision(next.Id, "沿当前路线前进");
                 }
                 else if (localDecision == null && hybridReward && (!modelConfigured || RewardApiCoolingDown))
                 {
@@ -939,8 +970,6 @@ public partial class AutopilotHost : Node
             {
                 decision = localDecision;
                 action = frame.Actions.Single(item => item.Id == decision.ActionId);
-                if (action.Kind == "travel" && game.PreviewMapRoute(route, frame, action))
-                    game.UpdateMapRoute(route, RouteStyle, true);
                 reason = Redact(decision.Reason);
                 savedModelCalls++;
                 string title = frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene);
@@ -957,11 +986,27 @@ public partial class AutopilotHost : Node
                 using var budget = hybridReward ? CancellationTokenSource.CreateLinkedTokenSource(cts.Token) : null;
                 budget?.CancelAfter(TimeSpan.FromSeconds(6));
                 var token = budget?.Token ?? cts.Token;
+                bool recovered = false;
                 try
                 {
                     requestFrame = await PrepareNavigation(frame, token);
                     awaitingModel = true;
                     decision = await provider.DecideAsync(config, requestFrame, token);
+                }
+                catch (ModelProtocolException error) when (error.ChoiceDiagnostic != null && frame.Scene is ("NEventRoom" or "NDeckCardSelectScreen") &&
+                    !cts.IsCancellationRequested && !exiting && enabled && requestGeneration == generation)
+                {
+                    Record((frame.Scene == "NEventRoom" ? "事件选项校验 " : "选牌编号校验 ") + error.ChoiceDiagnostic);
+                    bool repeat = invalidEventFrame == frame.Token && retryToken == requestToken && retryCount > 0;
+                    invalidEventFrame = frame.Token;
+                    if (!repeat || AdvisorLocalChoices.RecoverAncient(frame) is not { } choice) throw;
+                    decision = new ModelDecision(choice.Id, choice.Kind == "select_card"
+                        ? "模型连续返回无效选项，按当前牌组移除价值较低的牌。"
+                        : "模型连续返回无效选项，按本局构筑和先古遗物效果选择。");
+                    recovered = true;
+                    requestFrame = null;
+                    decisionContext.RequireSnapshot();
+                    Record("先古选项已转本地评估");
                 }
                 catch (Exception error) when (hybridReward && !cts.IsCancellationRequested &&
                     (error is ProviderTransientException or ProviderConfigurationException or TimeoutException or ModelProtocolException ||
@@ -970,24 +1015,27 @@ public partial class AutopilotHost : Node
                     if (!exiting && enabled && requestGeneration == generation) DeferRewardApi(frame, error);
                     return;
                 }
-                modelDecisionReturned = true;
+                invalidEventFrame = null;
+                modelDecisionReturned = !recovered;
                 cts.Token.ThrowIfCancellationRequested();
-                if (!enabled || exiting || requestGeneration != generation) { provider.DiscardLastDecision(); return; }
+                if (!enabled || exiting || requestGeneration != generation) { if (!recovered) provider.DiscardLastDecision(); return; }
                 retryRewardApiAt = 0;
                 failedRewardToken = null;
-                RecordUsage(decision.Usage, false);
+                if (!recovered) RecordUsage(decision.Usage, false);
                 DecisionFrame? fresh = game.Capture();
-                if (fresh == null || !SameAdviceFrame(frame, fresh))
-                { provider.DiscardLastDecision(); Record("场景已更新，重新读取局面。"); nextPoll = clock + .5; return; }
+                if (fresh == null || (recovered ? frame.Token != fresh.Token : !SameAdviceFrame(frame, fresh)))
+                { if (!recovered) provider.DiscardLastDecision(); Record("场景已更新，重新读取局面。"); nextPoll = clock + .5; return; }
                 modelThinking = false;
                 action = fresh.Actions.Single(item => item.Id == decision.ActionId);
                 frame = fresh;
                 reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
-                AddEntry("模型", SceneTitle(frame.Scene), action.Label, reason, outcome, true);
-                retained = new(frame.Token, pendingEntry, action.Id, reason, config);
+                AddEntry(recovered ? "本地规则" : "模型", SceneTitle(frame.Scene), action.Label, reason, outcome, true);
+                retained = new(frame.Token, pendingEntry, action.Id, reason, config, recovered);
                 retainedDecision = decision;
                 RememberChatDecision(fresh, action.Label, reason);
             }
+            if (action.Kind == "travel" && (route.IsGravity || retained?.Local == true))
+                game.PreviewMapRoute(route, frame, action);
             panel.SetModelChoice(Redact(action.Label), reason);
             // Set up the preview first so its heading cannot erase a cached answer or
             // the pending status. F9 can resume an interrupted request for the same entry.
@@ -1013,9 +1061,8 @@ public partial class AutopilotHost : Node
             if (frame.Scene == "NMapScreen" && retainedDecision is { RoutePlan.Count: > 0 } accepted && game.Capture()?.Token == frame.Token)
             {
                 route.Accept(frame, accepted);
-                game.UpdateMapRoute(route, RouteStyle);
             }
-            if (!game.TryExecuteCurrent(frame.Token, action.Id, retainedDecision?.KeepPotions == true))
+            if (!await ExecuteNavigationAsync(frame, action, retainedDecision?.KeepPotions == true, cts.Token))
             {
                 FinishEntry("局面已变化");
                 retained = null;
@@ -1049,9 +1096,6 @@ public partial class AutopilotHost : Node
                 frame.Scene == "NMapScreen" ? decision?.PlanReason ?? reason : reason);
             retryToken = null;
             retryCount = 0;
-            lastActionToken = frame.Token;
-            lastActionTime = clock;
-            nextPoll = clock + Math.Max(.3, config.DecisionDelaySeconds);
             SetStatus("已执行：" + action.Label);
         }
         catch (Exception) when (cts.IsCancellationRequested)

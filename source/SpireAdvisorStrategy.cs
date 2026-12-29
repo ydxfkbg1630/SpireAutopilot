@@ -106,6 +106,10 @@ internal sealed partial class SpireAdvisorBridge
         {
             var run = RunManager.Instance.DebugOnlyGetState();
             if (run == null || CombatManager.Instance.IsInProgress) return new(null, Stale);
+            // A map with more legal choices than tensor rows cannot be fairly ranked
+            // by the embedded model. Keep the original action set for the full graph policy.
+            if (frame.Scene == "NMapScreen" && frame.Actions.Count > AdvisorNodeLimit - 3)
+                return new(null, Unmapped);
             if (run.Players.Count != 1 && (!only || !EnablePartyStrategy(embedded))) return new(null, NoDecision);
             var screen = GameAdapter.AdvisorScreen(frame);
             if (screen == null) return new(null, Stale);

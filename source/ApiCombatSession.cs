@@ -27,6 +27,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private bool validated;
     private bool blocked;
     private bool endSubmitted;
+    private GameAdapter.AutoEndResources? autoEnd;
     private bool dispatching;
     private bool coop;
     private readonly CoopSolver partySolver = new();
@@ -46,6 +47,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             PlayCardAction play => Kind == "play_card" && play.TargetId == TargetId && play.NetCombatCard.CombatCardIndex == CardIndex,
             UsePotionAction potion => Kind == "use_potion" && potion.PotionIndex == PotionSlot && potion.TargetId == TargetId,
             EndPlayerTurnAction => Kind == "end_turn",
+            UndoEndPlayerTurnAction => Kind == "undo_end_turn",
             _ => false
         };
     }
@@ -102,6 +104,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         AttachQueue();
         if (coop && (local.Creature.IsDead || local.PlayerCombatState == null))
         {
+            autoEnd = null;
             AbandonPlan();
             Progress = new("waiting", "等待队友完成战斗");
             return;
@@ -115,6 +118,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             {
                 choiceSubmitted = null;
                 endSubmitted = false;
+                autoEnd = null;
                 partySolver.Reset();
                 if (!localPlan) Replan("同步队列已更新，按当前局面重新规划。");
             }
@@ -132,6 +136,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (manualInput)
         {
+            autoEnd = null;
             manualInput = false;
             partySolver.Reset();
             if (config.AdvisorMode)
@@ -146,8 +151,13 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         // A player can undo readiness manually while F9 is paused. Once the
         // native action has settled, the game owns the authoritative status.
         if (coop && endSubmitted && !waitingForPeers && !CombatManager.Instance.PlayerActionsDisabled
-            && !submittedActions.Any(a => a is EndPlayerTurnAction && !a.CompletionTask.IsCompleted))
+            && !submittedActions.Any(a => a is EndPlayerTurnAction or UndoEndPlayerTurnAction && !a.CompletionTask.IsCompleted))
+        {
             endSubmitted = false;
+            autoEnd = null;
+            partySolver.Reset();
+            if (!localPlan && requests >= RequestsPerTurn) localRemainder = true;
+        }
         if (waitingForPeers || endSubmitted || coop && liveBattle.CurrentSide != CombatSide.Player)
         {
             if (pending != null || plan != null) AbandonPlan();
@@ -158,6 +168,24 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                     if (!WaitingForChoice(forced)) TickSolver(forced, config.AdvisorMode);
                 }
                 else TickLocal(forced, config.AdvisorMode, coop && localPlan);
+            }
+            else if (waitingForPeers && endSubmitted && !config.AdvisorMode &&
+                submittedActions.Count == 0 && autoEnd?.CanResume(liveBattle, local) == true)
+            {
+                // Only undo our own automatic end. As with a play, wait for the
+                // host's echo and the game to unlock the local hand before acting.
+                autoEnd = null;
+                awaitingEcho = new("undo_end_turn", "取消结束回合", null, null, null);
+                try
+                {
+                    RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(new UndoEndPlayerTurnAction(local, liveTurn));
+                    Progress = new("waiting", "收到支援，继续出牌");
+                }
+                catch
+                {
+                    awaitingEcho = null;
+                    throw;
+                }
             }
             else
             {
@@ -561,6 +589,8 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             dispatching = true;
             if (coop && option.Legal.Kind is "play_card" or "use_potion" or "end_turn")
                 awaitingEcho = CombatSubmission.From(option);
+            if (coop && option.Legal.Kind == "end_turn" && GameAdapter.LocalCombatPlayer(battle)?.PlayerCombatState is { } state)
+                autoEnd = GameAdapter.AutoEndResources.Capture(state);
             if (coop && frame?.ChoiceKey is { } key)
                 choiceSubmitted = (key, frame.ChoiceStamp(), option.Legal.Id, Environment.TickCount64);
             game.ExecuteApiCombatOption(option.Legal.Id);
@@ -573,6 +603,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         catch (InvalidOperationException ex)
         {
+            autoEnd = null;
             awaitingEcho = null;
             choiceSubmitted = null;
             Replan(ex.Message);
@@ -607,7 +638,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (coop && action is PlayCardAction or UsePotionAction) partySolver.Invalidate();
             return;
         }
-        if (action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction)) return;
+        if (action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction or UndoEndPlayerTurnAction)) return;
         if (activeMode is { Advisor: true, LocalPlan: false } && !manualInput &&
             advisedPlay?.Matches(action) == true && plan != null && cursor < plan.Steps.Count)
         {
@@ -687,6 +718,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
 
     private void ClearPlanning()
     {
+        autoEnd = null;
         partySolver.Reset();
         AbandonPlan();
         activeMode = null;

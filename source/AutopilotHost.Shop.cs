@@ -183,12 +183,9 @@ public partial class AutopilotHost
 
     private bool RunShopAction(DecisionFrame frame, LegalAction action, string reason)
     {
-        if (!game.TryExecuteCurrent(frame.Token, action.Id)) return false;
+        if (!DispatchNavigation(frame, action)) return false;
         savedModelCalls++;
         runExperience.RecordDecision(frame.Scene, action.Label, reason);
-        lastActionToken = frame.Token;
-        lastActionTime = clock;
-        nextPoll = clock + .12;
         panel.SetMonitorState(Redact(action.Label));
         SetStatus(action.Label);
         Record($"商店 → {action.Label}");
