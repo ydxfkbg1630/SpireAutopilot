@@ -82,6 +82,48 @@ public sealed partial class GameAdapter
 
     internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null) => CaptureCombatFrame(waitingKey, choiceOnly: false);
 
+    // Snapshot immediately before submitting EndTurn: a gift may already have
+    // arrived by the time the host echoes our request. Preserve card identity
+    // even when the sender draws a second copy of a card already in hand.
+    internal sealed record AutoEndResources(int Energy, int Stars, CardModel[] Hand)
+    {
+        internal static AutoEndResources Capture(PlayerCombatState state) =>
+            new(state.Energy, state.Stars, state.Hand.Cards.ToArray());
+
+        internal bool CanResume(CombatState combat, Player player)
+        {
+            var manager = CombatManager.Instance;
+            var run = RunManager.Instance;
+            if (player.PlayerCombatState is not { Phase: PlayerTurnPhase.Play } state ||
+                combat.CurrentSide != CombatSide.Player || !manager.IsInProgress || manager.IsPaused ||
+                run.IsPaused || run.IsChangingRooms || run.ActionQueueSet.WasReset ||
+                manager.AllPlayersReadyToEndTurn() || !manager.CanUnEndTurn(player) ||
+                manager.EndingPlayerTurnPhaseOne || manager.EndingPlayerTurnPhaseTwo ||
+                run.ActionQueueSynchronizer.CombatState != ActionSynchronizerCombatState.PlayPhase ||
+                run.ActionQueueSet.ActionQueueIsPaused(player.NetId) ||
+                !run.ActionExecutor.FinishedExecutingActions().IsCompleted ||
+                run.ActionExecutor.CurrentlyRunningAction is { } action &&
+                    (action.OwnerId == player.NetId || action.State != GameActionState.GatheringPlayerChoice) ||
+                NPlayerHand.Instance is not { CurrentMode: NPlayerHand.Mode.Play, InCardPlay: false } hand ||
+                hand.PeekButton?.IsPeeking == true ||
+                ActiveScreenContext.Instance.GetCurrentScreen() is Node screen &&
+                    screen is not NPlayerHand && screen.GetType().Name != "NCombatRoom") return false;
+
+            // PlayerActionsDisabled is set locally on end-turn. Check card rules
+            // directly while waiting, but never enqueue a play until undo settles.
+            bool gained = state.Energy > Energy || state.Stars > Stars;
+            foreach (var card in state.Hand.Cards)
+            {
+                if (card.Owner != player || !gained && Hand.Contains(card, ReferenceEqualityComparer.Instance)) continue;
+                if (card.CanPlayTargeting(null) || combat.Creatures.Any(target =>
+                    target.IsAlive && target.CombatId != null && target != player.Creature &&
+                    (target.IsPlayer || target.IsEnemy && target.IsHittable) && card.CanPlayTargeting(target)))
+                    return true;
+            }
+            return false;
+        }
+    }
+
     private ApiCombatFrame? CaptureCombatFrame(string? waitingKey, bool choiceOnly)
     {
         apiCombatDispatch.Clear();

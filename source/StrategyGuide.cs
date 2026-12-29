@@ -27,6 +27,8 @@ internal static class StrategyGuide
         if (frame.IsCombatDecision) return "";
         var parts = new List<string>();
         var state = JsonSerializer.SerializeToNode(frame.State)!;
+        if (frame.Scene == "NMapScreen" && state["context"]?["gravity"] is JsonObject)
+            return config.UseStrategyGuide ? "重力地图按实际可选房间发育，优先宝箱，缺血找火堆，有足够金币再进商店。长路线分段保留火堆，首领前优先补足生存能力。" : "";
         var player = state["player"];
         var role = player?["character"]?["id"]?.ToString().Split('.').Last() ?? "";
         bool dread = state["dread"] != null;

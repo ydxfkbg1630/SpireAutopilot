@@ -15,12 +15,15 @@ public sealed class RoutePlanner
     private string mapHash = "";
     private JsonArray? map;
     private Dictionary<RouteStep, JsonObject> nodes = new();
+    private RouteStep[]? snake;
     private RouteStep? current;
     private LegalAction? ancientEntry;
     private int hp;
     private int maxHp;
     private bool restoredFileBackedUp;
     public bool PlanningRequired { get; private set; }
+    internal bool IsGravity { get; private set; }
+    internal RouteStep? GravityOrigin => IsGravity ? current : null;
     public string PlanningTrigger { get; private set; } = "首次读取整幕地图";
     public string Summary { get; private set; } = "进入地图后规划本幕完整路线。";
     public object? MapContext => map;
@@ -47,27 +50,68 @@ public sealed class RoutePlanner
     {
         JsonObject state = JsonSerializer.SerializeToNode(frame.State)!.AsObject();
         string nextKey = (state["runKey"]?.ToString() ?? "legacy") + ":" + state["CurrentActIndex"] + ":" + Hash(strategy);
-        if (key != nextKey) { key = nextKey; map = null; mapHash = ""; nodes = new(); RouteBranches = Array.Empty<object>(); Remaining = Array.Empty<RouteStep>(); Summary = "进入地图后规划本幕完整路线。"; }
+        if (key != nextKey) { key = nextKey; map = null; mapHash = ""; snake = null; nodes = new(); RouteBranches = Array.Empty<object>(); Remaining = Array.Empty<RouteStep>(); Summary = "进入地图后规划本幕完整路线。"; }
         hp = state["player"]?["hp"]?.GetValue<int>() ?? 0;
         maxHp = state["player"]?["maxHp"]?.GetValue<int>() ?? 1;
+        var previous = current;
         current = ReadStep(state["currentMapPoint"]);
         PlanningRequired = false;
         ancientEntry = null;
-        if (frame.Scene != "NMapScreen" || state["context"]?["map"] is not JsonArray actualMap) return;
-        var actualNodes = actualMap.OfType<JsonObject>().ToDictionary(n => ReadStep(n)!, n => n);
+        if (frame.Scene == "NMapScreen" && state["context"]?["gravity"] is JsonObject gravity)
+        {
+            // Only the next ball is authoritative. A teammate or player can take a
+            // different one and the available set changes at the boss threshold.
+            IsGravity = true;
+            // A restored run or host snapshot may keep the same origin and legal
+            // first room while changing the rest of the route (e.g. free vs all).
+            mapHash = $"gravity:{gravity["required"]}:{gravity["completed"]}:{gravity["lockedAfterUnlock"]}:{gravity["bossAvailable"]}:{gravity["started"]}";
+            map = null;
+            snake = null;
+            nodes.Clear();
+            RouteBranches = [];
+            if (previous != current || saved?.Key != key || saved.MapHash != mapHash ||
+                saved.Route.Length != 1 || FindTravel(frame, saved.Route[0]) == null) saved = null;
+            Remaining = saved?.Route ?? [];
+            Summary = gravity["started"]?.GetValue<bool>() == false ? "重力地图 · 先进入本幕起点"
+                : gravity["bossAvailable"]?.GetValue<bool>() == true ? "重力地图 · 首领已解锁"
+                : $"重力地图 · 已完成 {gravity["completed"]}/{gravity["required"]} 个房间";
+            if (frame.Actions is [{ Kind: "travel" } sole]) ancientEntry = sole;
+            return;
+        }
+        if (IsGravity)
+        {
+            IsGravity = false;
+            saved = null;
+            Remaining = [];
+            Summary = "进入地图后选择下一站。";
+        }
+        if (frame.Scene != "NMapScreen")
+        {
+            // A room can be entered by hand, through a shortcut, or by a party vote.
+            // Keep even the first reward/event after a reload anchored to the actual stop.
+            if (saved?.Key == key && current != null && Array.IndexOf(saved.Route, current) is >= 0 and var at)
+                Remaining = saved.Route[(at + 1)..];
+            return;
+        }
+        var actualNodes = new Dictionary<RouteStep, JsonObject>();
+        foreach (var source in new[] { state["actMap"], state["context"]?["map"] }.OfType<JsonArray>())
+            foreach (var item in source.OfType<JsonObject>())
+                if (ReadStep(item) is { } point) actualNodes.TryAdd(point, item);
         string topology = Hash(JsonSerializer.Serialize(actualNodes.OrderBy(n => n.Key.Row).ThenBy(n => n.Key.Column)
             .Select(n => new { n.Key, children = n.Value["children"], type = n.Value["type"], quests = n.Value["quests"] })));
         if (mapHash != topology)
         {
             mapHash = topology;
-            map = (JsonArray)actualMap.DeepClone();
+            map = new JsonArray(actualNodes.Values.Select(n => n.DeepClone()).ToArray());
             nodes = actualNodes;
+            snake = SnakePath(nodes.Select(n => (n.Key, n.Value["type"]?.ToString() ?? "",
+                (n.Value["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().ToArray() ?? [])));
         }
         // The game applies act healing inside the Ancient room. Wait for its rewards
         // before planning, including saves made by a version that planned on row zero.
         if (current == null && frame.Actions.Where(a => a.Kind == "travel").Take(2).ToArray() is [var entry]
             && JsonSerializer.SerializeToNode(entry.Details) is JsonObject detail && detail["type"]?.ToString() == "Ancient"
-            && ReadStep(detail) is { Row: 0 } start && nodes.GetValueOrDefault(start)?["type"]?.ToString() == "Ancient")
+            && ReadStep(detail) is { } start && nodes.GetValueOrDefault(start)?["type"]?.ToString() == "Ancient")
         {
             ancientEntry = entry;
             if (saved?.Key == key) saved = null;
@@ -76,8 +120,14 @@ public sealed class RoutePlanner
             Summary = "先进入先古节点，领取奖励后规划本幕路线。";
             return;
         }
-        if (current is { Row: 0 } && saved?.Key == key && saved.Route[0] == current
+        if (current != null && saved?.Key == key && saved.Route[0] == current
             && nodes.GetValueOrDefault(current)?["type"]?.ToString() == "Ancient") saved = null;
+        if (snake != null && current != null)
+        {
+            if (!FollowSnake(frame, snake))
+                Require("地图出现额外出口，重新评估当前可走的路线", frame);
+            return;
+        }
         if (saved?.Key != key || saved.MapHash != mapHash)
         { Require("首次进入本幕或地图连接发生变化", frame); return; }
         if (saved.IsPreview)
@@ -120,10 +170,17 @@ public sealed class RoutePlanner
     internal bool PreviewTravel(DecisionFrame frame, LegalAction action, Func<string, double> preference,
         RouteStep[]? partyPreview = null)
     {
-        if (frame.Scene != "NMapScreen" || ancientEntry != null || action.Kind != "travel" ||
-            !PlanningRequired || ReadStep(JsonSerializer.SerializeToNode(action.Details)) is not { } first ||
+        if (frame.Scene != "NMapScreen" || action.Kind != "travel" ||
+            !IsGravity && (ancientEntry != null || !PlanningRequired) ||
+            ReadStep(JsonSerializer.SerializeToNode(action.Details)) is not { } first ||
             !frame.Actions.Any(a => a.Id == action.Id && a.Kind == "travel" &&
                 ReadStep(JsonSerializer.SerializeToNode(a.Details)) == first)) return false;
+        if (IsGravity)
+        {
+            saved = new SavedRoute(key, mapHash, [first], Summary, hp) { IsPreview = true };
+            Remaining = saved.Route;
+            return true;
+        }
         var path = partyPreview is { Length: > 0 } && partyPreview[0] == first ? partyPreview :
             Forecast(nodes.Select(pair => (pair.Key, pair.Value["type"]?.ToString() ?? "",
             (pair.Value["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().ToArray() ?? [])),
@@ -139,20 +196,133 @@ public sealed class RoutePlanner
         return true;
     }
 
-    // Work backwards through the native map. Each suffix is evaluated once, including a second boss.
+    // Process children before parents, even for horizontal links and descending rows.
+    // If a mod adds cycles, grow a finite escape tree from the resolved exits.
+    internal static IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> ExitOrder(
+        IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> graph)
+    {
+        var nodes = new Dictionary<RouteStep, (string Type, RouteStep[] Children)>();
+        foreach (var node in graph) nodes.TryAdd(node.Step, (node.Type, node.Children));
+        if (nodes.Count == 0) yield break;
+        var parents = new Dictionary<RouteStep, List<RouteStep>>();
+        var pending = new Dictionary<RouteStep, int>();
+        var queue = new Queue<RouteStep>();
+        int last = nodes.Keys.Max(s => s.Row);
+        bool hasBoss = nodes.Values.Any(n => n.Children.Length == 0 && IsBoss(n.Type));
+        foreach (var (step, node) in nodes)
+        {
+            pending[step] = node.Children.Count(nodes.ContainsKey);
+            if (pending[step] == 0) queue.Enqueue(step);
+            foreach (var child in node.Children)
+            {
+                if (!parents.TryGetValue(child, out var sources)) parents[child] = sources = [];
+                sources.Add(step);
+            }
+        }
+        var exits = new HashSet<RouteStep>();
+        var escapes = new Queue<RouteStep>();
+        while (queue.TryDequeue(out var step))
+        {
+            var node = nodes[step];
+            var options = node.Children.Where(exits.Contains).Distinct().ToArray();
+            if (options.Length > 0 || node.Children.Length == 0 && (hasBoss ? IsBoss(node.Type) : step.Row == last))
+            {
+                exits.Add(step);
+                escapes.Enqueue(step);
+                yield return (step, node.Type, options);
+            }
+            if (!parents.TryGetValue(step, out var sources)) continue;
+            foreach (var parent in sources)
+                if (--pending[parent] == 0) queue.Enqueue(parent);
+        }
+        if (pending.Values.All(n => n == 0)) yield break;
+        while (escapes.TryDequeue(out var step))
+        {
+            if (!parents.TryGetValue(step, out var sources)) continue;
+            foreach (var parent in sources)
+            {
+                if (pending[parent] == 0 || exits.Contains(parent)) continue;
+                var node = nodes[parent];
+                var options = node.Children.Where(exits.Contains).Distinct().ToArray();
+                exits.Add(parent);
+                escapes.Enqueue(parent);
+                yield return (parent, node.Type, options);
+            }
+        }
+    }
+
+    private static bool IsBoss(string type) => type.Contains("Boss", StringComparison.OrdinalIgnoreCase);
+
+    // SnakeMapMod rewires the whole act, including its entrance and both bosses.
+    // Recognize the graph itself so restored maps and longer grids work identically.
+    internal static RouteStep[]? SnakePath(IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> graph)
+    {
+        var links = new Dictionary<RouteStep, RouteStep?>();
+        RouteStep? start = null, finish = null;
+        bool horizontal = false;
+        foreach (var (step, type, children) in graph)
+        {
+            if (children.Length > 1) return null;
+            if (type == "Ancient") start = step;
+            if (children.Length == 0)
+            {
+                if (finish != null || !IsBoss(type)) return null;
+                finish = step;
+            }
+            else if (step.Row == children[0].Row) horizontal = true;
+            links[step] = children.FirstOrDefault();
+        }
+        if (!horizontal || start == null || finish == null) return null;
+        var path = new List<RouteStep>(links.Count);
+        var at = start;
+        while (at != null)
+        {
+            if (!links.Remove(at, out var next)) return null;
+            path.Add(at);
+            at = next;
+        }
+        return links.Count == 0 && path[^1] == finish ? path.ToArray() : null;
+    }
+
+    private bool FollowSnake(DecisionFrame frame, RouteStep[] path)
+    {
+        if (current == null) return false;
+        int at = Array.IndexOf(path, current);
+        if (at < 0 || at + 1 >= path.Length || FindTravel(frame, path[at + 1]) == null) return false;
+        // Native travel also offers the boss at every final camp. Take all connected
+        // camps by default. Any other extra travel option remains a strategic choice.
+        foreach (var action in frame.Actions.Where(a => a.Kind == "travel"))
+        {
+            var target = ReadStep(JsonSerializer.SerializeToNode(action.Details));
+            if (target == path[at + 1]) continue;
+            if (target == null || nodes[current]["type"]?.ToString() != "RestSite" ||
+                nodes[path[at + 1]]["type"]?.ToString() != "RestSite" ||
+                !IsBoss(nodes.GetValueOrDefault(target)?["type"]?.ToString() ?? "")) return false;
+        }
+        if (saved?.Key != key || saved.MapHash != mapHash || saved.IsPreview ||
+            !saved.Route.AsSpan().SequenceEqual(path.AsSpan(1)))
+        {
+            saved = new SavedRoute(key, mapHash, path[1..], "按蛇形连线逐站前进，走完火堆后进入首领战。", hp);
+            try { SaveRoute(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { System.Diagnostics.Trace.TraceWarning("蛇形路线保留在本局内：" + ex.GetType().Name); }
+        }
+        RouteBranches = [];
+        Remaining = path[(at + 1)..];
+        Summary = $"蛇形路线 · 还剩 {Remaining.Count} 站";
+        return true;
+    }
+
+    // Each suffix is evaluated once, including extra bosses.
     internal static RouteStep[] Forecast(IEnumerable<(RouteStep Step, string Type, RouteStep[] Children)> graph,
         IEnumerable<RouteStep> starts, Func<string, double> preference)
     {
-        var rows = graph.OrderByDescending(n => n.Step.Row).ToArray();
-        if (rows.Length == 0) return [];
         var best = new Dictionary<RouteStep, (double Score, RouteStep? Next)>();
         RouteStep? Pick(IEnumerable<RouteStep> options) => options.Where(best.ContainsKey)
             .OrderByDescending(p => best[p].Score).ThenBy(p => p.Column).FirstOrDefault();
-        foreach (var node in rows)
+        foreach (var node in ExitOrder(graph))
         {
-            var next = Pick(node.Children.Where(p => p.Row > node.Step.Row));
-            if (next == null && (node.Children.Length > 0 ||
-                node.Step.Row != rows[0].Step.Row && !node.Type.Contains("Boss", StringComparison.OrdinalIgnoreCase))) continue;
+            var next = Pick(node.Children);
             // Nearer choices matter most because the live deck and resources change after each room.
             best[node.Step] = (preference(node.Type) + (next == null ? 0 : .85 * best[next].Score), next);
         }
@@ -213,6 +383,8 @@ public sealed class RoutePlanner
         }
         if (starts.Count == 0) return null;
         var legend = new StringBuilder("Start ").AppendJoin(',', Enumerable.Range(1, starts.Count));
+        bool longMap = nodes.Count > 96;
+        int legendLimit = longMap ? 49152 : 4096;
         var paths = new List<RouteStep[]>();
         for (int i = 0; i < starts.Count; i++)
         {
@@ -222,7 +394,7 @@ public sealed class RoutePlanner
             while (true)
             {
                 if (!nodes.TryGetValue(point, out var node) || node["children"] is not JsonArray edges ||
-                    steps.Count >= nodes.Count || legend.Length > 4096) return null;
+                    steps.Count >= nodes.Count || legend.Length > legendLimit) return null;
                 steps.Add(point);
                 string? code = node["type"]?.ToString() switch
                 {
@@ -233,14 +405,14 @@ public sealed class RoutePlanner
                 legend.Append(code);
                 if (node["quests"] is JsonArray { Count: > 0 }) legend.Append('*');
                 var children = edges.Select(ReadStep).OfType<RouteStep>().ToArray();
-                if (children.Length != edges.Count || children.Any(c => c.Row <= point.Row)) return null;
+                if (children.Length != edges.Count) return null;
                 if (children.Length == 1) { point = children[0]; continue; }
                 if (children.Length > 1) legend.Append('>').AppendJoin(',', children.Select(Register));
                 break;
             }
             paths.Add(steps.ToArray());
         }
-        return new RouteSegments(legend.ToString(), paths);
+        return legend.Length <= legendLimit ? new RouteSegments(legend.ToString(), paths, longMap) : null;
     }
 
     // Capture the native graph used to build this request. Reject invalid replies before committing model history.
@@ -273,15 +445,16 @@ public sealed class RoutePlanner
                 { RetryHint = $"At [{route[i].Row},{route[i].Column}] the legal children are {JsonSerializer.Serialize(children.Select(c => new[] { c.Row, c.Column }))}. Return a corrected complete routePlan from the current travel action." };
             if (i == route.Count - 1 && children.Length > 0)
                 throw new ModelProtocolException("路线应规划至本幕末端，请补全剩余节点。");
-            if (i == route.Count - 1 && !point["type"]!.ToString().Contains("Boss", StringComparison.OrdinalIgnoreCase)
-                && route[i].Row < nodes.Keys.Max(p => p.Row))
+            if (i == route.Count - 1 && !IsBoss(point["type"]?.ToString() ?? "")
+                && (route[i].Row < nodes.Keys.Max(p => p.Row) || nodes.Values.Any(n =>
+                    IsBoss(n["type"]?.ToString() ?? "") && n["children"] is not JsonArray { Count: > 0 })))
                 throw new ModelProtocolException("路线终点应为本幕Boss或最末层，请选择通往幕末的分支。");
         }
     }
 
     private static LegalAction? FindTravel(DecisionFrame frame, RouteStep step) => frame.Actions.FirstOrDefault(a => a.Kind == "travel" && ReadStep(JsonSerializer.SerializeToNode(a.Details)) == step);
     private static RouteStep? ReadStep(JsonNode? node) => node is JsonObject obj && obj["row"] is JsonValue row && obj["column"] is JsonValue column
-        ? new RouteStep(row.GetValue<int>(), column.GetValue<int>()) : null;
+        && row.TryGetValue<int>(out int r) && column.TryGetValue<int>(out int c) ? new RouteStep(r, c) : null;
     private void Require(string reason, DecisionFrame frame, bool forkOnly = false)
     {
         var branches = SummarizeBranches(frame);
@@ -293,7 +466,17 @@ public sealed class RoutePlanner
             eliteRange = new[] { b.Stats.MinElites, b.Stats.MaxElites },
             nearestRestStep = b.Stats.Rest, nearestShopStep = b.Stats.Shop
         }).ToArray();
-        PlanningRequired = true; PlanningTrigger = reason; Remaining = Array.Empty<RouteStep>(); Summary = "正在规划整幕路线：" + reason;
+        Remaining = [];
+        if (branches.Count == 0)
+        {
+            // The extension may generate the rest of its map after the next room.
+            // Permit a single legal travel action now and re-read the graph on arrival.
+            saved = null;
+            PlanningRequired = false;
+            PlanningTrigger = Summary = "后续地图尚未生成，先选择下一站。";
+            return;
+        }
+        PlanningRequired = true; PlanningTrigger = reason; Summary = "正在规划整幕路线：" + reason;
     }
 
     private sealed record BranchStats(BigInteger Paths, int MinElites, int MaxElites, int? Rest, int? Shop);
@@ -303,21 +486,14 @@ public sealed class RoutePlanner
     private List<(string Action, RouteStep Step, BranchStats Stats)> SummarizeBranches(DecisionFrame frame)
     {
         var result = new List<(string, RouteStep, BranchStats)>();
-        if (nodes.Count == 0) return result;
-        int lastRow = nodes.Keys.Max(p => p.Row);
-        var memo = new Dictionary<RouteStep, BranchStats?>();
-        BranchStats? Visit(RouteStep step)
+        var memo = new Dictionary<RouteStep, BranchStats>();
+        foreach (var (step, type, children) in ExitOrder(nodes.Select(pair => (pair.Key,
+            pair.Value["type"]?.ToString() ?? "",
+            (pair.Value["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().ToArray() ?? []))))
         {
-            if (memo.TryGetValue(step, out var cached)) return cached;
-            if (!nodes.TryGetValue(step, out var point)) return null;
-            memo[step] = null; // break malformed cycles from map extensions
-            string type = point["type"]?.ToString() ?? "";
-            var children = (point["children"] as JsonArray)?.Select(ReadStep).OfType<RouteStep>().Distinct().ToArray() ?? [];
-            var tails = children.Select(Visit).OfType<BranchStats>().ToArray();
-            if (tails.Length == 0 && (children.Length != 0 || step.Row != lastRow && !type.Contains("Boss", StringComparison.OrdinalIgnoreCase)))
-                return null;
+            var tails = children.Select(c => memo[c]).ToArray();
             int elite = type.Contains("Elite", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            return memo[step] = new BranchStats(
+            memo[step] = new BranchStats(
                 tails.Length == 0 ? BigInteger.One : tails.Aggregate(BigInteger.Zero, (sum, t) => sum + t.Paths),
                 elite + (tails.Length == 0 ? 0 : tails.Min(t => t.MinElites)),
                 elite + (tails.Length == 0 ? 0 : tails.Max(t => t.MaxElites)),
@@ -325,7 +501,7 @@ public sealed class RoutePlanner
                 type == "Shop" ? 1 : tails.Min(t => t.Shop) + 1);
         }
         foreach (var action in frame.Actions.Where(a => a.Kind == "travel"))
-            if (ReadStep(JsonSerializer.SerializeToNode(action.Details)) is { } step && Visit(step) is { } stats)
+            if (ReadStep(JsonSerializer.SerializeToNode(action.Details)) is { } step && memo.TryGetValue(step, out var stats))
                 result.Add((action.Id, step, stats));
         return result;
     }

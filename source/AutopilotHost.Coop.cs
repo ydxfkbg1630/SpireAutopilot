@@ -33,6 +33,7 @@ public partial class AutopilotHost
         ClearOpening();
         if (!sameSeat)
         {
+            navigationReadyAt = 0;
             ClearChat();
             lastChatDecision = null;
             chatGame.ResetPartySession();

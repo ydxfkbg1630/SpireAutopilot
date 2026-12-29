@@ -223,6 +223,7 @@ public partial class AutopilotPanel : CanvasLayer
 #endif
         localActions = Check(live, "自动领取普通奖励并继续", config.LocalMechanicalActions);
         delay = Number(live, "局外动作间隔（秒）", .3, 30, .1, config.DecisionDelaySeconds);
+        delay.TooltipText = "全自动时两次局外操作之间的最短间隔。地图路线显示后也会停留这么久再出发。";
         navigationMode.ItemSelected += _ => ModeChanged();
         ModeChanged();
         Section(live, "策略偏好");

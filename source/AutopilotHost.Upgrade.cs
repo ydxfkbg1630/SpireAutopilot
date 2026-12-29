@@ -62,7 +62,7 @@ public partial class AutopilotHost
         }
         approvedUpgrade = active;
         panel.SetMonitorState("执行整组计划");
-        nextPoll = clock + .12;
+        nextPoll = clock;
     }
 
     private void CancelApprovedUpgrade()
@@ -158,12 +158,9 @@ public partial class AutopilotHost
     private bool RunUpgradeAction(DecisionFrame frame, string actionId, string reason)
     {
         var action = frame.Actions.Single(item => item.Id == actionId);
-        if (!game.TryExecuteCurrent(frame.Token, action.Id)) return false;
+        if (!DispatchNavigation(frame, action)) return false;
         savedModelCalls++;
         runExperience.RecordDecision(frame.Scene, action.Label, reason);
-        lastActionToken = frame.Token;
-        lastActionTime = clock;
-        nextPoll = clock + .12;
         panel.SetMonitorState(Redact(action.Label));
         SetStatus(action.Label);
         Record($"整组计划 → {action.Label}");

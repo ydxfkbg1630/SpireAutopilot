@@ -102,6 +102,30 @@ var freeRelic = new LegalAction("prize", "领取", "event", new { lethal = false
 Check("NEventRoom", new { }, leave, risk, leave);
 Check("NEventRoom", new { }, freeRelic, risk, freeRelic, freeRelic with { Details = new { relic = chestRelic, costRelic = chestRelic } });
 Check("NEventRoom", new { }, null, risk);
+var ancient = new { ancient = true, shared = false, lethal = false, optionId = "MANGO", relic = chestRelic };
+var offer = freeRelic with { Details = ancient };
+void Recover(DecisionFrame frame, LegalAction? expected)
+{
+    if (AdvisorLocalChoices.RecoverAncient(frame) != expected) throw new Exception("Incorrect ancient fallback " + frame.Token);
+    passed++;
+}
+var soloOffer = new DecisionFrame("personal", "NEventRoom", new { player = hero }, [risk, offer]);
+Recover(soloOffer, offer);
+Recover(soloOffer with { Actions = [offer with { Details = ancient with { shared = true } }] }, null);
+Recover(soloOffer with { Actions = [offer with { Details = ancient with { lethal = true } }] }, null);
+Recover(soloOffer with { Actions = [offer with { Details = ancient with { ancient = false } }] }, null);
+Recover(soloOffer with { Actions = [offer, leave] }, null);
+Recover(soloOffer with { IsCombatDecision = true }, null);
+var removal = new { room = "EventRoom", ActFloor = 1, player = new { relics = new[] { new { id = "RELIC.PRECISE_SCISSORS" } } },
+    context = new { promptKey = "TO_REMOVE", minSelect = 1, maxSelect = 1, cancelable = false } };
+var scissors = new DecisionFrame("scissors", "NDeckCardSelectScreen", removal, [basic, curse, core]);
+Recover(scissors, curse);
+Recover(scissors with { State = removal with { room = "MerchantRoom" } }, null);
+Recover(scissors with { State = removal with { context = removal.context with { maxSelect = 2 } } }, null);
+Recover(scissors with { State = removal with { context = removal.context with { cancelable = true } } }, null);
+Recover(scissors with { State = removal with { context = removal.context with { promptKey = "TO_DUPLICATE" } } }, null);
+Recover(scissors with { State = removal with { ActFloor = 3 } }, null);
+Recover(scissors with { PlanProperty = "upgradePlan" }, null);
 Check("NEventRoom", new { }, leave, leave, new("repeat", "继续等待", "event", new { eventKey = "EVENT.SLIPPERY_BRIDGE.HOLD_ON_LOOP" }));
 var cell = new LegalAction("cell", "占卜", "scry_cell");
 var tool = new LegalAction("tool", "切换", "scry_tool");
@@ -196,6 +220,24 @@ planner.Observe(forkFrame with { Actions = [merchant, elite] }, "local");
 if (!planner.PlanningRequired || planner.PlannedTravel(forkFrame) != null)
     throw new Exception("Dread party forecast locked in a route instead of reopening the vote.");
 passed += 2;
+// The UI offers a duplicate entrance and omits the upper floors. A lateral
+// merchant followed by a descending row is the only route to either boss.
+var sideShop = shop with { row = 1, column = 5, children = [new { row = 0, column = 5 }] };
+var firstBoss = sideShop with { row = 0, type = "Boss", children = [new { row = 0, column = 6 }] };
+var lastBoss = firstBoss with { column = 6, children = [] };
+var sideStart = start with { children = [new { row = 1, column = 5 }] };
+var dead = rest with { row = 10, children = [] };
+var sideAction = fork with { Details = sideStart };
+var deadAction = safe with { Details = dead };
+var foldedRoad = new { road.dread, road.team, road.player, road.CurrentActIndex,
+    actMap = new[] { sideStart, sideShop, firstBoss, lastBoss, dead }, context = new { map = new[] { sideStart, sideStart, dead } } };
+Ranked("NMapScreen", foldedRoad, sideAction, false, deadAction, sideAction);
+Check("NMapScreen", new { foldedRoad.actMap, foldedRoad.context, foldedRoad.player }, sideAction, deadAction, sideAction);
+var foldedFrame = forkFrame with { State = foldedRoad, Actions = [sideAction, deadAction] };
+if (AdvisorLocalChoices.PartyPreview(foldedFrame, sideAction) is not { } foldedRoute ||
+    !foldedRoute.SequenceEqual([new RouteStep(1, 2), new(1, 5), new(0, 5), new(0, 6)]))
+    throw new Exception("The party preview must follow real edges to the final boss.");
+passed++;
 // A rich party can afford a shop detour, but a wounded partner may never
 // reach the shared fire behind two consecutive third-act encounters.
 object Lane(int row, int column, string type, int next) => new
@@ -221,6 +263,159 @@ var right = new LegalAction("right", "问号", "travel", rest with { column = 3,
 var tied = wounded with { context = new { map = new object[] { right.Details!, left.Details!, boss } } };
 Ranked("NMapScreen", tied, left, false, right, left);
 Ranked("NMapScreen", tied, left, false, left, right);
+
+// Gravity exposes every remaining ball at once. Coordinate order, geometric
+// neighbors and the 93-row policy limit have no bearing on legality.
+var gravity = new { required = 15, completed = 0, remaining = 15, lockedAfterUnlock = true, bossAvailable = false };
+var treasure = new LegalAction("treasure", "宝箱", "travel", new { row = 11, column = 5, type = "Treasure" });
+var bossBall = new LegalAction("finish", "首领", "travel", boss);
+var potionUse = new LegalAction("drink", "喝药", "use_potion_0");
+var gravityState = new { player = hero, context = new { gravity }, CurrentActIndex = 0 };
+void Gravity(object state, LegalAction? suggestion, LegalAction? expected, params LegalAction[] actions)
+{
+    foreach (var choices in new[] { actions, actions.Reverse().ToArray() })
+    {
+        var frame = new DecisionFrame("gravity", "NMapScreen", state, choices);
+        var actual = AdvisorLocalChoices.GravityChoice(frame, suggestion);
+        if (!ReferenceEquals(actual, expected))
+            throw new Exception($"Gravity expected {expected?.Id ?? "wait"}, got {actual?.Id ?? "wait"}");
+        passed++;
+    }
+}
+Gravity(road, elite, null, elite, merchant);
+Gravity(gravityState, null, null, potionUse);
+Gravity(gravityState, potionUse, null, potionUse, fork);
+Gravity(gravityState, left, right, right, potionUse);
+Gravity(gravityState, right, right, left, right);
+Gravity(gravityState, elite, fork, elite, safe, fork);
+Gravity(gravityState, null, treasure, [.. Enumerable.Range(0, 120).Select(i => fork with
+    { Id = $"mob{i}", Details = new { row = 1 + i / 10, column = i % 10, type = "Monster" } }), treasure with
+    { Id = "bonus", Details = new { row = 20, column = 4, type = "Treasure" } }, treasure]);
+Gravity(gravityState with { player = hero with { hp = 18 } }, treasure, safe, treasure, elite, safe);
+Gravity(gravityState with { player = hero with { Gold = 300 } }, elite, merchant, fork, elite, merchant);
+var built = new { hero.hp, hero.maxHp, developed.player.deck, potions = new object?[] { null, new { id = "POTION.FIRE_POTION" } } };
+Gravity(new { player = built, gravityState.context }, fork, elite, fork, safe, elite);
+Gravity(new { player = built with { potions = [null] }, gravityState.context }, elite, fork, fork, safe, elite);
+Gravity(new { player = built with { potions = [new { id = "POTION.FOUL_POTION" }] }, gravityState.context },
+    elite, merchant, fork, merchant, elite);
+var extraFire = safe with { Id = "reserve", Details = rest with { column = 5 } };
+var upgradeable = built with { deck = [new { type = "Attack", canUpgrade = true }, new { type = "Skill" }] };
+var allRooms = gravity with { required = 61, remaining = 61 };
+Gravity(new { player = upgradeable, context = new { gravity = allRooms } }, safe, elite,
+    [safe, extraFire, elite, .. Enumerable.Range(0, 58).Select(i => fork with
+        { Id = $"hall{i}", Details = new { row = 3 + i / 10, column = i % 10, type = "Monster" } })]);
+Gravity(new { player = upgradeable, context = new { gravity = allRooms with { completed = 58, remaining = 3 } } },
+    extraFire, extraFire, safe, extraFire, elite);
+var preBoss = gravity with { completed = 14, remaining = 1 };
+Gravity(new { player = built, context = new { gravity = preBoss } }, elite, safe, elite, fork, safe);
+var openBoss = preBoss with { completed = 15, remaining = 0, bossAvailable = true, lockedAfterUnlock = false };
+Gravity(new { player = built, context = new { gravity = openBoss } }, treasure, bossBall, treasure, safe, bossBall);
+Gravity(new { player = hero, context = new { gravity = openBoss with { required = 0, completed = 0 } } },
+    elite, bossBall, elite, bossBall);
+var urgent = new { dread, player = hero, context = new { gravity = openBoss }, wounded.team };
+Gravity(urgent, bossBall, safe, safe, bossBall, elite);
+Gravity(urgent with { context = new { gravity = openBoss with { completed = 16 } } }, safe, bossBall, safe, bossBall);
+Gravity(urgent with { context = new { gravity = openBoss with { lockedAfterUnlock = true } } }, null, bossBall, bossBall, potionUse);
+// In a three-room Ironclad run the first chest left 64/80 HP and 132 gold.
+// The old route went through two more chests and faced the boss with 199 gold,
+// the starting deck and no potion. Check both the new route and that old save.
+var shortRun = gravity with { required = 3, remaining = 3, lockedAfterUnlock = false };
+var starter = new { hp = 64, maxHp = 80, Gold = 132, deck = new[] { new { type = "Attack", rarity = "Basic" } } };
+var afterChest = new { player = starter, context = new { gravity = shortRun with { remaining = 2, completed = 1 } } };
+Gravity(afterChest, treasure, fork, treasure, fork, safe, merchant);
+Gravity(new { afterChest.player, afterChest.context, wounded.team }, fork, safe, treasure, fork, safe, merchant);
+var lastPick = shortRun with { remaining = 1, completed = 2 };
+Gravity(new { player = starter with { Gold = 150 }, context = new { gravity = lastPick } }, treasure, merchant,
+    treasure, merchant, safe, fork);
+Gravity(new { player = starter with { hp = 42 }, context = new { gravity = lastPick } }, fork, safe, treasure, fork, safe);
+var shortOpen = shortRun with { remaining = 0, completed = 3, bossAvailable = true };
+var oldSave = new { player = starter with { Gold = 199 }, context = new { gravity = shortOpen } };
+// None and Custom=0 expose the boss immediately, even with a stale saved lock.
+// The remaining rooms are opportunities, never a new minimum or a forced boss.
+var freeRules = openBoss with { required = 0, completed = 0 };
+foreach (var storedLock in new[] { false, true })
+{
+    var freeState = new { player = starter, context = new { gravity = freeRules with { lockedAfterUnlock = storedLock } } };
+    Gravity(freeState, bossBall, treasure, bossBall, treasure, merchant, safe, fork);
+    Gravity(freeState, bossBall, fork, bossBall, safe, fork);
+    Gravity(freeState with { player = starter with { Gold = 199 } }, bossBall, merchant, merchant, bossBall, fork);
+    Gravity(new { player = built, freeState.context, wounded.team }, bossBall, safe, bossBall, treasure, safe);
+    Gravity(new { player = built, freeState.context }, fork, bossBall, bossBall, merchant, safe, fork);
+    Gravity(new { player = upgradeable, freeState.context }, bossBall, safe, bossBall, safe, fork);
+    Gravity(new { player = built, context = new { gravity = freeState.context.gravity with { completed = 21 } } },
+        fork, bossBall, bossBall, safe, fork);
+}
+Gravity(oldSave, bossBall, merchant, bossBall, fork, merchant, treasure);
+Gravity(new { oldSave.player, room = "MerchantRoom", context = new { gravity = shortOpen with { completed = 4 } } },
+    merchant, fork, bossBall, fork, merchant);
+Gravity(oldSave with { context = new { gravity = shortOpen with { completed = 5 } } }, fork, bossBall, bossBall, fork, merchant);
+Gravity(new { player = built, oldSave.context }, fork, bossBall, treasure, fork, safe, bossBall);
+Gravity(oldSave with { context = new { gravity = shortOpen with { lockedAfterUnlock = true } } }, fork, bossBall, bossBall, fork, merchant);
+Gravity(new { oldSave.player, oldSave.context, wounded.team }, bossBall, safe, bossBall, safe, merchant, fork);
+Gravity(new { oldSave.player, context = new { gravity = shortOpen with { completed = 6 } }, wounded.team },
+    safe, bossBall, bossBall, safe, merchant, fork);
+Gravity(new { player = upgradeable, room = "RestSiteRoom",
+    context = new { gravity = gravity with { completed = 10, remaining = 5 } } }, extraFire, elite, safe, extraFire, elite);
+Gravity(new { gravityState.context, road.team, player = hero }, fork, merchant, fork, merchant, safe);
+Gravity(new { gravityState.context, votes = new[] { new { seat = 2, coord = new { row = 2, column = 1 } } } },
+    right, left, left, right);
+var urgentParty = urgent with { context = new { gravity } };
+Check("NMapScreen", urgentParty, safe, merchant, safe, elite, potionUse);
+if (AdvisorLocalChoices.PartyPreview(new("gravity", "NMapScreen", urgentParty, [safe]), safe) != null)
+    throw new Exception("A Gravity vote must not use the vanilla party graph.");
+passed++;
+
+// Gravity balls jump between unrelated coordinates. Follow the current recommendation
+// and Gravity's own boss sequence, even if the first boss has no vanilla children.
+var bosses = new[] { boss, boss with { row = 1, column = 6 } };
+DecisionFrame ForecastFrame(object rules, params LegalAction[] actions) =>
+    new("balls", "NMapScreen", new { player = starter, context = new { gravity = rules } }, actions);
+void ExpectGravity(DecisionFrame frame, LegalAction? first, params RouteStep[] steps)
+{
+    foreach (var actions in new[] { frame.Actions, frame.Actions.Reverse().ToArray() })
+    {
+        var path = AdvisorLocalChoices.GravityForecast(frame with { Actions = actions }, first);
+        if (!path.SequenceEqual(steps))
+            throw new Exception($"Gravity forecast mismatch: {string.Join(", ", path.AsEnumerable())}");
+        passed++;
+    }
+}
+var shortLocked = new { required = 3, completed = 0, remaining = 3, lockedAfterUnlock = true, bossAvailable = false, bosses };
+var threeRooms = ForecastFrame(shortLocked, treasure, fork, merchant, safe, elite, potionUse);
+// At 80% HP the projected monster damage puts us below the pre-boss rest threshold.
+ExpectGravity(threeRooms, null, new(11, 5), new(1, 2), new(2, 2), new(3, 2), new(1, 6));
+ExpectGravity(threeRooms, merchant, new(2, 3), new(1, 2), new(2, 2), new(3, 2), new(1, 6));
+ExpectGravity(ForecastFrame(shortLocked, treasure, fork, merchant, elite), null,
+    new(11, 5), new(1, 2), new(2, 3), new(3, 2), new(1, 6));
+ExpectGravity(threeRooms, bossBall);
+ExpectGravity(threeRooms, merchant with { Details = rest });
+ExpectGravity(threeRooms, potionUse);
+ExpectGravity(forkFrame, fork);
+// No repeated balls and no boss shortcut when a partial frame has too few rooms.
+ExpectGravity(ForecastFrame(shortLocked, treasure, treasure, fork), null, new(11, 5), new(1, 2));
+var unlocked = shortLocked with { completed = 3, remaining = 0, bossAvailable = true, lockedAfterUnlock = false };
+var immediate = unlocked with { required = 0, completed = 0, lockedAfterUnlock = true };
+ExpectGravity(ForecastFrame(immediate, bossBall, treasure, merchant, fork, safe), null,
+    new(11, 5), new(2, 3), new(1, 2), new(3, 2), new(1, 6));
+ExpectGravity(ForecastFrame(immediate, bossBall, treasure, merchant, fork, safe), bossBall, new(3, 2), new(1, 6));
+var secondBoss = new LegalAction("second", "第二首领", "travel", bosses[1]);
+ExpectGravity(ForecastFrame(immediate, secondBoss), null, [new(1, 6)]);
+// Only the start Ancient is an entry gate. Later Ancient points count as rooms
+// in Gravity's progress, including "all encounters" and clamped custom runs.
+var ancientBall = new LegalAction("ancient", "先古", "travel", new { row = 4, column = 4, type = "Ancient" });
+ExpectGravity(ForecastFrame(new { started = false, required = 0, bosses }, ancientBall), null, [new(4, 4)]);
+ExpectGravity(ForecastFrame(new { started = true, required = 2, lockedAfterUnlock = true, bosses }, ancientBall, fork),
+    null, new(4, 4), new(1, 2), new(3, 2), new(1, 6));
+ExpectGravity(ForecastFrame(unlocked, fork, bossBall, merchant), null, new(1, 2), new(2, 3), new(3, 2), new(1, 6));
+ExpectGravity(ForecastFrame(unlocked, fork, bossBall), bossBall, new(3, 2), new(1, 6));
+ExpectGravity(ForecastFrame(shortLocked with { completed = 1, remaining = 0, bossAvailable = true }, bossBall),
+    null, new(3, 2), new(1, 6));
+var allBallActions = Enumerable.Range(0, 120).Select(i => fork with
+    { Id = $"all{i}", Details = new { row = 50 + i / 10, column = i % 10, type = "Monster" } }).ToArray();
+var longGravity = ForecastFrame(shortLocked with { required = 120, remaining = 120 }, allBallActions);
+ExpectGravity(longGravity, null, [.. Enumerable.Range(0, 120).Select(i => new RouteStep(50 + i / 10, i % 10)),
+    new(3, 2), new(1, 6)]);
+
 // Recorded opening frames, including a low baseline and an elite with a 20 HP allowance.
 void VerifyHp(int current, int max, int cap, double drop, int expected, Dictionary<int, double> curve)
 {

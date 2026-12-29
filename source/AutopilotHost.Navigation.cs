@@ -95,6 +95,7 @@ public partial class AutopilotHost
         long owner = generation;
         string? key = null;
         Explanation? active = null;
+        AdvisorExplanation? wording = null;
         bool hasSlot = false;
         try
         {
@@ -102,31 +103,43 @@ public partial class AutopilotHost
             if (snapshot is null) return;
             var player = snapshot["player"] as JsonObject;
             var context = snapshot["context"] as JsonObject;
+            var promptKey = context?["promptKey"]?.ToString();
             string? operation = context?["operation"]?.ToString() ?? frame.Scene switch
             {
-                "NCardRewardSelectionScreen" => "战后拿牌或跳过",
+                "NCardRewardSelectionScreen" => choice.Kind == "select_card" ? "战后拿牌" : "战后其他奖励",
                 "NDeckTransformSelectScreen" => "变化",
                 "NDeckEnchantSelectScreen" => "附魔",
+                "NDeckUpgradeSelectScreen" => "升级",
+                _ when promptKey == "TO_REMOVE" => "删牌",
+                _ when promptKey == "TO_UPGRADE" => "升级",
+                _ when promptKey == "TO_TRANSFORM" => "变化",
+                _ when promptKey == "TO_ENCHANT" => "附魔",
+                _ when promptKey is "TO_EXHAUST" or "TO_DISCARD" or "TO_ABSORB" => "移出",
                 "NDeckCardSelectScreen" when game.ShopVisit != null => "商店删牌",
                 _ => null
             };
             var purpose = new { operation, prompt = context?["prompt"], room = snapshot["room"], enchantment = context?["enchantment"] };
-            // Native control ids change when the same screen is reopened. Keep all actual
-            // choice effects and player resources in the key, including upgraded copies.
+            // Only the chosen effect and its context matter. Reordering other buttons
+            // when the same room opens again should not spend another request.
             key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 frame.Scene, purpose, act = snapshot["currentActIndex"], floor = snapshot["totalFloor"],
-                point = snapshot["currentMapPoint"], player, choice.Kind, choice.Label, choice.Details,
-                alternatives = frame.Actions.Where(a => a.Id != choice.Id).Select(a => new { a.Kind, a.Label, a.Details })
+                point = snapshot["currentMapPoint"], player, choice.Kind, choice.Label, choice.Details
             })));
             if (recentExplanations.TryGetValue(key, out var cached))
             {
                 ApplyExplanation(id, frame.Token, choice.Label, cached);
                 return;
             }
+            wording = AdvisorExplanation.For(choice, operation, player);
+            if (!wording.CanCompose)
+            {
+                ApplyExplanation(id, frame.Token, choice.Label, wording.Render(null));
+                return;
+            }
             if (Environment.TickCount64 < nextExplanationAttempt)
             {
-                ShowExplanationStatus(id, frame.Token, choice.Label, "请在设置里检查 API 授权");
+                ApplyExplanation(id, frame.Token, choice.Label, wording.Render(null));
                 return;
             }
             ShowExplanationStatus(id, frame.Token, choice.Label, "正在补充理由…");
@@ -145,7 +158,7 @@ public partial class AutopilotHost
             if (Environment.TickCount64 < nextExplanationAttempt)
             {
                 foreach (var (entryId, token) in active.Entries)
-                    ShowExplanationStatus(entryId, token, choice.Label, "请在设置里检查 API 授权");
+                    ApplyExplanation(entryId, token, choice.Label, wording.Render(null));
                 return;
             }
             // Keep the explanation request isolated from the action ledger and legal dispatch table.
@@ -155,9 +168,9 @@ public partial class AutopilotHost
                 floor = snapshot["totalFloor"], act = snapshot["currentActIndex"],
                 character = player?["character"], hp = player?["hp"], maxHp = player?["maxHp"], gold = player?["gold"],
                 deck = Names(player?["deck"]), relics = Names(player?["relics"]), potions = Names(player?["potions"]),
-                alternatives = frame.Actions.Where(a => a.Id != choice.Id).Select(a => a.Label).Take(12).ToArray()
+                benefits = wording.Benefits, goals = wording.Goals
             }, [new("explain", "给出简短解读", "explain")],
-                ResponseInstructions: "choice 是 SpireAdvisor 已确定的首选。按 purpose 区分拿牌、跳过、删牌、变化或升级。只解读这项决定，直接点出牌组、资源或路线中的一项具体收益或取舍。以可见事实为准，一句中文，最多 30 字。只返回 JSON {\"actionId\":\"explain\",\"reason\":\"解读\"}。");
+                ResponseInstructions: AdvisorExplanation.Instructions);
             var settings = config.ForConnectionProbe(config.Model, config.ApiMode);
             settings.ThinkingEnabled = false;
             settings.PersistentSession = settings.SearchStrategy = settings.MischiefMode = false;
@@ -166,13 +179,12 @@ public partial class AutopilotHost
             var answer = await client.DecideAsync(settings, request, active.Cancel.Token);
             if (active.Cancel.IsCancellationRequested || exiting || generation != owner || run != journalRun || game.RunIdentity != run) return;
             RecordUsage(answer.Usage, false);
-            var text = Redact(ProviderClient.PlainChatReply(answer.Reason, 90));
-            if (text.Length == 0) throw new ModelProtocolException("模型解读为空。");
-            string reason = "API 解读 · " + text;
-            if (recentExplanations.Count >= 24) recentExplanations.RemoveAt(0);
-            recentExplanations[key] = reason;
-            foreach (var (entryId, token) in active.Entries)
-                ApplyExplanation(entryId, token, choice.Label, reason);
+            Publish(active, key, wording.Render(answer.Reason));
+        }
+        catch (ModelProtocolException) when (active != null && wording != null && key != null)
+        {
+            if (!active.Cancel.IsCancellationRequested && !exiting && generation == owner && run == journalRun && game.RunIdentity == run)
+                Publish(active, key, wording.Render(null));
         }
         catch (Exception error)
         {
@@ -184,9 +196,11 @@ public partial class AutopilotHost
                     nextExplanationAttempt = Environment.TickCount64 + 30_000;
                 var hint = error is TimeoutException or OperationCanceledException ? "解读超时，可在设置里检查连接" :
                     status.HasValue ? $"解读请求返回 HTTP {status}，请在设置里检查连接" : "解读暂时中断，可在设置里测试连接";
-                if (active != null)
+                if (active != null && wording != null)
                     foreach (var (entryId, token) in active.Entries)
-                        ShowExplanationStatus(entryId, token, choice.Label, hint);
+                        ApplyExplanation(entryId, token, choice.Label, wording.Render(null));
+                if (presentationOwner == "SpireAdvisor" && chatDecisionEntry == id)
+                    SetStatus(hint);
                 Godot.GD.Print($"[SpireAutopilot] AdvisorExplanation {frame.Scene}: {error.GetType().Name} http={status ?? 0}");
             }
         }
@@ -197,6 +211,14 @@ public partial class AutopilotHost
                 explanations.Remove(key);
             active?.Finished.TrySetResult();
             active?.Cancel.Dispose();
+        }
+
+        void Publish(Explanation request, string cacheKey, string reason)
+        {
+            if (recentExplanations.Count >= 24) recentExplanations.RemoveAt(0);
+            recentExplanations[cacheKey] = reason;
+            foreach (var (entryId, token) in request.Entries)
+                ApplyExplanation(entryId, token, choice.Label, reason);
         }
 
         static string[] Names(JsonNode? raw) => raw is JsonArray items

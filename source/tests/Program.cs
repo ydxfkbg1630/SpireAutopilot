@@ -382,6 +382,43 @@ await Test("usage covers DeepSeek and OpenAI with missing counts nullable", () =
     return Task.CompletedTask;
 });
 
+await Test("Advisor explanations accept only a positive reason for the chosen action", () =>
+{
+    var heal = AdvisorExplanation.For(new("r", "休息", "rest", new { option = "HEAL" }), null,
+        ChatContext.Snapshot(new { hp = 24, maxHp = 80 }));
+    var accepted = heal.Render("当前生命 24/80，提高连续作战的容错率。");
+    Check(accepted == "API 解读 · 当前生命 24/80，提高连续作战的容错率。", "player-specific explanation");
+    var fallback = heal.Render(null);
+    Check(fallback.Contains("回复生命"), "grounded local reason");
+    foreach (var text in new[] { "回复生命，但其实升级更合适。", "回复生命，提高连续作战的容错率。不过不推荐。",
+        "强化现有卡牌，提高单卡收益。", "当前生命 56/80，提高连续作战的容错率。", "回复生命，提高连续作战的容错率\n改去升级",
+        "Not worth it", "**这一步很糟**", "回复生命，提高连续作战的容错率\u200b", "" })
+        Check(heal.Render(text) == fallback, "untrusted text leaked: " + text);
+    var card = new LegalAction("c", "选择卡牌：打击", "select_card", new { card = new { type = "Attack", cost = 1 } });
+    var take = AdvisorExplanation.For(card, "战后拿牌", null).Render("补充攻击手段，争取更快结束战斗");
+    var remove = AdvisorExplanation.For(card, "删牌", null).Render("补充攻击手段，争取更快结束战斗");
+    Check(take.Contains("补充攻击手段") && remove.Contains("精简牌组"), "taking vs removing the same card");
+    var skip = AdvisorExplanation.For(new("s", "跳过", "alternative"), null, null).Render("拿下打击");
+    Check(skip.Contains("保持现有牌组规模"), "skip vs take");
+    return Task.CompletedTask;
+});
+
+await Test("Advisor reasons use live card costs, inventory and visible event gains", () =>
+{
+    var player = ChatContext.Snapshot(new { gold = 155, deck = new[] { "1", "2", "3" } });
+    var card = new LegalAction("c", "选择卡牌", "select_card", new { card = new { type = "Skill", cost = 2, upgradeCost = 1 } });
+    Check(AdvisorExplanation.For(card, "升级", player).Render(null).Contains("从 2 降至 1"), "live upgrade cost");
+    Check(AdvisorExplanation.For(card, "删牌", player).Render(null).Contains("精简至 2 张"), "remaining deck size");
+    var x = AdvisorExplanation.For(card with { Details = new { card = new { type = "Skill", cost = 0, costsX = true } } }, "战后拿牌", player);
+    Check(!x.CanCompose && !x.Render(null).Contains("0 费"), "variable cost is not free and sole reason stays local");
+    var relic = new LegalAction("r", "购买遗物", "purchase", new { cost = 110, item = new { id = "RELIC.TEST", rarity = "Shop" } });
+    Check(AdvisorExplanation.For(relic, null, player).Benefits.Contains("买完还留有 45 金币"), "shop budget");
+    var trade = new LegalAction("e", "交易", "event", new { description = "获得 [gold]25[/gold] 金币。请改选。", costRelic = new { description = "获得 99 金币" } });
+    var text = AdvisorExplanation.For(trade, null, player).Render("获得 99 金币，为删牌攒钱。");
+    Check(text.Contains("25 金币") && !text.Contains("改选") && !text.Contains("99"), "gain separated from price and untrusted instructions");
+    return Task.CompletedTask;
+});
+
 await Test("local Responses explains an Advisor choice with thinking off and preserves the navigation session", async () =>
 {
     var config = Config();
@@ -713,11 +750,109 @@ await Test("empty and duplicate actions blocked before POST", async () =>
     Check(handler.Calls == 0, "blocked before network");
 });
 
-await Test("connection test validates decision", async () =>
+DecisionFrame Neow() => new("neow-1", "NEventRoom", new { updateType = "patch", gamePatch = new int[0] },
+    [new("event:720009876543", "石炉加湿器", "event", new { optionId = "STONE_HUMIDIFIER", description = "提升最大生命值" }),
+     new("event:721239876543", "精准剪刀", "event", new { optionId = "PRECISE_SCISSORS", eventKey = "EVENT.NEOW.PRECISE_SCISSORS",
+         relic = new { id = "RELIC.PRECISE_SCISSORS" }, description = "移除1张牌" }),
+     new("event:728889876543", "涅奥骨骰", "event", new { optionId = "NEOWS_BONES" })],
+    StableContext: new { change = 1 }, FullStableContext: new { full = true },
+    FullState: new { updateType = "snapshot", game = new { hp = 68 } });
+await Test("LAN gateway receives a single full turn, corrects stale choices and resumes history", async () =>
 {
-    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(Chat("{\"actionId\":\"test\",\"reason\":\"ready\"}"))));
+    var cfg = Config();
+    cfg.ApiMode = "Responses";
+    cfg.BaseUrl = "http://192.168.1.57:8790/v1";
+    cfg.SessionMaxHistoryRatio = 30;
+    int call = 0;
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var input = body.RootElement.GetProperty("input");
+        if (++call == 3)
+        {
+            Check(input.GetArrayLength() == 4 && input[1].GetProperty("role").GetString() == "assistant"
+                && !input.GetRawText().Contains("private-stale-value"), "resume valid history after snapshot");
+            Check(input[2].GetProperty("content").GetString()!.Contains("contextUpdate") &&
+                input[3].GetProperty("content").GetString()!.Contains("gamePatch"), "stable and game deltas sent");
+            return JsonResponse(new { output_text = """{"actionId":"map:1"}""" });
+        }
+        Check(input.GetArrayLength() == 1, "one message");
+        string content = input[0].GetProperty("content").GetString()!;
+        using var turn = JsonDocument.Parse(content);
+        var data = turn.RootElement;
+        Check(data.GetProperty("state").GetProperty("game").GetProperty("hp").GetInt32() == 68 &&
+            data.GetProperty("stableContext").GetProperty("full").GetBoolean(), "full state and stable data");
+        Check(content.IndexOf("精准剪刀", StringComparison.Ordinal) < content.IndexOf("snapshot", StringComparison.Ordinal)
+            && !content.Contains("event:72") && data.GetProperty("allowedActionIds").GetRawText() == """["A","B","C"]""", "codes front and back");
+        var offer = data.GetProperty("actions")[1].GetProperty("details");
+        Check(offer.GetProperty("description").GetString() == "移除1张牌" &&
+            offer.TryGetProperty("optionId", out _) == (call == 1) &&
+            data.GetProperty("responseFormat").GetString()!.Contains("Correction:") == (call == 2), "retry menu");
+        return JsonResponse(new { output_text = call == 1 ? """{"actionId":"private-stale-value"}""" : """{"actionId":"b"}""" });
+    }));
     using var client = new ProviderClient(http);
-    Check((await client.TestAsync(Config(), CancellationToken.None)).Contains("连接成功"), "test result");
+    var frame = Neow();
+    try { await client.DecideAsync(cfg, frame, default); throw new Exception("accepted stale action"); }
+    catch (ModelProtocolException ex)
+    {
+        Check(ex.HttpStatusCode == 200 && ex.ChoiceDiagnostic?.Contains("legal=A,B,C") == true &&
+            !ex.ChoiceDiagnostic.Contains("private") && !ex.Message.Contains("private"), "redacted diagnostic");
+    }
+    client.ResetSession();
+    Check((await client.DecideAsync(cfg, frame, default)).ActionId == frame.Actions[1].Id, "native choice");
+    var next = frame with { Token = "next", Scene = "Map", Actions = Frame().Actions };
+    Check((await client.DecideAsync(cfg, next, default)).ActionId == "map:1", "next room");
+});
+await Test("only unambiguous button replies bind to a live event or a particular duplicate card", async () =>
+{
+    var cfg = Config();
+    cfg.BaseUrl = "http://localhost:8790/v1";
+    var frame = Neow();
+    string answer = "";
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(Chat(answer))));
+    using var client = new ProviderClient(http);
+    foreach (string reply in new[] { "B", "精准剪刀", "\"精准剪刀\"", """{"optionId":"PRECISE_SCISSORS"}""",
+        """{"actionId":"EVENT.NEOW.PRECISE_SCISSORS"}""", """{"actionId":"RELIC.PRECISE_SCISSORS"}""",
+        """{"decision":{"action_id":"B","label":"精准剪刀"}}""" })
+    {
+        answer = reply;
+        Check((await client.DecideAsync(cfg, frame, default)).ActionId == frame.Actions[1].Id, "alias " + reply);
+    }
+    foreach (string reply in new[] { """{"actionId":"A","label":"精准剪刀"}""", """{"actionId":"event:123","label":"精准剪刀"}""",
+        """{"actionId":2,"optionId":"PRECISE_SCISSORS"}""", "我建议选 B，再试试 A" })
+    {
+        answer = reply;
+        await Throws<ModelProtocolException>(() => client.DecideAsync(cfg, frame, default));
+    }
+    var cards = frame with { Token = "remove", Scene = "NDeckCardSelectScreen", Actions = [
+        new("select_card:11", "选择卡牌：打击", "select_card"), new("select_card:22", "选择卡牌：打击", "select_card"),
+        new("select_card:33", "选择卡牌：电击", "select_card")] };
+    answer = """{"actionId":"打击"}""";
+    await Throws<ModelProtocolException>(() => client.DecideAsync(cfg, cards, default));
+    answer = """{"actionId":"B"}""";
+    Check((await client.DecideAsync(cfg, cards, default)).ActionId == "select_card:22", "second copy");
+    answer = """{"actionId":"电击"}""";
+    Check((await client.DecideAsync(cfg, cards, default)).ActionId == "select_card:33", "unique card name");
+});
+string RemovalId(JsonElement messages)
+{
+    using var turn = JsonDocument.Parse(messages[messages.GetArrayLength()-1].GetProperty("content").GetString()!);
+    return turn.RootElement.GetProperty("actions").EnumerateArray().Single(a =>
+        a.GetProperty("details").GetProperty("description").GetString()!.Contains("移除")).GetProperty("id").GetString()!;
+}
+await Test("connection test validates an actual event button before grading the route", async () =>
+{
+    bool wrong = true;
+    using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+    {
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var correct = RemovalId(body.RootElement.GetProperty("messages"));
+        return Chat(JsonSerializer.Serialize(new { actionId = wrong ? (correct == "A" ? "B" : "A") : correct, reason = "ready" }));
+    }));
+    using var client = new ProviderClient(http);
+    await Throws<ModelProtocolException>(() => client.TestAsync(Config(), default));
+    wrong = false;
+    Check((await client.TestAsync(Config(), CancellationToken.None)).Contains("事件选项通过"), "test result");
 });
 
 await Test("RapidAPI Flash F8 selects only a working connection and keeps the live config intact", async () =>
@@ -736,7 +871,7 @@ await Test("RapidAPI Flash F8 selects only a working connection and keeps the li
             return new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("""{"error":{"type":"upstream_error"}}""") };
         var system = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
         string marker = System.Text.RegularExpressions.Regex.Match(system, "exactly ([a-f0-9]{8})").Groups[1].Value;
-        return Chat(JsonSerializer.Serialize(new { actionId = "test", reason = marker, routePlan = new[] { new { row = 2, column = 2 }, new { row = 3, column = 1 } } }));
+        return Chat(JsonSerializer.Serialize(new { actionId = RemovalId(doc.RootElement.GetProperty("messages")), reason = marker, routePlan = new[] { new { row = 2, column = 2 }, new { row = 3, column = 1 } } }));
     }));
     using var client = new ProviderClient(http);
     var result = await client.FindConnectionAsync(cfg, CancellationToken.None);
@@ -959,7 +1094,7 @@ await Test("turn bound rebases with complete current state and full stable conte
 await Test("scope and key changes reset session and TestAsync stays isolated", async () =>
 {
     var counts = new List<int>();
-    using var http = new HttpClient(new FakeHandler(async (request, ct) => { using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)); var messages = body.RootElement.GetProperty("messages"); counts.Add(messages.GetArrayLength()); return Chat(messages.GetRawText().Contains("connection-test") || messages.GetRawText().Contains("ConnectionTest") ? "{\"actionId\":\"test\"}" : "{\"actionId\":\"map:1\"}"); }));
+    using var http = new HttpClient(new FakeHandler(async (request, ct) => { using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)); var messages = body.RootElement.GetProperty("messages"); counts.Add(messages.GetArrayLength()); return Chat(messages.GetRawText().Contains("ConnectionTest") ? JsonSerializer.Serialize(new { actionId = RemovalId(messages) }) : "{\"actionId\":\"map:1\"}"); }));
     using var client = new ProviderClient(http); var config = Config();
     var frame = Frame() with { FullState = new { game = new { runKey = "run-a", CurrentActIndex = 0 } } };
     await client.DecideAsync(config, frame, CancellationToken.None); await client.TestAsync(config, CancellationToken.None); await client.DecideAsync(config, frame, CancellationToken.None);
@@ -1095,6 +1230,32 @@ DecisionFrame MapRequest() => Frame() with
         new LegalAction("map:2","Elite","travel",new { row=1,column=3 }) }
 };
 
+await Test("long maps can return a single segment on Responses and Chat without truncating the native route", async () =>
+{
+    var path = Enumerable.Range(1, 1024).Select(i => new RouteStep(i, 2)).ToArray();
+    foreach (string mode in new[] { "Responses", "ChatCompletions" })
+    {
+        var config = Config();
+        config.ApiMode = mode;
+        config.DeepSeekEconomy = false;
+        bool validated = false;
+        var frame = MapRequest() with
+        {
+            Segments = new RouteSegments("Start 1\n1@1,2 " + new string('M', 1023) + "B", [path], true),
+            ValidateRoute = decision => validated = path.SequenceEqual(decision.RoutePlan!)
+        };
+        using var http = new HttpClient(new FakeHandler(async (request, ct) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            Check(body.Contains("integer segment IDs"), "compact format requested");
+            string reply = """{"routePlan":[1],"reason":"rest"}""";
+            return mode == "Responses" ? JsonResponse(new { output_text = reply }) : Chat(reply);
+        }));
+        using var client = new ProviderClient(http);
+        var choice = await client.DecideAsync(config, frame, default);
+        Check(validated && choice.ActionId == "map:1", "all forced steps validated");
+    }
+});
 await Test("Responses route schema uses native coordinates and negotiates compatible JSON", async () =>
 {
     var cfg = Config(); cfg.ApiMode="Responses"; cfg.Model="format-test";

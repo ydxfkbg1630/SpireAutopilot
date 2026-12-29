@@ -14,6 +14,12 @@ public sealed partial class GameAdapter
     private NMapScreen? arrivalMap;
     private bool openedDuringTravel;
 
+    internal bool TravelReady => !InCombat && RunManager.Instance is { IsChangingRooms: false, IsPaused: false } &&
+        NMapScreen.Instance is { IsOpen: true, IsTravelEnabled: true, IsTraveling: false } map &&
+        LiveVisible(map) && ActiveScreenContext.Instance.IsCurrent(map);
+
+    internal bool TravelRouteVisible => routeTrace != null && LiveVisible(routeTrace) && routeScreen == NMapScreen.Instance;
+
     private void SelectMapPoint(NMapScreen map, NMapPoint point)
     {
         ClearArrivalGuard();
