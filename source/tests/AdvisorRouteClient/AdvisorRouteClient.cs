@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.Loader;
 using System.Text.Json;
 using Godot;
 using HarmonyLib;
@@ -48,6 +49,7 @@ public static class AdvisorRouteClient
     private static async Task Run(NGame game)
     {
         var steps = new List<object>();
+        bool hex = System.Environment.GetEnvironmentVariable("ADVISOR_HEX_ARENA") == "1";
         bool deviate = System.Environment.GetEnvironmentVariable("ADVISOR_ROUTE_DEVIATE") == "1";
         var report = new Dictionary<string, object?> { ["passed"] = false, ["deviate"] = deviate, ["seed"] = Seed, ["steps"] = steps };
         var manager = CombatManager.Instance;
@@ -74,11 +76,21 @@ public static class AdvisorRouteClient
             void Toggle() => AccessTools.Method(typeof(AutopilotHost), "Toggle").Invoke(host, null);
             if (Field<bool>(host, "enabled")) Toggle();
 
-            var player = Player.CreateForNewRun(ModelDb.AllCharacters.Single(c => c.Id.Entry == "IRONCLAD"), UnlockState.all, 1UL);
+            var player = Player.CreateForNewRun(ModelDb.AllCharacters.Single(c => c.Id.Entry == (hex ? "REGENT" : "IRONCLAD")), UnlockState.all, 1UL);
             await game.StartNewSingleplayerRun(player, false, ActModel.GetDefaultList(), [], Seed, GameMode.Standard, false, 0);
             await Wait(() => !game.Transition.InTransition, "start run");
             // On a fresh profile the spare-energy and reshuffle tutorials interrupt the turn transition.
             SaveManager.Instance.SetFtuesEnabled(false);
+            if (hex)
+            {
+                var rune = ModelDb.GetById<RelicModel>(ModelDb.GetId(AccessTools.TypeByName("HextechRunes.LoopRune")));
+                player.AddRelicInternal(rune.ToMutable(), silent: true);
+                foreach (var card in player.Deck.Cards.ToArray()) player.Deck.RemoveInternal(card, silent: true);
+                // Every draw offers a real choice, but the player never plays it in this test.
+                var quasar = ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Quasar>();
+                for (int i = 0; i < 10; i++)
+                    player.Deck.AddInternal(player.RunState.CreateCard(quasar, player), silent: true);
+            }
             int actions = 0;
             run.ActionExecutor.BeforeActionExecuted += action =>
             {
@@ -93,6 +105,27 @@ public static class AdvisorRouteClient
             var binding = typeof(CombatBridge).Assembly.GetType("SpireAutopilot.OfficialSolver", true)!;
             var controller = (Type)AccessTools.Method(binding, "FindController", Type.EmptyTypes).Invoke(null, null)!;
             report["solver"] = controller.Assembly.FullName;
+            if (hex)
+            {
+                var sim = controller.Assembly.GetType("CombatSolver.HexSimulation", true)!;
+                var capture = (Delegate)AccessTools.Method(sim, "Capture").Invoke(null, [battle])!;
+                var result = await Task.Run(() => capture.DynamicInvoke(CancellationToken.None)!);
+                int evaluated = (int)Read(result, "Evaluated")!;
+                var arena = AssemblyLoadContext.All.Single(a => a.Name == "SpireAutopilot.HexArena");
+                var managerType = arena.Assemblies.Single(a => a.GetName().Name == "hxg2")
+                    .GetType("MegaCrit.Hxg2.Core.Combat.CombatManager", true)!;
+                var isolated = AccessTools.Property(managerType, "Instance").GetValue(null);
+                var ended = AccessTools.Field(managerType, "CombatEnded").GetValue(isolated) as Delegate;
+                int listeners = ended?.GetInvocationList().Count(d => d.Target?.GetType().Name is
+                    "RewardSynchronizer" or "NetCombatCardDb") ?? 0;
+                report["evaluated"] = evaluated;
+                report["retainedListeners"] = listeners;
+                report["nativeActions"] = actions;
+                if (evaluated < 2 || listeners != 0 || actions != 0 || playerState.Stars < 2)
+                    throw new InvalidOperationException("Expected an isolated multi-branch Quasar search with no retained listeners.");
+                report["passed"] = true;
+                return;
+            }
             var session = AccessTools.Field(controller, "_combat").GetValue(null)!;
             int Searches() => (int)Read(session, "SearchesStarted")!;
             object[] Plan() => ((IEnumerable)Read(Read(Read(session, "LatestResult"), "BestNode"), "Actions")!).Cast<object>().ToArray();
