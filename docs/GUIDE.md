@@ -44,7 +44,15 @@ Slay the Spire 2/
 
 ## Android
 
-**从 0.5.55 安卓完整版升级**　退出游戏，保留已装的推理助手。下载[安卓完整版更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.56 后重启游戏。
+**从 0.5.55 内置 ONNX 版升级至 0.5.56**
+
+1. 退出游戏，在启动器里确认原模组名称含「ONNX 测试版」。保留它，下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
+2. 在同一启动配置的模组管理里直接导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
+3. 确认模组列表显示 0.5.56，启用后重启游戏。
+
+如果启动器缺少「完整更新」开关，或已按完整更新导入补丁，请直接导入 [ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip) 补齐所有文件。
+
+**从 0.5.55 外部助手版升级**　退出游戏，保留已装的推理助手。下载[外部助手版更新包（9.59 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.56 后重启游戏。
 
 **[ONNX 预览版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)**　使用 ARM64 启动器，先停用旧版领航，再直接导入这个 ZIP。推理在游戏进程内运行，和常规完整版任选其一。
 
@@ -53,7 +61,7 @@ Slay the Spire 2/
 - **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
 - **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.56-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
 
-**使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
+**外部助手版使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
 
 1. 首次使用时安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。0.5.56 沿用 0.5.54 的助手和角色权重，已安装的玩家可直接进入下一步。
 2. 打开「领航推理助手」，点「启动推理」，看到「推理已就绪」后进入游戏，保持助手在后台运行。

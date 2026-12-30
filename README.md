@@ -19,7 +19,9 @@
 | [**Android**](docs/GUIDE.md#android) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Workshop.zip) | [611 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-PlayerPower.zip) |
 | [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS.zip) |
 
-**安卓 0.5.55 完整版升级**　[下载 9.59 MB 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，保留原推理助手，把 ZIP 直接导入启动器并覆盖旧版。[查看步骤](docs/GUIDE.md#android)
+**安卓内置 ONNX 版 0.5.55 升级**　[下载 8.20 MB 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。保留旧版，导入 ZIP 时**取消勾选「完整更新」**，再点「使用新 MOD」，即可沿用六角色权重。[查看步骤](docs/GUIDE.md#android)
+
+**安卓外部助手版 0.5.55 升级**　[下载 9.59 MB 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，保留原推理助手，把 ZIP 直接导入启动器并覆盖旧版。[查看步骤](docs/GUIDE.md#android)
 
 **安卓 ONNX 预览版**　[下载 ARM64 单包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)，在游戏内运行本地推理。与上表的安卓版本任选其一。
 
