@@ -440,10 +440,12 @@ public sealed partial class GameAdapter
             && submittedSelection == (scene.GetInstanceId(), ShopObjectKey(completion), ShopObjectKey(selected[0]));
         var grid = Walk(scene).OfType<NCardGrid>().FirstOrDefault();
         var holders = Walk(scene).OfType<NCardHolder>().Where(LiveVisible).Where(h => h.CardModel != null && h.GetType().Name != "NPreviewCardHolder").ToArray();
-        if (scene is NCardRewardSelectionScreen)
+        if (scene is NCardRewardSelectionScreen or NChooseACardSelectionScreen)
         {
             // The alternatives appear first. During the native 350 ms input lock, a skip-only frame is incomplete.
-            var options = Items(Member(scene, "_options")).Select(o => Member(o, "Card")).OfType<CardModel>().ToArray();
+            var options = scene is NChooseACardSelectionScreen
+                ? Items(Member(scene, "_cards")).OfType<CardModel>()
+                : Items(Member(scene, "_options")).Select(o => Member(o, "Card")).OfType<CardModel>();
             var pickable = holders.Where(h => Member(h, "_isClickable") is true && h.Hitbox.IsEnabled).Select(h => h.CardModel).ToHashSet();
             if (completion == null || options.Any(card => !pickable.Contains(card)))
             {
