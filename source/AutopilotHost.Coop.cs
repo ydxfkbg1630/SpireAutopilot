@@ -126,7 +126,8 @@ public partial class AutopilotHost
                 return frame.Options.FirstOrDefault(o => o.Legal.Kind == kind);
             }
             advisorSince ??= clock;
-            if (clock - advisorSince < (frame.ChoiceKey == null ? 2.5 : 1.2) && spireAdvisor.Progress.Phase != "SpireAdvisor 推理服务返回错误")
+            if (clock - advisorSince < (SpireAdvisorBridge.NativeBusy ? 45 : frame.ChoiceKey == null ? 2.5 : 1.2)
+                && spireAdvisor.Progress.Phase != "SpireAdvisor 推理服务返回错误")
             {
                 apiCombat.WaitForPreference = true;
                 return null;

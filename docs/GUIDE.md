@@ -44,20 +44,18 @@ Slay the Spire 2/
 
 ## Android
 
-**从 0.5.54 安卓完整版升级**　退出游戏，保留已装的推理助手。下载[安卓完整版更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Update-from-0.5.54.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.55 后重启游戏。
+**[0.5.55 安卓完整版 · ONNX 测试版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-ONNX-Preview.zip)** 适用于支持 DLL 模组的 ARM64 安卓启动器。六个角色的权重和本机推理组件都在同一个 ZIP 里。
 
-**首次安装或更换版本**　使用支持 DLL 模组的安卓启动器。更换版本时先停用旧版领航。
+1. 退出游戏。旧版用户可关闭「领航推理助手」。曾单独安装 SpireAdvisor 或 SpireAdvisorONNX 的玩家，请先停用独立顾问。
+2. 在启动器的模组管理里，直接导入 `SpireAutopilot-0.5.55-Android-ONNX-Preview.zip`。如果已有领航，确认覆盖。两款安卓版都显示 0.5.55，请认准名称中的「ONNX 测试版」，启用后重启游戏。
+3. 第一次使用，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。角色权重会在对局中自动加载。
+4. 从旧版升级会保留原配置。想用纯本机方案，轻点大肥鱼，打开「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」保留 CombatSolver，或改选 SpireAdvisor，最后点「保存设置」。
 
-- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
-- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.55-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
+本机方案可直接开始游戏。需要对话、外部模型解释或局后总结时，在「模型」页填入自己的接口并测试连接，再到「策略」选择带 API 的局外方案。
 
-**使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
+拖动大肥鱼可以挪位置，隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。
 
-1. 首次使用时安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。0.5.55 沿用 0.5.54 的助手和角色权重，已安装的玩家可直接进入下一步。
-2. 打开「领航推理助手」，点「启动推理」，看到「推理已就绪」后进入游戏，保持助手在后台运行。
-3. 轻点大肥鱼打开「设置」，分别在「策略」和「直播」页选好局外决策与战斗方式，点「保存设置」。系统回收了助手时，重新启动推理，回到游戏即可自动重连。
-
-拖动大肥鱼可以挪位置。隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。结束游戏后可从通知栏停止推理。
+使用原版推理助手的玩家可以继续使用 [0.5.55 助手版安装说明](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.55/docs/GUIDE.md#android)。从助手版切换到 ONNX 版时，请下载上方的完整 ONNX 包。
 
 ## macOS
 
@@ -71,7 +69,7 @@ Slay the Spire 2/
 
 ## 第一次进游戏
 
-新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，按提示连接模型。之后随时可以从 **F8 → 新手教程** 重选。
+新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，安卓 ONNX 版可直接勾选内置 SpireAdvisor，使用外部模型时按提示连接。之后随时可以从 **F8 → 新手教程** 重选。
 
 | 想做的事 | 操作 |
 | --- | --- |
@@ -113,7 +111,7 @@ Slay the Spire 2/
 | 战斗方式 | 适合的玩法 |
 | --- | --- |
 | CombatSolver | 本机搜索出牌与用药路线，想跟着整场方案学打牌时选它 |
-| SpireAdvisor · 完整版 | 用六名原版角色的本地权重做战斗决策。安卓需先启动推理助手 |
+| SpireAdvisor · 完整版 | 用六名原版角色的本地权重做战斗决策。安卓 ONNX 版会在游戏内自动加载 |
 | 我的 API 模型 | 模型读取手牌、各牌堆、药水、遗物、敌我状态和意图，按回合规划。长战斗的 API 用量可能较高 |
 
 **设置 → 策略 → 局外决策** 决定谁来挑奖励、规划路线、逛商店和选事件。轻量版使用纯 API，完整版可选以下四档。

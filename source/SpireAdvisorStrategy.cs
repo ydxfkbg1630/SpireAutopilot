@@ -126,8 +126,8 @@ internal sealed partial class SpireAdvisorBridge
                 loop = api.Loop.GetValue(null);
                 if (loop != null)
                 {
-                    // The embedded loop has no OnFrame. Drive the handshake here even if
-                    // the player uses another combat engine or starts the helper mid-run.
+                    // The embedded loop has no OnFrame. Drive the handshake here even when
+                    // the player uses another combat engine.
                     api.CheckReconnect.Invoke(loop, null);
                     api.PollControl.Invoke(loop, null);
                     if (api.IsConnected(loop)) break;
@@ -138,7 +138,7 @@ internal sealed partial class SpireAdvisorBridge
                     return new(null, Unavailable);
                 if (elapsed.ElapsedMilliseconds >= 6000)
                 {
-                    // A disconnected mobile helper should not add a cold-start delay to every decision.
+                    // Avoid repeating the initialization wait after a runtime failure.
                     reconnectAfter = Environment.TickCount64 + 30000;
                     return new(null, Disconnected);
                 }
@@ -146,15 +146,25 @@ internal sealed partial class SpireAdvisorBridge
             }
             reconnectAfter = 0;
             elapsed.Restart();
-            while (elapsed.ElapsedMilliseconds < 5000)
+            // Keep a granted cold-start allowance through the reply poll. The
+            // worker can finish loading between two frames and clear its flag.
+            long timeoutMs = 5000;
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
                 if (!Active() || !ReferenceEquals(loop, api.Loop.GetValue(null)) ||
                     (serial != null && !Equals(serial, api.Serial.GetValue(loop)))) return new(null, Stale);
                 if (!api.IsConnected(loop)) return Invalidate(Disconnected);
+                if (loadingModel || api.ModelSwitching.GetValue(loop) is true) timeoutMs = 45000;
                 api.CheckReconnect.Invoke(loop, null);
                 api.PollControl.Invoke(loop, null);
                 api.PollReply.Invoke(loop, null);
+                if (elapsed.ElapsedMilliseconds >= timeoutMs) return Invalidate(AdvisorDecisionStatus.Timeout);
+                if (api.ModelSwitching.GetValue(loop) is true)
+                {
+                    await Task.Delay(40, token);
+                    continue;
+                }
                 if (serial == null || Equals(api.LastHash.GetValue(loop), 0UL))
                 {
                     try
@@ -218,7 +228,6 @@ internal sealed partial class SpireAdvisorBridge
                 }
                 await Task.Delay(15, token);
             }
-            return Invalidate(AdvisorDecisionStatus.Timeout);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error)

@@ -70,10 +70,9 @@ internal sealed partial class SpireAdvisorBridge
         {
             if (compatibilityIssue != null) return compatibilityIssue;
             if (binding == null) return "请重新安装完整的领航安装包";
-            if (!started) return "请启动「领航推理助手」，保存战斗方式后自动连接。";
+            if (!started) return nativeStatus;
             if (binding.Loop.GetValue(null) is not { } loop) return "SpireAdvisor 正在初始化";
-            if (binding.IsConnected(loop)) return "SpireAdvisor 推理服务已连接";
-            return "请打开「领航推理助手」并启动推理，返回游戏后自动连接。";
+            return loadingModel ? "SpireAdvisor 正在本机计算" : nativeStatus;
         }
     }
 
@@ -99,6 +98,7 @@ internal sealed partial class SpireAdvisorBridge
         try
         {
             embedded = new EmbeddedLoadContext().LoadFromAssemblyPath(BundleAssembly);
+            InstallNative(embedded);
             TryBind(embedded);
             var config = RequireType(embedded, "SpireAdvisor.Config");
             Patcher.Patch(Method(config, "Load"), postfix: Hook(nameof(ConfigureEmbedded)));
@@ -181,8 +181,6 @@ internal sealed partial class SpireAdvisorBridge
     private static void ConfigureEmbedded(object __result)
     {
         var type = __result.GetType();
-        Property(type, "ServerHost").SetValue(__result, "127.0.0.1");
-        Property(type, "ServerPort").SetValue(__result, 47800);
         Property(type, "AutoManageServer").SetValue(__result, false);
         Property(type, "SelectedModel").SetValue(__result, "auto");
     }

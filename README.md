@@ -9,7 +9,9 @@
   <p><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748"><strong>Steam 订阅</strong></a> · <a href="docs/GUIDE.md"><strong>图文教程</strong></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://github.com/ydxfkbg1630/SpireAutopilot/issues">反馈</a></p>
 </div>
 
-## 下载 v0.5.55
+**[安卓完整版 0.5.55 · ONNX 测试版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-ONNX-Preview.zip)**　直接把 ZIP 导入 ARM64 启动器，六角色推理随游戏运行。[安装与切换](docs/GUIDE.md#android)
+
+## 正式版下载 v0.5.55
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版自带 **CombatSolver**，本机算牌，接入自己的 API 后还能走图选牌。完整版另含 **SpireAdvisor**，默认由本机先选，API 补充理由。使用模型服务按提供商规则计费。[纯本地设置](docs/GUIDE.md#engines)
 
@@ -18,8 +20,6 @@
 | [**Windows**](docs/GUIDE.md#windows) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Windows.zip) |
 | [**Android**](docs/GUIDE.md#android) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Workshop.zip) | [610 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-PlayerPower.zip) |
 | [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS.zip) |
-
-**安卓 0.5.54 完整版升级**　[下载 9.57 MB 更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Update-from-0.5.54.zip)，保留原推理助手，把 ZIP 直接导入启动器并覆盖旧版。[查看步骤](docs/GUIDE.md#android)
 
 > **本版验证范围**　六版模组均在 Windows 游戏客户端运行，交叉测试覆盖多人联机、手动顾问、切换自动和海克斯大乱斗。Android 与 macOS 原生实测待补。
 

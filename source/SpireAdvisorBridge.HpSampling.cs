@@ -1,6 +1,4 @@
 #if !SPIRE_AUTOPILOT_WORKSHOP
-using System.Net;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using MegaCrit.Sts2.Core.Combat;
@@ -74,11 +72,7 @@ internal sealed partial class SpireAdvisorBridge
             api.CheckReconnect.Invoke(loop, null);
             api.PollControl.Invoke(loop, null);
             int currentHp = me.Creature.CurrentHp;
-            var clientType = client.GetType();
-            if (Field(clientType, "_host").GetValue(client) is not string host ||
-                !IPAddress.TryParse(host, out var address) || !IPAddress.IsLoopback(address) ||
-                Property(clientType, "Port").GetValue(client) is not int port || port is < 1 or > 65535)
-                return null;
+            if (localExchange is not { } exchange) return null;
             var loopType = loop.GetType();
             var frames = Field(loopType, "_frames").GetValue(loop)!;
             var scanner = Field(loopType, "_scanner").GetValue(loop)!;
@@ -105,8 +99,6 @@ internal sealed partial class SpireAdvisorBridge
             int automatic = (int)Field(loopType, "_autoSteps").GetValue(loop)!;
             int flags = (int)Property(frames.GetType(), "CurrentResetFlags").GetValue(frames)!;
             var frame = (byte[])Method(frames.GetType(), "Encode").Invoke(frames, [decision, episode, step, automatic])!;
-            var exchange = Method(clientType, "Exchange")
-                .CreateDelegate<Func<NetworkStream, JsonObject, byte[], JsonObject>>();
             var character = me.Character.Id.Entry.ToUpperInvariant();
             var mode = run.GameMode.ToString();
             return ProbeWhenReady();
@@ -123,30 +115,26 @@ internal sealed partial class SpireAdvisorBridge
                     api.CheckReconnect.Invoke(loop, null);
                     api.PollControl.Invoke(loop, null);
                 }
-                return await Task.Run(() => ReadHpSamples(address, port, exchange, character, mode,
+                return await Task.Run(() => ReadHpSamples(exchange, character, mode,
                     flags, frame, currentHp, limit, dropPercent, token), token).ConfigureAwait(false);
             }
         }
         catch (Exception) { return null; }
     }
 
-    // Only copied bytes and value parameters cross the game-thread boundary. A dedicated
-    // socket leaves the advisor's single pending request and reply slot untouched.
-    private static async Task<AdvisorHpBudget?> ReadHpSamples(IPAddress address, int port,
-        Func<NetworkStream, JsonObject, byte[], JsonObject> exchange, string character, string mode,
+    // Peeks share the installed session, never the live decision queue.
+    private static AdvisorHpBudget? ReadHpSamples(
+        Func<JsonObject, byte[], JsonObject> exchange, string character, string mode,
         int flags, byte[] frame, int currentHp, int limit, double dropPercent, CancellationToken token)
     {
         try
         {
-            using var tcp = new TcpClient(address.AddressFamily) { NoDelay = true };
-            await tcp.ConnectAsync(address, port, token).ConfigureAwait(false);
-            using var stream = tcp.GetStream();
-            using var registration = token.Register(static client => ((TcpClient)client!).Dispose(), tcp);
-            var hello = exchange(stream, new JsonObject { ["op"] = "hello", ["client"] = "SpireAutopilot" }, []);
+            token.ThrowIfCancellationRequested();
+            var hello = exchange(new JsonObject { ["op"] = "hello", ["client"] = "SpireAutopilot" }, []);
             if (hello["ok"]?.GetValue<bool>() != true || hello["server"]?.GetValue<string>() != "advisor/1" ||
                 hello["reset_flags"]?.GetValue<int>() != flags || hello["model_character"]?.GetValue<string>() != character ||
                 hello["model_file"]?.GetValue<string>() is not { Length: > 0 } model) return null;
-            // The server can switch weights even on a peek. Skip probes which would
+            // Skip probes which would
             // request another checkpoint and consequently clear the normal game history.
             string? target = mode == "Dread" ? hello["available_dread_character_models"]?[character]?.GetValue<string>() : null;
             target ??= hello["available_character_models"]?[character]?.GetValue<string>();
@@ -164,7 +152,7 @@ internal sealed partial class SpireAdvisorBridge
                 request["id"] = ++id;
                 var sample = (byte[])frame.Clone();
                 if (!PatchSampleHp(sample, currentHp, hp)) return null;
-                var reply = exchange(stream, request, sample);
+                var reply = exchange(request, sample);
                 if (reply["ok"]?.GetValue<bool>() != true || reply["id"]?.GetValue<int>() != id ||
                     reply["model_file"]?.GetValue<string>() != model || reply["reset_flags"]?.GetValue<int>() != flags ||
                     reply["frame_character"]?.GetValue<string>() != character || reply["character_mismatch"]?.GetValue<bool>() != false ||

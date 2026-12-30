@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.5.55</Version>
+    <DebugType>none</DebugType>
+    <OnnxDir Condition="'$(OnnxDir)' == ''">$(MSBuildThisFileDirectory)../artifacts/onnx</OnnxDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OnnxLib" HintPath="$(OnnxDir)/OnnxLib.dll" Private="false" />
+    <Reference Include="Microsoft.ML.OnnxRuntime" HintPath="$(OnnxDir)/Microsoft.ML.OnnxRuntime.dll" Private="false" />
+    <Reference Include="System.Numerics.Tensors" HintPath="$(OnnxDir)/System.Numerics.Tensors.dll" Private="false" />
+  </ItemGroup>
+</Project>

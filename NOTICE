@@ -4,7 +4,9 @@ Copyright 2026 SpireAutopilot contributors
 Original SpireAutopilot source code is licensed under the Apache License,
 Version 2.0. The bundled CombatSolver assembly retains its MIT license.
 See CombatSolver.LICENSE and CombatSolver.NOTICE.md in the distribution.
-The Android full edition bundles SpireAdvisor and a separate local inference helper.
+The Android full edition runs SpireAdvisor in process using ONNX Runtime.
+ONNX adapter based on SpireAdvisorONNX 0.4.2, OnnxLib 0.1.1 by Snowline,
+and Microsoft ONNX Runtime. See advisor/onnx/licenses for acknowledgements.
 See advisor/LICENSE and advisor/NOTICE.txt for credits.
 Game and other mod assemblies retain their respective terms and licenses.
 

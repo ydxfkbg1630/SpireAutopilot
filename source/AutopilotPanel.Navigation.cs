@@ -64,7 +64,7 @@ public partial class AutopilotPanel
 #endif
         }
 #if SPIRE_AUTOPILOT_ANDROID && !SPIRE_AUTOPILOT_WORKSHOP
-        else if (SelectedNavigation != NavigationEngine.Api) navigationHint.Text += " 请先启动领航推理助手。";
+        else if (SelectedNavigation != NavigationEngine.Api) navigationHint.Text += " 角色模型会在游戏内自动加载。";
 #endif
         if (reflectAfterRun != null) reflectAfterRun.Disabled = localOnly && !manual;
     }

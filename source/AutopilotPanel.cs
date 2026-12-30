@@ -724,7 +724,7 @@ public partial class AutopilotPanel : CanvasLayer
         var hint = battleMethod.Selected switch
         {
             1 => "按回合调用模型，可能大幅增加 API 费用。",
-            2 when status != "SpireAdvisor 推理服务已连接" => string.IsNullOrEmpty(status) ? "在「领航推理助手」中点「启动推理」，再返回游戏。" : status,
+            2 => string.IsNullOrEmpty(status) ? "进入对局后自动加载本机模型" : status,
             _ => ""
         };
         if (battleStatus.Text != hint) battleStatus.Text = hint;
