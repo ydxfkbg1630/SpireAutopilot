@@ -1,4 +1,4 @@
-# 安卓 0.5.55 版的模型转换与打包
+# 安卓 0.5.56 版的模型转换与打包
 
 在仓库根目录运行。使用 Python 3.11 或更高版本，安装 PyTorch、NumPy、ONNX、ONNX Runtime 和 SpireAdvisor 服务端依赖。编译需要 .NET 9 和游戏数据目录。
 

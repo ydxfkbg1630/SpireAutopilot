@@ -34,6 +34,17 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 提交验证结果时，分别记录离线测试和游戏内观察。实机验证覆盖设置保存、局外决策、自动战斗、暂停恢复与整局经验更新等受改动影响的流程。
 
+顾问路线回归使用 [AdvisorRouteClient](../source/tests/AdvisorRouteClient/Run.ps1) 在隔离的 Windows 客户端运行发行 DLL。脚本从游戏安装目录读取领航和内置求解器，用独立存档启动固定战斗，逐步核对建议、实际出牌、目标与求解器的 `SearchesStarted` 计数。可用 `-PilotDll` 指向本次构建。加 `-External` 可复查同时启用工坊独立求解器和 RitsuLib 的情况。
+
+```powershell
+$gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot -External
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot -External -Deviate
+```
+
+该固定战斗要求首回合至少连续打出两张牌，按建议跨回合获胜时整场只搜索一次。`-Deviate` 在第二回合主动改打一张牌，要求只增加一次搜索，其后沿用新路线。每次运行的输出目录中均有逐步记录 `result.json`。
+
 ## 实现约定
 
 游戏状态读取和原生动作在 Godot 主线程执行，HTTP 请求异步执行。执行模型动作前校验当前局面与合法动作。会话、缓存与诊断采样保持资源上限。

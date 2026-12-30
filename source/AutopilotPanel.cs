@@ -28,6 +28,7 @@ public partial class AutopilotPanel : CanvasLayer
     private Label battleStatus = null!;
     private OptionButton combatAnimationSpeed = null!;
     private SpinBox solverPlayInterval = null!;
+    private SpinBox coopPlayInterval = null!, coopDecisionCooldown = null!;
 #if !SPIRE_AUTOPILOT_WORKSHOP
     private CheckBox dynamicHpTarget = null!, protectHalfHp = null!;
     private SpinBox normalDrop = null!, normalLoss = null!, eliteDrop = null!, eliteLoss = null!;
@@ -214,8 +215,14 @@ public partial class AutopilotPanel : CanvasLayer
         battleMethod.ItemSelected += _ => RefreshBattleStatus();
         SetBattleStatus("");
         combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
-        solverPlayInterval = Number(live, "出牌间隔（秒，0 沿用原速）", 0, 10, .05, config.SolverPlayIntervalSeconds);
-        solverPlayInterval.TooltipText = "单人全自动出牌时，每两步之间的停留时间。";
+        solverPlayInterval = Number(live, "单人出牌间隔（秒）", 0, 10, .05, config.SolverPlayIntervalSeconds);
+        solverPlayInterval.TooltipText = "单人全自动求解器每两步之间的停留时间。设为 0 沿用原速。";
+        coopPlayInterval = Number(live, "联机出牌间隔（秒）", 0, 10, .05, config.CoopPlayIntervalSeconds);
+        coopPlayInterval.Name = nameof(AutopilotConfig.CoopPlayIntervalSeconds);
+        coopPlayInterval.TooltipText = "联机全自动时，控制出牌和用药的节奏，默认 1 秒。设为 0 沿用原速。";
+        coopDecisionCooldown = Number(live, "联机等队友（秒）", 0, 10, .05, config.CoopDecisionCooldownSeconds);
+        coopDecisionCooldown.Name = nameof(AutopilotConfig.CoopDecisionCooldownSeconds);
+        coopDecisionCooldown.TooltipText = "联机全自动时，回合开始和每次行动后，先等队友再计算，默认 5 秒。队友都结束时立即计算。设为 0 关闭。";
         combatAnimationSpeed.TooltipText = "仅用于单人战斗。";
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -699,6 +706,8 @@ public partial class AutopilotPanel : CanvasLayer
         EliteWinRateDropPercent = eliteDrop.Value, EliteHpLossLimit = (int)eliteLoss.Value,
         ProtectHalfHp = protectHalfHp.ButtonPressed,
 #endif
+        CoopPlayIntervalSeconds = coopPlayInterval.Value,
+        CoopDecisionCooldownSeconds = coopDecisionCooldown.Value,
         BroadcastMode = broadcast.ButtonPressed,
         LightweightSolverDiagnostics = lightweightDiagnostics.ButtonPressed,
         AllowNativeUiFallback = fallback.ButtonPressed,

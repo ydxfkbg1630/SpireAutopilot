@@ -77,9 +77,11 @@ def prepare(args):
             meta["extra_dlls"] == ["SpireAutopilot.CombatSolver.dll"], "manifest")
     defaults = json.loads(payload[mod + "DefaultAutopilotConfig.json"])
     require(not defaults.get("ApiKey") and not defaults.get("ApiKeyProtected") and
-            defaults["BattleMethod"] == 0 and defaults["Navigation"] == 1, "defaults")
+            defaults["BattleMethod"] == 0 and defaults["Navigation"] == 1 and
+            defaults["CoopPlayIntervalSeconds"] == 1 and defaults["CoopDecisionCooldownSeconds"] == 5, "defaults")
     for key in (b"RunNative", b"SpireAutopilot.Advisor.zip", b"InstallMapProjection", b"AndroidCredential",
-                b"CoopTurnSearch", b"CoopPotionSupport", b"CaptureHex", version.encode()):
+                b"CoopTurnSearch", b"CoopPotionSupport", b"CaptureHex", b"TryContinueAdvice",
+                b"CoopCardOrder", b"CoopEndTurn", b"CoopCombatPacing", version.encode()):
         require(key in payload[mod + "SpireAutopilot.dll"], key)
     private = re.compile(rb"sk-[a-zA-Z0-9_-]{24,}|gh[pousr]_[a-zA-Z0-9]{32,}|[A-Za-z]:[\\/]+Users[\\/]+17868|BEGIN [A-Z ]*PRIVATE KEY")
     for name, data in payload.items():
