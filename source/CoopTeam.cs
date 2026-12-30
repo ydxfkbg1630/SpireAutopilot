@@ -120,7 +120,7 @@ internal static class CoopTeam
         var vars = card.DynamicVars.Clone(card);
         card.UpdateDynamicVarPreview(CardPreviewMode.Normal, target, vars);
         int Read(string key) => vars.TryGetValue(key, out var v) ? (int)Math.Clamp(v.PreviewValue, 0m, 10000m) : 0;
-        int repeat = Math.Clamp(Math.Max(Read("HitCount"), Read("Repeat")), 1, 100);
+        int repeat = CoopCardOrder.HitCount(frame, card, target, vars);
         int copies = Hook.ModifyCardPlayCount(frame.Battle, card, 1 + card.GetEnchantedReplayCount(), target, out _);
         hits = repeat * Math.Clamp(copies, 0, 100);
         // Targeted native previews already apply the first layer. Rebuild the
@@ -132,14 +132,14 @@ internal static class CoopTeam
                 damage.BaseValue, damage.Props, card, null, ModifyDamageHookType.All, CardPreviewMode.Normal, out _);
             return (int)Math.Clamp(perHit, 0, 10000) * hits;
         }
-        return Math.Max(Read("Damage"), Read("CalculatedDamage")) * hits;
+        return Math.Max(Read("OstyDamage"), Math.Max(Read("Damage"), Read("CalculatedDamage"))) * hits;
     }
 
     internal static int EndDamage(ApiCombatFrame frame, Creature target, decimal amount,
-        ValueProp props, MegaCrit.Sts2.Core.Models.CardModel? card = null)
+        ValueProp props, MegaCrit.Sts2.Core.Models.CardModel? card = null, Creature? dealer = null)
     {
         decimal damage = Hook.ModifyDamage(frame.Battle.RunState, frame.Battle, target,
-            card?.Owner.Creature, amount, props, card, null, ModifyDamageHookType.All, CardPreviewMode.None, out _);
+            dealer ?? card?.Owner.Creature, amount, props, card, null, ModifyDamageHookType.All, CardPreviewMode.None, out _);
         return (int)Math.Clamp(damage, 0, 100000);
     }
 
