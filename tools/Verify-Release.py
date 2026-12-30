@@ -1,4 +1,4 @@
-"""Verify desktop archives, Android ONNX packages and the Android migration notice."""
+"""Verify desktop and Android release packages and the Android migration notice."""
 import argparse
 from hashlib import file_digest
 import json
@@ -14,6 +14,9 @@ def release_files(version, assets, notes, folder):
     prefix = f"SpireAutopilot-{version}-"
     required = {f"{prefix}{edition}.zip" for edition in EDITIONS}
     local = {p.name for p in folder.glob(prefix + "*.zip")}
+    light = prefix + "Android-Light.zip"
+    if light in local or light in notes:
+        required.add(light)
     pattern = re.compile(re.escape(prefix) + r"Android-ONNX-Update-from-(\d+\.\d+\.\d+)\.zip")
     updates = {name for name in local if pattern.fullmatch(name)}
     for name in updates:

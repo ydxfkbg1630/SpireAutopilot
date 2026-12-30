@@ -44,9 +44,15 @@ Slay the Spire 2/
 
 ## Android
 
-**安卓后续只维护内置 ONNX 版。** 欢迎还在用「领航推理助手」APK 的玩家切换到 ONNX 版。六名角色的模型都在一个 ZIP 里，游戏会按当前角色自动加载，省去每次启动助手的步骤。
+**轻量版安装与升级**
 
-**首次安装，或从外置 APK 版、轻量版切换**
+[下载安卓轻量版（8.8 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-Light.zip)。退出游戏，在原启动配置的模组管理中直接导入 ZIP。若提示「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」，重启游戏。
+
+点大肥鱼打开设置，选「仅战斗辅助」即可用 CombatSolver 在本机算牌。想让领航自动走图、选牌和购物，请选「全程领航」并连接自己的模型 API。想用本地 SpireAdvisor，请选下方的 ONNX 完整版。
+
+**安卓完整版采用内置 ONNX。** 仍在用「领航推理助手」APK 的玩家可换用 ONNX 完整包。六名角色的模型随游戏自动加载，省去每次启动助手的步骤。
+
+**首次安装 ONNX 完整版，或从外置 APK 版、轻量版切换**
 
 1. 退出游戏，关闭「领航推理助手」。如果另外装了独立的 SpireAdvisor 或 SpireAdvisorONNX，请先停用独立顾问。
 2. 下载 [0.5.57 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
@@ -58,7 +64,7 @@ Slay the Spire 2/
 2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
 3. 确认模组列表显示 0.5.57，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
 
-**开始使用**
+**使用 ONNX 完整版**
 
 首次使用时，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。
 
@@ -182,7 +188,7 @@ Slay the Spire 2/
 
 联机求解器会分别计算每位队员受到的多段伤害，优先用手牌减伤或击杀。需要救场时，它可以把允许对队友使用的药水投给队友。遇到流沙时，每位角色的倒计时分开判断。
 
-Windows 完整版和轻量版已在本机双客户端联机验证，覆盖 9 种选牌药水、结束回合后接药和等待 API 回复时接药。Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
+Windows 两版和安卓轻量版 DLL 已在 Windows 双客户端联机验证，覆盖 9 种选牌药水、结束回合后接药和等待 API 回复时接药。Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 <a name="hextech"></a>
 
