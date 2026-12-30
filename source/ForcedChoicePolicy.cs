@@ -11,6 +11,25 @@ internal static class ForcedChoicePolicy
         bool Enhanced = false, bool Unplayable = false, bool Retain = false, int EndDamage = 0,
         bool Sly = false, uint Instance = 0, bool Reserved = false);
     internal readonly record struct Rating(int Score, string Reason);
+    internal enum PotionEffect { None, Free, Exhaust, Redraw }
+
+    // The same potion hook can also own follow-up prompts from other cards.
+    internal static PotionEffect PotionPrompt(string source, string key, string? prompt)
+    {
+        if (key.StartsWith("grid:", StringComparison.Ordinal) &&
+            source is "ATTACK_POTION" or "SKILL_POTION" or "POWER_POTION" or "COLORLESS_POTION")
+            return PotionEffect.Free;
+        if (prompt != source + ".selectionScreenPrompt") return PotionEffect.None;
+        if (key.StartsWith("pile:", StringComparison.Ordinal) && source == "LIQUID_MEMORIES") return PotionEffect.Free;
+        if (!key.StartsWith("hand:", StringComparison.Ordinal)) return PotionEffect.None;
+        return source switch
+        {
+            "TOUCH_OF_INSANITY" => PotionEffect.Free,
+            "ASHWATER" => PotionEffect.Exhaust,
+            "GAMBLERS_BREW" => PotionEffect.Redraw,
+            _ => PotionEffect.None
+        };
+    }
 
     internal static bool IsCurse(string id) => id is "DISINTEGRATION" or "MIND_ROT" or "SLOTH" or "WASTE_AWAY" or "AMNESIA";
     internal static bool LosesCard(string? prompt) =>
@@ -18,14 +37,15 @@ internal static class ForcedChoicePolicy
 
     // Instance comes from the game's combat card database. It survives drawing, reordering and
     // rebuilding the UI. A holder ID or an API ID allocated during enumeration encodes slot order.
-    internal static (int Index, Rating Rating) Best(IReadOnlyList<Card> cards, Situation state, string? prompt, bool curses)
-        => cards.Select((card, index) => (Index: index, Rating: Rate(card, state, prompt, curses)))
+    internal static (int Index, Rating Rating) Best(IReadOnlyList<Card> cards, Situation state, string? prompt, bool curses,
+        PotionEffect potion = PotionEffect.None)
+        => cards.Select((card, index) => (Index: index, Rating: Rate(card, state, prompt, curses, potion)))
             .OrderByDescending(r => r.Rating.Score)
             .ThenBy(r => cards[r.Index].Id, StringComparer.Ordinal)
             .ThenBy(r => cards[r.Index].Instance)
             .First();
 
-    internal static Rating Rate(Card card, Situation state, string? prompt, bool curses)
+    internal static Rating Rate(Card card, Situation state, string? prompt, bool curses, PotionEffect potion = PotionEffect.None)
     {
         if (curses) return CurseCost(card, state);
         bool exhaust = prompt == "TO_EXHAUST";
@@ -38,6 +58,11 @@ internal static class ForcedChoicePolicy
                 + (card.Damage >= state.EnemyHp && state.EnemyHp > 0 ? 50 : 0),
                 "这张牌能在弃置时自动打出，节省本回合资源。");
         bool affordable = card.Cost <= state.Energy && card.Stars <= state.Stars && !card.Unplayable;
+        // A potion permits zero picks. Being out of energy is not a reason to
+        // exhaust useful cards, or to cycle them while waiting for a teammate.
+        if (!junk && (potion == PotionEffect.Exhaust || potion == PotionEffect.Redraw &&
+            (card.Retain || state.Energy <= 0 && state.Stars <= 0)))
+            return new(0, "保留可用手牌，等待队友支援。");
         bool lethal = affordable && state.EnemyHp > 0 && card.Damage >= state.EnemyHp;
         int block = Math.Min(state.Incoming, card.Block);
         int utility = card.Type switch { "Power" => 14, "Attack" => 4, _ => 5 };
