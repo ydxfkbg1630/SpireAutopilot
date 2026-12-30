@@ -28,7 +28,9 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           gh release download "$TAG" --pattern '*-macOS*.zip'
-          ditto -x -k *-macOS.zip "Full Edition"
+          full="SpireAutopilot-${TAG#v}-macOS-Full.zip"
+          if [[ ! -f "$full" ]]; then full="SpireAutopilot-${TAG#v}-macOS.zip"; fi
+          ditto -x -k "$full" "Full Edition"
           ditto -x -k *-macOS-Light.zip "Light Edition"
       - name: Run the bundled CPU server with 24 combat and card selection frames
         run: python3 -B tools/macOS/smoke.py "Full Edition/SpireAutopilot/advisor"

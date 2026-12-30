@@ -110,19 +110,22 @@ dotnet build source/SpireAutopilot.csproj -c Release -p:SpireMacOS=true -o ./art
 dotnet build ../workshop/source/SpireAutopilot.csproj -c Release -p:SpireMacOS=true -p:SpireWorkshopBuild=true -o ./artifacts/mac-light
 $version = (Get-Content -Raw SpireAutopilot.json | ConvertFrom-Json).version
 $prefix = "./artifacts/release/SpireAutopilot-$version"
-py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows.zip" --cache ./downloads/mac
+py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows-Full.zip" --cache ./downloads/mac
 ```
+
+发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-ONNX-Full`。增量包使用 `Android-ONNX-Update-from-<起始版本>`。已发布的旧附件沿用原文件名，保留外部下载链接。
 
 将同版本的桌面版和 ONNX 安装包放到发行目录。`$notes` 指向本次更新说明，包含完整包和适用的增量包链接。下方命令将安卓迁移提示合入发布正文。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
 
 ```powershell
-$packages = (Get-ChildItem "$prefix-*.zip" -File | Where-Object { $_.Name -notmatch '-Android-' -or $_.Name -match '-Android-ONNX(-|\.zip$)' }).FullName
+$packages = (Get-ChildItem "$prefix-*.zip" -File).FullName
 $notice = (Get-Content -Raw -Encoding UTF8 ./docs/releases/ANDROID.md).Trim()
 $body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notes
 if (-not $body.Contains($notice)) { $body = "$notice`n`n$body" }
 $releaseNotes = "./artifacts/release/notes-$version.md"
 Set-Content -LiteralPath $releaseNotes -Value $body -Encoding UTF8
-gh release create "v$version" --draft --target (git rev-parse HEAD) --title "SpireAutopilot $version" --notes-file $releaseNotes
+$topic = ((Get-Content -Encoding UTF8 CHANGELOG.md | Select-String "^### " | Select-Object -First 1).Line -replace "^### ", "").Trim()
+gh release create "v$version" --draft --target (git rev-parse HEAD) --title "尖塔全程领航 v$version · $topic" --notes-file $releaseNotes
 gh release upload "v$version" @packages
 py -3 tools/Verify-Release.py ./artifacts/release --draft
 gh workflow run mac-release.yml -f "tag=v$version"
