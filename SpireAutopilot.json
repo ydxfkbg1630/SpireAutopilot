@@ -1,9 +1,9 @@
 {
   "id": "SpireAutopilot",
-  "name": "尖塔全程领航 · 安卓完整版（ONNX 测试版）",
+  "name": "尖塔全程领航 · 安卓完整版（内置 ONNX）",
   "author": "ydxfkbg1630",
   "description": "点大肥鱼打开设置。内置 CombatSolver，六角色 SpireAdvisor 在游戏内自动运行。支持单端联机和海克斯大乱斗。",
-  "version": "0.5.56",
+  "version": "0.5.57",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": false,

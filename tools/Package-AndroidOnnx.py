@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -41,6 +42,11 @@ def read_pinned(z, name, expected):
 
 def prepare(args):
     payload = {}
+    reuse = not args.library
+    if reuse:
+        require(digest(args.base) == "55858aa724d73c21e4160447603fd62fa1569a3f2f6961727b77d7dddc482a1f",
+                "expected 0.5.56 Android ONNX archive")
+    prefix = onnx if reuse else lib
     with ZipFile(args.base) as z:
         # The 0.5.55 full mod is also distributed alone as an upgrade archive.
         if mod + "SpireAutopilot.dll" not in z.namelist():
@@ -48,9 +54,12 @@ def prepare(args):
                 base_files(inner, payload)
         else:
             base_files(z, payload)
-    with ZipFile(args.library) as z:
+    payload[mod + "SpireAutopilot.CombatSolver.dll"] = args.solver.read_bytes()
+    require(hashlib.sha256(payload[mod + "SpireAutopilot.CombatSolver.dll"]).hexdigest()
+            == "62b91b5992622f985c3e6925d1586e015e296a3acfe1b3e54f3f6a9946bf8dde", "Hex Arena solver")
+    with ZipFile(args.library or args.base) as z:
         for name, sha in dependencies.items():
-            data = read_pinned(z, lib + name, sha)
+            data = read_pinned(z, prefix + name, sha)
             payload[onnx + name] = data
             if name.endswith(".dll"):
                 dest = build / "onnx" / name
@@ -61,9 +70,10 @@ def prepare(args):
         for name in ("Managed", "ONNX-Runtime", "Tensors"):
             for kind in ("LICENSE", "NOTICES"):
                 f = f"licenses/{name}-{kind}.txt"
-                payload[onnx + f] = z.read(lib + f)
-    with ZipFile(args.reference) as z:
-        payload[onnx + "licenses/SpireAdvisorONNX-LICENSE.txt"] = z.read("SpireAdvisorONNX/LICENSE.txt")
+                payload[onnx + f] = z.read(prefix + f)
+    ref = onnx + "licenses/SpireAdvisorONNX-LICENSE.txt"
+    with ZipFile(args.reference or args.base) as z:
+        payload[ref] = z.read(ref if reuse else "SpireAdvisorONNX/LICENSE.txt")
     for project, out in (("source/SpireAutopilot.csproj", "mod"), ("native/SpireAutopilot.Native.csproj", "onnx")):
         subprocess.run(["dotnet", "build", project, "-c", "Release", "-o", str(build / out),
                         "-p:GameData=" + str(args.game.resolve()), "-p:NuGetAudit=false",
@@ -81,7 +91,7 @@ def prepare(args):
             defaults["CoopPlayIntervalSeconds"] == 1 and defaults["CoopDecisionCooldownSeconds"] == 5, "defaults")
     for key in (b"RunNative", b"SpireAutopilot.Advisor.zip", b"InstallMapProjection", b"AndroidCredential",
                 b"CoopTurnSearch", b"CoopPotionSupport", b"CaptureHex", b"TryContinueAdvice",
-                b"CoopCardOrder", b"CoopEndTurn", b"CoopCombatPacing", version.encode()):
+                b"CoopCardOrder", b"CoopEndTurn", b"CoopCombatPacing", b"TickIncomingPotion", version.encode()):
         require(key in payload[mod + "SpireAutopilot.dll"], key)
     private = re.compile(rb"sk-[a-zA-Z0-9_-]{24,}|gh[pousr]_[a-zA-Z0-9]{32,}|[A-Za-z]:[\\/]+Users[\\/]+17868|BEGIN [A-Z ]*PRIVATE KEY")
     for name, data in payload.items():
@@ -91,16 +101,16 @@ def prepare(args):
 
 
 def base_files(z, payload):
-    require(json.loads(z.read(mod + "SpireAutopilot.json"))["version"] == "0.5.55", "base")
-    payload[mod + "SpireAutopilot.CombatSolver.dll"] = read_pinned(
-        z, mod + "SpireAutopilot.CombatSolver.dll", "e4672fe54f6643ac940187f70a6ebac308673bd1b7cc6199d4ad0c59217e173d")
+    previous = json.loads(z.read(mod + "SpireAutopilot.json"))["version"]
+    require(previous in ("0.5.55", "0.5.56"), "base")
     for name in ("CombatSolver.LICENSE", "CombatSolver.NOTICE.md", "advisor/LICENSE", "advisor/NOTICE.txt"):
         payload[mod + name] = z.read(mod + name)
     note = mod + "advisor/NOTICE.txt"
-    payload[note] = payload[note].replace(b"Android companion:", b"Android in-process ONNX:") + (
-        b"\nAndroid adapter adapted from SpireAdvisorONNX 0.4.2 (YuuLuo).\n"
-        b"Android ARM64 loader: OnnxLib 0.1.1 (Snowline), Microsoft ONNX Runtime 1.32.0.\n"
-        b"Original weights are listed above. See onnx/licenses and onnx/models for licenses and converted hashes.\n")
+    if previous == "0.5.55":
+        payload[note] = payload[note].replace(b"Android companion:", b"Android in-process ONNX:") + (
+            b"\nAndroid adapter adapted from SpireAdvisorONNX 0.4.2 (YuuLuo).\n"
+            b"Android ARM64 loader: OnnxLib 0.1.1 (Snowline), Microsoft ONNX Runtime 1.32.0.\n"
+            b"Original weights are listed above. See onnx/licenses and onnx/models for licenses and converted hashes.\n")
     # The previous Android release embeds the scanner and vocabulary as a complete ZIP resource.
     scanner = repo / "source/AndroidAdvisor.zip"
     if not scanner.exists():
@@ -124,6 +134,13 @@ def package(args):
     reports = {}
     for source in weights:
         role = source["file"].split("-")[0]
+        if not args.models:
+            name = onnx + "models/" + role + ".onnx"
+            with ZipFile(args.base) as base:
+                reports[role] = base.read(name + ".sha256").decode("ascii").strip()
+            payload[name] = None
+            payload[name + ".sha256"] = (reports[role] + "\n").encode("ascii")
+            continue
         f = args.models / (role + ".onnx")
         report = json.loads((args.models.parent / (role + ".json")).read_bytes())
         sha = digest(f)
@@ -135,20 +152,23 @@ def package(args):
         payload[onnx + "models/" + f.name + ".sha256"] = (sha + "\n").encode("ascii")
     require(len(reports) == 6, "six character models")
     args.output.mkdir(exist_ok=True, parents=True)
-    dest = args.output / f"SpireAutopilot-{version}-Android-ONNX-Preview.zip"
+    dest = args.output / f"SpireAutopilot-{version}-Android-ONNX-Full.zip"
     tmp = dest.with_suffix(".tmp")
     try:
-        with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=5) as z:
+        with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=2) as z:
             for name, data in payload.items():
-                if isinstance(data, Path):
+                if data is None:
+                    with ZipFile(args.base) as base, base.open(name) as src, z.open(name, "w") as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+                elif isinstance(data, Path):
                     z.write(data, name, compresslevel=2)
                 else:
-                    z.writestr(name, data)
+                    z.writestr(name, data, compresslevel=5)
         with ZipFile(tmp) as z:
             require(z.namelist() == list(payload), "archive layout")
             for name, data in payload.items():
                 with z.open(name) as stream:
-                    expected = reports[data.stem] if isinstance(data, Path) else hashlib.sha256(data).hexdigest()
+                    expected = reports[Path(name).stem] if name.endswith(".onnx") else hashlib.sha256(data).hexdigest()
                     require(hashlib.file_digest(stream, "sha256").hexdigest() == expected, name)
         tmp.replace(dest)
     finally:
@@ -162,6 +182,11 @@ def package(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("base", "library", "reference", "game", "models", "output"):
+    for option in ("base", "solver", "game", "output"):
         parser.add_argument("--" + option, type=Path, required=True)
-    package(parser.parse_args())
+    for option in ("library", "reference", "models"):
+        parser.add_argument("--" + option, type=Path)
+    args = parser.parse_args()
+    if bool(args.library) != bool(args.reference) or (args.library and not args.models):
+        parser.error("Supply --library, --reference and --models together when using the legacy 0.5.55 build.")
+    package(args)

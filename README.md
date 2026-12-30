@@ -1,7 +1,7 @@
 <div align="center">
-  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.56"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.57"><img src="docs/images/skyline.svg" alt="尖塔全程领航 · SpireAutopilot — 杀戮尖塔 2 自动领航与手动顾问" width="100%"></a>
   <p>
-  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.56"><img alt="发行版本 0.5.56" src="docs/images/release.svg"></a>
+  <a href="https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.57"><img alt="发行版本 0.5.57" src="docs/images/release.svg"></a>
   <a href="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml"><img alt="自动测试" src="https://github.com/ydxfkbg1630/SpireAutopilot/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="代码许可 Apache 2.0" src="docs/images/license.svg"></a>
   </p>
@@ -9,24 +9,26 @@
   <p><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748"><strong>Steam 订阅</strong></a> · <a href="docs/GUIDE.md"><strong>图文教程</strong></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://github.com/ydxfkbg1630/SpireAutopilot/issues">反馈</a></p>
 </div>
 
-**安卓后续只维护内置 ONNX 版。** 欢迎还在用「领航推理助手」APK 的玩家切换到 ONNX 版。六名角色的模型都在一个 ZIP 里，游戏会按当前角色自动加载，省去每次启动助手的步骤。
-
-- **首次安装、从外置 APK 版或轻量版换过来**　[下载 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)。退出游戏，关闭旧助手，在启动器里直接导入 ZIP 并覆盖旧版。
-- **已装 0.5.55 内置 ONNX 版**　[下载增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。保留旧版，导入时**取消勾选「完整更新」**，再点「使用新 MOD」。[查看安装步骤](docs/GUIDE.md#android)
-
-单人跟着顾问出牌、用药和选牌，可以跨回合接着原路线打。联机全自动默认每步间隔 1 秒，每次决策前等队友 5 秒。点大肥鱼 → 设置 → 直播，可分别调整。
-
-## 下载 v0.5.56
+## 下载 v0.5.57
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版自带 **CombatSolver**，本机算牌，接入自己的 API 后还能走图选牌。完整版另含 **SpireAdvisor**，默认由本机先选，API 补充理由。使用模型服务按提供商规则计费。[纯本地设置](docs/GUIDE.md#engines)
 
 | 安装教程 | 轻量版下载 | 完整版下载 |
 | :--- | :--- | :--- |
-| [**Windows**](docs/GUIDE.md#windows) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Workshop.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Windows.zip) |
-| [**Android · ARM64**](docs/GUIDE.md#android) | — | [内置 ONNX · 482 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip) |
-| [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS.zip) |
+| [**Windows**](docs/GUIDE.md#windows) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Windows-Light.zip) | [592 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Windows-Full.zip) |
+| [**Android · ARM64**](docs/GUIDE.md#android) | — | [内置 ONNX · 482 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Full.zip) |
+| [**macOS**](docs/GUIDE.md#macos) | [8.8 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-macOS-Light.zip) | [748 MB](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-macOS-Full.zip) |
 
-> 安卓 ONNX 版处于预览阶段，ARM64 真机游戏体验待验证。
+**安卓后续只维护内置 ONNX 版。** 欢迎还在用「领航推理助手」APK 的玩家切换到 ONNX 版。六名角色的模型都在一个 ZIP 里，游戏会按当前角色自动加载，省去每次启动助手的步骤。
+
+- **首次安装、从外置 APK 版或轻量版换过来**　[下载 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Full.zip)。退出游戏，关闭旧助手，在启动器里直接导入 ZIP 并覆盖旧版。
+- **已装 0.5.56 内置 ONNX 版**　[下载增量包（9.60 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Update-from-0.5.56.zip)。保留旧版，导入时**取消勾选「完整更新」**，再点「使用新 MOD」。[查看安装步骤](docs/GUIDE.md#android)
+
+**联机接药**　队友给你用攻击药水时，全自动会选好牌再继续出牌。已经点了结束回合、正在等模型回复，也能先处理药水。手动顾问会标出建议，由你确认。
+
+**联机节奏**　在 F8 → 直播调节「联机出牌间隔」和「联机等队友」，默认分别为 1 秒和 5 秒，均可设为 0–10 秒。队友打出「星灭」后，领航会先看还需多少格挡，再决定把费用留给防御还是进攻。
+
+> **本版验证范围**　Windows 完整版和轻量版已在本机双客户端联机验证，覆盖 9 种选牌药水、结束回合后接药和等待 API 回复时接药。Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 ## 跟着顾问打一场
 
@@ -99,20 +101,16 @@
 
 | 平台 | 轻量版源码 | 完整版源码 |
 | --- | --- | --- |
-| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.56) | [v0.5.56](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.56) |
-| Android | — | [内置 ONNX](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/native-onnx-0.5.56) |
-| macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.56) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.56) |
+| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.57) | [v0.5.57](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.57) |
+| Android | — | [内置 ONNX](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/native-onnx-0.5.57) |
+| macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.57) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.57) |
 
-[模型转换与打包](tools/onnx/README.md)
-
-三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.56/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
+三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.57/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
 
 复建内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，按顺序应用补丁，再按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
 
 ```sh
-# v0.5.56 发行版使用第一条
 git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.55.patch
-# main 在此基础上修复海克斯模拟的内存累积与选牌刷屏
 git apply ../SpireAutopilot/tools/patches/CombatSolver-hex-arena.patch
 ```
 
