@@ -125,6 +125,18 @@ public sealed class AutopilotConfig
         get => solverPlayIntervalSeconds;
         set => solverPlayIntervalSeconds = double.IsFinite(value) ? Math.Clamp(value, 0, 10) : 0;
     }
+    private const double DefaultCoopPlayInterval = 1, DefaultCoopDecisionCooldown = 5;
+    private double coopPlayIntervalSeconds = DefaultCoopPlayInterval, coopDecisionCooldownSeconds = DefaultCoopDecisionCooldown;
+    public double CoopPlayIntervalSeconds
+    {
+        get => coopPlayIntervalSeconds;
+        set => coopPlayIntervalSeconds = double.IsFinite(value) ? Math.Clamp(value, 0, 10) : DefaultCoopPlayInterval;
+    }
+    public double CoopDecisionCooldownSeconds
+    {
+        get => coopDecisionCooldownSeconds;
+        set => coopDecisionCooldownSeconds = double.IsFinite(value) ? Math.Clamp(value, 0, 10) : DefaultCoopDecisionCooldown;
+    }
     public double CardChoicePreviewSeconds { get; set; } = 3;
     public bool AutoCombat { get; set; } = true;
     private int combatAnimationSpeed = 2;

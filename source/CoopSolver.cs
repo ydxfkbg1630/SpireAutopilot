@@ -136,10 +136,12 @@ internal sealed class CoopSolver
     private int? rootStamp;
     private int? faultStamp;
     private long nodes;
+    private double routeSeconds;
     private int total;
     private bool winsNow;
     private ApiCombatOption? teamOverride;
     private CoopTurnSearch.Plan? tactics;
+    private (int Depth, CoopTurnSearch.Outcome Outcome)? rescue;
     private bool evaluatingTeam;
     private bool checkingRoute;
     private int interruptions;
@@ -159,6 +161,7 @@ internal sealed class CoopSolver
         evaluatingTeam = false;
         checkingRoute = false;
         tactics = null;
+        rescue = null;
         // Keep only the drain task. A pause or disconnect may never poll again.
         if (job is { } previous && source is { } stop)
         {
@@ -178,11 +181,21 @@ internal sealed class CoopSolver
         rootStamp = faultStamp = null;
     }
 
-    internal void Submitted(ApiCombatOption option)
+    internal void Submitted(ApiCombatOption option, bool advisor = false)
     {
+        // A team rescue can supersede the entire single-seat route. Carry its
+        // objective only, never a blind sequence of stale cards or recipients.
+        var completed = advisor && hexRoute == null && ReferenceEquals(option, teamOverride) &&
+            tactics is { Saves: true, Depth: > 1, Best.Deaths: 0 } step && step.First == option.Legal.Id
+            ? step : null;
         tactics = null;
         interruptions = 0;
-        if (ReferenceEquals(option, teamOverride) || hexRoute == null && CoopSupport.IsSupport(option)) { Reset(); return; }
+        if (ReferenceEquals(option, teamOverride) || hexRoute == null && CoopSupport.IsSupport(option))
+        {
+            Reset();
+            if (completed != null) rescue = (completed.Depth, completed.Best);
+            return;
+        }
         route?.Submitted(option);
         hexRoute?.Submitted(option);
         rootStamp = faultStamp = null;
@@ -230,7 +243,7 @@ internal sealed class CoopSolver
             if (choice != null) { view = Playing(choice); return choice; }
             Reset();
             view = new("deployment", "联机选牌");
-            return CoopCombatPolicy.Pick(frame, plays);
+            return CoopEndTurn.PickDiscard(frame) ?? CoopCombatPolicy.Pick(frame, plays);
         }
 
         if (hexRoute?.SubmittedMove == true) hexRoute = null;
@@ -282,6 +295,15 @@ internal sealed class CoopSolver
                 {
                     var (plan, take, hold) = ((CoopTurnSearch.Plan, bool, bool))result;
                     tactics = plan;
+                    // Recheck the live team every step. An unchanged rescue with
+                    // fewer steps left needs no second single-seat simulation.
+                    if (rescue is { } priorRescue && plan.Saves && plan.Depth < priorRescue.Depth &&
+                        plan.Best.Deaths == 0 && plan.Best.Loss <= priorRescue.Outcome.Loss &&
+                        plan.Best.AllyLoss <= priorRescue.Outcome.AllyLoss && plan.Best.Price <= priorRescue.Outcome.Price &&
+                        plan.Best.Critical <= priorRescue.Outcome.Critical && plan.Best.Kills >= priorRescue.Outcome.Kills &&
+                        plan.HazardEnd == null && !plan.HasExplosions)
+                        take = true;
+                    rescue = null;
                     if (hold && frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn") is { } done)
                     {
                         if (wasChecking && route?.Resolve(frame) is { Legal.Kind: "end_turn" } end)
@@ -309,15 +331,24 @@ internal sealed class CoopSolver
                 }
                 if (hexRoute != null)
                 {
+                    if (result is HexAssessment assessed)
+                    {
+                        tactics = assessed.Team;
+                        result = assessed.Native;
+                    }
                     hexRoute.Read(result, out int evaluated, out winsNow);
                     nodes = evaluated;
                     total = 1;
                     var next = hexRoute.Resolve(frame) ?? throw new InvalidOperationException("海克斯动作与本机合法动作不符");
+                    if (tactics is { } team && CoopTactics.Prefer(team, next, winsNow)
+                        && TacticalMove(frame) is { } better)
+                        return PlayTactic(frame, better, team, out view);
                     var selected = SelectMove(frame, next, out view);
                     GD.Print($"[SpireAutopilot] COOP_HEX_SOLVE turn={frame.Turn} nodes={nodes} ms={clock.ElapsedMilliseconds} action={selected.Legal.Id} planned={next.Legal.Id} target={selected.Hint?.Target?.CombatId}");
                     return selected;
                 }
                 route = CoopSolverMoves.Read(result);
+                routeSeconds = clock.Elapsed.TotalSeconds;
                 total = route.Count;
                 nodes = Convert.ToInt64(result.GetType().GetProperty("TotalExpandedNodes")!.GetValue(result));
                 var endTurn = result.GetType().GetProperty("CombatEndedTurn")?.GetValue(result) as int?;
@@ -337,7 +368,8 @@ internal sealed class CoopSolver
                 // A skill can raise the next attack against both players, and another
                 // play can add Wither even if the hand and energy still match the route.
                 bool reassess = rootStamp == null && frame.Options.Count > 1 &&
-                    (move.Legal.Kind == "end_turn" || !winsNow && (move.Legal.Kind == "use_potion" ||
+                    (move.Legal.Kind == "end_turn" || !winsNow && (move.Legal.Kind == "use_potion" || CoopEndTurn.Pending(frame) ||
+                     CoopCardOrder.Relevant(frame) ||
                      move.Hint?.Card is { } card && frame.Battle.Enemies.Any(enemy => enemy.IsAlive &&
                          (enemy.HasPower<WitheringPresencePower>() ||
                           card.Type == CardType.Skill && enemy.HasPower<EnragePower>()))));
@@ -375,16 +407,20 @@ internal sealed class CoopSolver
         }
     }
 
-    private bool StartTeamSearch(ApiCombatFrame frame)
+    private CoopTactics? CaptureTeam(ApiCombatFrame frame)
     {
-        CoopTactics? study;
-        try { study = CoopTactics.Capture(frame); }
+        try { return CoopTactics.Capture(frame); }
         catch (Exception ex)
         {
             if (!loggedProjectionError) GD.PrintErr("[SpireAutopilot] COOP_PROJECTION " + ex.GetBaseException());
             loggedProjectionError = true;
-            return false;
+            return null;
         }
+    }
+
+    private bool StartTeamSearch(ApiCombatFrame frame)
+    {
+        var study = CaptureTeam(frame);
         if (study == null || study.Board.Moves.Length == 0) return false;
         source = new();
         var token = source.Token;
@@ -400,8 +436,11 @@ internal sealed class CoopSolver
         return true;
     }
 
+    private sealed record HexAssessment(object Native, CoopTurnSearch.Plan Team);
+
     private void StartSearch(ApiCombatFrame frame, bool hex)
     {
+        rescue = null;
         source = new();
         var token = source.Token;
         hexRoute = hex ? new CoopHexRoute(frame) : null;
@@ -410,7 +449,12 @@ internal sealed class CoopSolver
         int budget = !SolverPresentation.MaxSpeed ? 2200 :
             interruptions >= 2 ? 180 : active ? 520 : 1100;
         var solve = hexRoute?.Prepare(token) ?? (bridge ??= new Bridge()).Prepare(frame.Battle, token, budget);
-        job = Task.Run(solve, token);
+        // The Hex arena models rune-specific effects but stops before a
+        // multiplayer end step. Compare both projections of the same snapshot.
+        if (hex && (CoopEndTurn.Pending(frame) || CoopCardOrder.Relevant(frame))
+            && CaptureTeam(frame) is { Board.Moves.Length: > 0 } study)
+            job = Task.Run<object>(() => new HexAssessment(solve(), CoopTurnSearch.Search(study.Board, token)), token);
+        else job = Task.Run(solve, token);
     }
 
     private ApiCombatOption? TacticalMove(ApiCombatFrame frame) =>
@@ -421,6 +465,8 @@ internal sealed class CoopSolver
         out SolverProgressView view)
     {
         route = null;
+        // Keep an active arena stamp until dispatch, including any rune
+        // change during the configured presentation delay.
         teamOverride = move;
         nodes = plan.Nodes;
         total = plan.Depth;
@@ -433,6 +479,12 @@ internal sealed class CoopSolver
     private ApiCombatOption SelectMove(ApiCombatFrame frame, ApiCombatOption move, out SolverProgressView view)
     {
         teamOverride = null;
+        if (!winsNow && hexRoute == null && tactics is { } team && CoopCardOrder.EmptyAttackOnly(frame, team, move)
+            && frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn") is { } end)
+        {
+            route = null;
+            teamOverride = move = end;
+        }
         if ((!winsNow || move.Legal.Kind == "end_turn" ||
              move.Legal.Kind == "use_potion" && !CoopPotionSupport.Allowed(frame, move)) &&
             CoopTeam.Select(frame, move, false) is { } support
@@ -447,10 +499,12 @@ internal sealed class CoopSolver
     }
 
     private SolverProgressView Searching(bool hex) =>
+        checkingRoute || rescue != null ? new("waiting", "核对队伍状态") :
         new("search", hex ? "海克斯 · 联机求解" : "CombatSolver · 联机求解", clock.Elapsed.TotalSeconds);
 
     private SolverProgressView Playing(ApiCombatOption option) =>
-        new("deployment", hexRoute != null ? "海克斯 · 联机路线" : "CombatSolver · 联机路线", clock.Elapsed.TotalSeconds, nodes,
+        new("deployment", hexRoute != null ? "海克斯 · 联机路线" : "CombatSolver · 联机路线",
+            route != null ? routeSeconds : clock.Elapsed.TotalSeconds, nodes,
             CompletedActions: hexRoute != null ? 0 : Math.Max(0, total - (route?.Count ?? 0)), TotalActions: total,
             CurrentAction: option.Legal.Label);
 
