@@ -93,3 +93,14 @@ gh release create "v$version" "$prefix-Windows.zip" "$prefix-Workshop.zip" --ver
 ## 请求上下文
 
 F8 → 高级 → 查看本次模型上下文，显示当前完整快照、卡牌字典、合法动作及实际序列化请求体。文件随每次模型请求覆盖，授权头与密钥独立处理。游戏运行期间的下一次请求生成该文件；HTTP补丁沿完整会话重建当前状态。
+
+顾问路线回归使用 [AdvisorRouteClient](../source/tests/AdvisorRouteClient/Run.ps1) 在隔离的 Windows 客户端运行发行 DLL。脚本从游戏安装目录读取领航和内置求解器，用独立存档启动固定战斗，逐步核对建议、实际出牌、目标与求解器的 `SearchesStarted` 计数。可用 `-PilotDll` 指向本次构建。加 `-External` 可复查同时启用工坊独立求解器和 RitsuLib 的情况。
+
+```powershell
+$gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot -External
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot -External -Deviate
+```
+
+该固定战斗要求首回合至少连续打出两张牌，按建议跨回合获胜时整场只搜索一次。`-Deviate` 在第二回合主动改打一张牌，要求只增加一次搜索，其后沿用新路线。每次运行的输出目录中均有逐步记录 `result.json`。

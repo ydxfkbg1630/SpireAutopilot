@@ -93,7 +93,8 @@ internal sealed class CoopTactics
             .Select(p => Math.Max(0, p.Amount - p.DisplayAmount)).DefaultIfEmpty(int.MaxValue).Min();
         int skillPlays = 0;
         Dictionary<string, int>? counts = null;
-        if (hazards || cardLimit != int.MaxValue)
+        bool sequencing = CoopCardOrder.Relevant(frame);
+        if (hazards || cardLimit != int.MaxValue || sequencing)
         {
             counts = new(StringComparer.Ordinal);
             var skills = new Dictionary<CardModel, int>(ReferenceEqualityComparer.Instance);
@@ -139,27 +140,8 @@ internal sealed class CoopTactics
                 body.GetPowerAmount<RegenPower>(), pit?.Amount ?? 0, pit == null ? -1 : Array.IndexOf(foes, pit.Owner),
                 team[s].Osty?.CurrentHp ?? 0);
             var attacks = new List<Hit>();
-            var hand = team[s].PlayerCombatState!.Hand.Cards;
-            foreach (var card in hand)
-            {
-                if (!card.HasTurnEndInHandEffect) continue;
-                switch (card.Id.Entry)
-                {
-                    case "DECAY": case "BURN": case "WITHER":
-                        var damage = card.DynamicVars.Damage;
-                        attacks.Add(new(card.Type == CardType.Status && card.IsTransformable ? Hit.Status : Hit.TurnEnd,
-                            CoopTeam.EndDamage(frame, body, damage.BaseValue, damage.Props, card), 1,
-                            Burn: s == 0 && card.Id.Entry == "BURN"));
-                        break;
-                    case "BECKON":
-                        if (s == 0) resources.Add(card, resources.Count);
-                        attacks.Add(new(Hit.Beckon, card.DynamicVars.HpLoss.IntValue, 1, s == 0 ? resources[card] : -1));
-                        break;
-                    case "REGRET":
-                        attacks.Add(new(Hit.Regret, hand.Count, 1));
-                        break;
-                }
-            }
+            seats[s] = CoopEndTurn.WithPassiveBlock(frame, team[s], seats[s]);
+            CoopEndTurn.Hand(frame, team[s], attacks, s == 0 ? resources : null);
             if (s == 0 && withering)
             {
                 foreach (var foe in foes)
@@ -171,8 +153,7 @@ internal sealed class CoopTactics
                     attacks.Add(new(Hit.NextWither, amount, 1, Math.Max(1, presence.DisplayAmount)));
                 }
             }
-            if (body.Powers.OfType<InsatiableDominionPower>().FirstOrDefault() is { } hunger)
-                attacks.Add(new(Hit.TurnEnd, CoopTeam.EndDamage(frame, body, hunger.DisplayAmount, ValueProp.Unpowered), 1));
+            CoopEndTurn.Powers(frame, body, foes, attacks);
             for (int i = 0; i < foes.Length; i++)
             {
                 if (foes[i].Monster?.NextMove is not { } next) continue;
@@ -225,9 +206,9 @@ internal sealed class CoopTactics
                     or "BEAM_CELL" or "THUNDERCLAP" or "SUCKER_PUNCH" or "TWIN_STRIKE"
                     or "IRON_WAVE" or "DASH" or "SLICE" or "BACKSTAB" or "DAGGER_SPRAY" or "DEFLECT";
                 simple &= basic && card.Enchantment == null;
-                if (card.EnergyCost.CostsX || resource >= 64) continue;
+                if (card.EnergyCost.CostsX && !CoopCardOrder.EnergyX(name) || resource >= 64) continue;
                 if (card.Affliction is Bound) bound |= 1UL << resource;
-                if (name == "BECKON")
+                if (name is "BECKON" or "TOXIC")
                 {
                     moves.Add(new(id, resource, cost, stars));
                     continue;
@@ -286,10 +267,17 @@ internal sealed class CoopTactics
                             p.PlayerCombatState!.Hand.Cards.Any(c => c.EnergyCost.GetAmountToSpend() > p.PlayerCombatState.Energy)) * 5));
                     continue;
                 }
-                if (card.Type == CardType.Attack && (enemy >= 0 || card.TargetType == TargetType.AllEnemies))
+                if (sequencing && CoopCardOrder.Setup(card, new(id, resource, cost, stars), target, enemy, debuffable) is { } setup)
                 {
+                    moves.Add(setup);
+                    continue;
+                }
+                if (card.Type == CardType.Attack && (enemy >= 0 || card.TargetType == TargetType.AllEnemies ||
+                    card.TargetType == TargetType.RandomEnemy && foes.Length == 1 && name is "VOLLEY" or "STARDUST"))
+                {
+                    if (card.Tags.Contains(CardTag.OstyAttack) && !me.IsOstyAlive) continue;
                     var damage = new int[foes.Length];
-                    int mask = 0, hitCount = 1;
+                    int mask = 0, hitCount = 0;
                     for (int i = 0; i < foes.Length; i++)
                     {
                         if (!foes[i].IsHittable || enemy >= 0 && enemy != i) continue;
@@ -303,8 +291,8 @@ internal sealed class CoopTactics
                     bool stable = basic || name is "DINGY_DAGGER" or "STOMP" || name == "ECHOING_SLASH" && foes.Length == 1;
                     moves.Add(new(id, resource, cost, stars, Damage: damage, IsAttack: true, HpCost: amount, Stomp: name == "STOMP",
                         Block: shield, Hits: hitCount,
-                        Weaken: name is "NEUTRALIZE" or "CLOTHESLINE" or "SUCKER_PUNCH" ? mask & debuffable : 0,
-                        Expose: name is "BASH" or "BEAM_CELL" or "THUNDERCLAP" ? mask & debuffable : 0,
+                        Weaken: name is "NEUTRALIZE" or "CLOTHESLINE" or "SUCKER_PUNCH" or "UPPERCUT" ? mask & debuffable : 0,
+                        Expose: name is "BASH" or "BEAM_CELL" or "THUNDERCLAP" or "UPPERCUT" or "HIGH_FIVE" ? mask & debuffable : 0,
                         Terminal: !stable || card.Enchantment != null));
                 }
                 else if (card.GainsBlock && card.DynamicVars.TryGetValue("Block", out _) && !CoopSupport.ReserveForTeam(card))
@@ -312,10 +300,11 @@ internal sealed class CoopTactics
                     int block = CoopSupport.Shield(card, me.Creature);
                     int weakMask = name == "LEG_SWEEP" && enemy >= 0 ? (1 << enemy) & debuffable : 0;
                     if (block > 0) moves.Add(new(id, resource, cost, stars, Block: block, Weaken: weakMask,
+                        Compact: name == "COMPACT",
                         Support: name == "DODGE_AND_ROLL" && longFight ? block * 2 : 0,
                         // Survivor ends this search branch. Only credit one Burn when
                         // the live discard policy has no higher-priority Sly card.
-                        DiscardBurn: name == "SURVIVOR" && hits[0].Any(h => h.Burn) &&
+                        DiscardBurn: name == "SURVIVOR" && hits[0].Any(h => h.DiscardRank > 0) &&
                             !me.PlayerCombatState!.Hand.Cards.Any(c => c != card && c.IsSlyThisTurn),
                         Terminal: !basic && name is not ("DODGE_AND_ROLL" or "LEG_SWEEP")));
                 }
@@ -384,7 +373,7 @@ internal sealed class CoopTactics
         }
         // Future moves participate only after an energy gain. They never enter
         // the live action list, even if the gain is interrupted by a teammate.
-        if (moves.Any(m => m.GainEnergy > 0) || pcs.Hand.Cards.Any(c => c.Id.Entry == "STOMP"))
+        if (moves.Any(m => m.GainEnergy > 0) || pcs.Hand.Cards.Any(c => CoopCardOrder.Discount(c.Id.Entry)))
         {
             foreach (var card in pcs.Hand.Cards)
             {
@@ -398,27 +387,35 @@ internal sealed class CoopTactics
                 resources.Add(card, resource);
                 var name = card.Id.Entry;
                 if (card.Affliction is Bound) bound |= 1UL << resource;
-                if (name == "STOMP" && card.IsValidTarget(null))
+                if (name is "STOMP" or "BANSHEES_CRY" && card.IsValidTarget(null))
                 {
                     int[] damage = foes.Select(e => e.IsHittable
                         ? Math.Clamp(CoopTeam.DamageBeforeSlippery(frame, card, e, out _), 0, 99999) : 0).ToArray();
-                    moves.Add(new($"future:{resource}", resource, cost, stars, Damage: damage, IsAttack: true,
-                        FollowUpOnly: true, Stomp: true));
+                    moves.Add(CoopCardOrder.Describe(frame,
+                        new($"future:{resource}", resource, cost, stars, Damage: damage, IsAttack: true,
+                            FollowUpOnly: true, Stomp: name == "STOMP"), card, null, foes, debuffable, 1));
                 }
                 else if (name == "FRANTIC_ESCAPE" && seats[0].Sandpit > 0)
                     moves.Add(new($"future:{resource}", resource, cost, stars, FollowUpOnly: true, Escape: true));
+                else if (name == "CHO_LIMBS" && card.IsValidTarget(null))
+                    moves.Add(CoopCardOrder.Describe(frame,
+                        new($"future:{resource}", resource, cost, stars, Block: CoopSupport.Shield(card, me.Creature),
+                            FollowUpOnly: true), card, null, foes, debuffable, 1));
                 else if (name.StartsWith("DEFEND_", StringComparison.Ordinal) && card.IsValidTarget(null))
                     moves.Add(new($"future:{resource}", resource, cost, stars,
                         Block: CoopSupport.Shield(card, me.Creature), FollowUpOnly: true));
-                else if (name.StartsWith("STRIKE_", StringComparison.Ordinal) || name == "BASH")
+                else if (name.StartsWith("STRIKE_", StringComparison.Ordinal) || name is "BASH" or "PINPOINT" or "CODA"
+                    || name == "FLATTEN" && me.IsOstyAlive)
                 {
                     for (int i = 0; i < foes.Length; i++)
                     {
                         if (!foes[i].IsHittable || !card.IsValidTarget(foes[i])) continue;
                         var damage = new int[foes.Length];
                         damage[i] = Math.Clamp(CoopTeam.DamageBeforeSlippery(frame, card, foes[i], out int hitCount), 0, 99999);
-                        moves.Add(new($"future:{resource}:{i}", resource, cost, stars, Damage: damage, IsAttack: true, Hits: hitCount,
-                            Expose: name == "BASH" ? (1 << i) & debuffable : 0, FollowUpOnly: true));
+                        moves.Add(CoopCardOrder.Describe(frame,
+                            new($"future:{resource}:{i}", resource, cost, stars, Damage: damage, IsAttack: true, Hits: hitCount,
+                                Expose: name == "BASH" ? (1 << i) & debuffable : 0, FollowUpOnly: true),
+                            card, foes[i], foes, debuffable, 1));
                     }
                 }
             }
@@ -443,13 +440,16 @@ internal sealed class CoopTactics
                 if (move.Price > 0) continue;
                 if (move.FollowUpOnly)
                 {
-                    if (enraged && move.Block > 0) moves[i] = move with { Skill = true };
+                    if (move.Block > 0) moves[i] = move with { Skill = true };
                     continue;
                 }
                 var option = frame.Options.FirstOrDefault(o => o.Legal.Id == move.Id);
                 if (option?.Hint?.Card is not { } card) continue;
                 moves[i] = move with { Plays = counts.GetValueOrDefault(move.Id, 1),
                     Skill = card.Type == CardType.Skill, Compact = card.Id.Entry == "COMPACT" };
+                if (sequencing && !move.HazardOnly)
+                    moves[i] = CoopCardOrder.Describe(frame, moves[i], card, option.Hint.Target, foes, debuffable,
+                        moves[i].Plays, card.Id.Entry == "MIMIC" ? Array.FindIndex(team, p => p.Creature == option.Hint.Target) : 0);
             }
         }
         bool onlyBlockPotions = simple && moves.Count == frame.Options.Count - 1 &&
@@ -477,7 +477,13 @@ internal sealed class CoopTactics
         return new(new(seats, hits, foes.Select(e => e.CurrentHp + e.Block).ToArray(), pcs.Energy, pcs.Stars,
             moves.ToArray(), protect, weak, vulnerable, foes.Select(e => e.Block).ToArray(), strike,
             bombs, slick, cardLimit, bound, stun,
-            hazards ? frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn")?.Legal.Id : null),
+            hazards ? frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn")?.Legal.Id : null,
+            Reinforcements: foes.Any(CoopEndTurn.NextPhase), Sequence: sequencing,
+            DrawLeft: me.Creature.HasPower<NoDrawPower>() ? 0 : pcs.DrawPile.Cards.Count,
+            OrbSpace: Math.Max(0, pcs.OrbQueue.Capacity - pcs.OrbQueue.Orbs.Count),
+            Poisoned: foes.Select((e,i) => e.HasPower<PoisonPower>() ? 1 << i : 0).Sum(),
+            Doomed: foes.Select((e,i) => e.HasPower<DoomPower>() ? 1 << i : 0).Sum(),
+            BasePoison: sequencing ? foes.Select(e => e.GetPowerAmount<PoisonPower>()).ToArray() : null),
             simple, support, onlyBlockPotions);
     }
 
