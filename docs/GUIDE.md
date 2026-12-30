@@ -44,30 +44,27 @@ Slay the Spire 2/
 
 ## Android
 
-**从 0.5.55 内置 ONNX 版升级至 0.5.56**
+**安卓后续只维护内置 ONNX 版。** 欢迎还在用「领航推理助手」APK 的玩家切换到 ONNX 版。六名角色的模型都在一个 ZIP 里，游戏会按当前角色自动加载，省去每次启动助手的步骤。
 
-1. 退出游戏，在启动器里确认原模组名称含「ONNX 测试版」。保留它，下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
-2. 在同一启动配置的模组管理里直接导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
-3. 确认模组列表显示 0.5.56，启用后重启游戏。
+**首次安装，或从外置 APK 版、轻量版切换**
 
-如果启动器缺少「完整更新」开关，或已按完整更新导入补丁，请直接导入 [ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip) 补齐所有文件。
+1. 退出游戏，关闭「领航推理助手」。如果另外装了独立的 SpireAdvisor 或 SpireAdvisorONNX，请先停用独立顾问。
+2. 下载 [0.5.56 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
+3. 如果出现「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」。只启用名称含「ONNX 测试版」的这一份领航，重启游戏。之后直接开游戏即可，旧助手可以一直关闭。
 
-**从 0.5.55 外部助手版升级**　退出游戏，保留已装的推理助手。下载[外部助手版更新包（9.59 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.56 后重启游戏。
+**已装 0.5.55 内置 ONNX 版**
 
-**[ONNX 预览版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)**　使用 ARM64 启动器，先停用旧版领航，再直接导入这个 ZIP。推理在游戏进程内运行，和常规完整版任选其一。
+1. 退出游戏，确认模组名称含「ONNX 测试版」，保留旧版。下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
+2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
+3. 确认模组列表显示 0.5.56，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
 
-**首次安装或更换版本**　使用支持 DLL 模组的安卓启动器。更换版本时先停用旧版领航。
+**开始使用**
 
-- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
-- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.56-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
+首次使用时，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。
 
-**外部助手版使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
+已有配置的玩家可以点大肥鱼，进入「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」选择 CombatSolver 或 SpireAdvisor，最后点「保存设置」。如需 AI 对话、模型补充理由或局后总结，在「模型」页配置自己的 API。
 
-1. 首次使用时安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。0.5.56 沿用 0.5.54 的助手和角色权重，已安装的玩家可直接进入下一步。
-2. 打开「领航推理助手」，点「启动推理」，看到「推理已就绪」后进入游戏，保持助手在后台运行。
-3. 轻点大肥鱼打开「设置」，分别在「策略」和「直播」页选好局外决策与战斗方式，点「保存设置」。系统回收了助手时，重新启动推理，回到游戏即可自动重连。
-
-拖动大肥鱼可以挪位置。隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。结束游戏后可从通知栏停止推理。
+拖动大肥鱼可以挪位置，隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。
 
 ## macOS
 
@@ -81,7 +78,7 @@ Slay the Spire 2/
 
 ## 第一次进游戏
 
-新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，按提示连接模型。之后随时可以从 **F8 → 新手教程** 重选。
+新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，安卓 ONNX 版可直接勾选内置 SpireAdvisor，使用外部模型时按提示连接。之后随时可以从 **F8 → 新手教程** 重选。
 
 | 想做的事 | 操作 |
 | --- | --- |
@@ -123,7 +120,7 @@ Slay the Spire 2/
 | 战斗方式 | 适合的玩法 |
 | --- | --- |
 | CombatSolver | 本机搜索出牌与用药路线，想跟着整场方案学打牌时选它 |
-| SpireAdvisor · 完整版 | 用六名原版角色的本地权重做战斗决策。安卓需先启动推理助手 |
+| SpireAdvisor · 完整版 | 用六名原版角色的本地权重做战斗决策。安卓 ONNX 版会在游戏内自动加载 |
 | 我的 API 模型 | 模型读取手牌、各牌堆、药水、遗物、敌我状态和意图，按回合规划。长战斗的 API 用量可能较高 |
 
 **设置 → 策略 → 局外决策** 决定谁来挑奖励、规划路线、逛商店和选事件。轻量版使用纯 API，完整版可选以下四档。

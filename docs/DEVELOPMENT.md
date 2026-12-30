@@ -61,6 +61,10 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 
 ## 发行
 
+从 0.5.56 之后的版本起，安卓只维护内置 ONNX 版，源码分支为 `android/native-onnx-<版本>`。外置助手 APK 版和安卓轻量版保留在历史发行页。Windows 与 macOS 各自继续提供完整版和轻量版。
+
+每次发布在更新说明中邀请外置 APK 用户改用 ONNX 完整包，并附本版下载链接。安卓公告也要写明迁移方式。完整包可直接覆盖，增量包仅适用于标注的旧 ONNX 版本，提示玩家先取消勾选「完整更新」。用新旧完整包生成增量包，确认合并后的文件与全新安装一致。涉及删除旧文件时改发完整包。
+
 各平台分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
 
 构建时 `CheckReleaseNews` 核对清单、程序集与最新公告的版本。游戏读取 DLL 内的标题与全部重点，按版本和公告内容记录已读状态。可单独运行 `dotnet msbuild source/SpireAutopilot.csproj -t:CheckReleaseNews` 检查公告。
@@ -89,7 +93,7 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 py -3 tools/Package-Release.py --full ./artifacts/full/content --workshop ./artifacts/workshop/content --output ./artifacts/release
 ```
 
-GitHub 每个版本保留六个安装包。Windows 完整版来自 `main`，轻量版来自 `workshop/<版本>`。安卓使用 `android/<版本>` 与 `android-workshop/<版本>`，推理助手的构建步骤见安卓完整版分支的 `android-helper/README.md`。macOS 两版与对应 Windows 分支共享源码，发布时保留 `macos/<版本>` 和 `macos-workshop/<版本>` 两个分支。
+Windows 完整版来自 `main`，轻量版来自 `workshop/<版本>`。macOS 保留 `macos/<版本>` 和 `macos-workshop/<版本>` 两个分支。安卓从上一版 ONNX 分支继续维护，按该分支的 `tools/onnx/README.md` 构建完整包及适用的增量包。
 
 在对应的完整和轻量源码目录分别构建 macOS DLL。两个构建目录分开，轻量版额外传入 `-p:SpireWorkshopBuild=true`。打包脚本使用 Python 3.11 及以上版本，根据锁定的 SHA-256 复用两种架构的运行时和六角色权重。
 
@@ -101,11 +105,16 @@ $prefix = "./artifacts/release/SpireAutopilot-$version"
 py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows.zip" --cache ./downloads/mac
 ```
 
-将同版本的六个 ZIP 放到发行目录，指定本次说明文件 `$notes` 后上传草稿。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
+将同版本的桌面版和 ONNX 安装包放到发行目录。`$notes` 指向本次更新说明，包含完整包和适用的增量包链接。下方命令将安卓迁移提示合入发布正文。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
 
 ```powershell
-$packages = (Get-ChildItem "$prefix-*.zip").FullName
-gh release create "v$version" --draft --target (git rev-parse HEAD) --title "SpireAutopilot $version" --notes-file $notes
+$packages = (Get-ChildItem "$prefix-*.zip" -File | Where-Object { $_.Name -notmatch '-Android-' -or $_.Name -match '-Android-ONNX(-|\.zip$)' }).FullName
+$notice = (Get-Content -Raw -Encoding UTF8 ./docs/releases/ANDROID.md).Trim()
+$body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notes
+if (-not $body.Contains($notice)) { $body = "$notice`n`n$body" }
+$releaseNotes = "./artifacts/release/notes-$version.md"
+Set-Content -LiteralPath $releaseNotes -Value $body -Encoding UTF8
+gh release create "v$version" --draft --target (git rev-parse HEAD) --title "SpireAutopilot $version" --notes-file $releaseNotes
 gh release upload "v$version" @packages
 py -3 tools/Verify-Release.py ./artifacts/release --draft
 gh workflow run mac-release.yml -f "tag=v$version"
