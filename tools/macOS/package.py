@@ -95,11 +95,12 @@ def main():
     parser.add_argument("--full", required=True, type=Path)
     parser.add_argument("--light", required=True, type=Path)
     parser.add_argument("--windows", required=True, type=Path)
-    parser.add_argument("--workshop", type=Path, help="Defaults to the sibling Workshop ZIP")
+    parser.add_argument("--workshop", type=Path, help="Defaults to the sibling Windows-Light ZIP")
     parser.add_argument("--cache", required=True, type=Path, help="Directory for pinned wheels and Python")
     args = parser.parse_args()
     output = args.windows.parent
-    workshop = args.workshop or output / args.windows.name.replace("-Windows.zip", "-Workshop.zip")
+    workshop = args.workshop or output / args.windows.name.replace("-Windows-Full.zip", "-Windows-Light.zip")
+    require(workshop.resolve() != args.windows.resolve(), "Supply separate Windows-Full and Windows-Light archives")
     with ZipFile(args.windows) as src:
         version = json.loads(src.read(ROOT + "SpireAutopilot.json"))["version"]
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "Version format")
@@ -107,8 +108,8 @@ def main():
     prepare(args.cache)
     with TemporaryDirectory(dir=output) as tmp:
         targets = []
-        for edition, dll, source in [("macOS-Light", args.light, workshop), ("macOS", args.full, args.windows)]:
-            full = edition == "macOS"
+        for edition, dll, source in [("macOS-Light", args.light, workshop), ("macOS-Full", args.full, args.windows)]:
+            full = edition == "macOS-Full"
             path = Path(tmp) / f"SpireAutopilot-{version}-{edition}.zip"
             with ZipFile(source) as src, ZipFile(path, "w") as z:
                 for name in CORE:

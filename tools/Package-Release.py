@@ -83,7 +83,7 @@ def main() -> None:
         parser.error("Choose an output directory outside both content directories.")
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as temporary:
-        for edition, content in (("Windows", args.full), ("Workshop", args.workshop)):
+        for edition, content in (("Windows-Full", args.full), ("Windows-Light", args.workshop)):
             archive = Path(temporary) / f"SpireAutopilot-{version}-{edition}.zip"
             with ZipFile(archive, "w", ZIP_DEFLATED) as package:
                 for file in sorted(content.rglob("*")):
