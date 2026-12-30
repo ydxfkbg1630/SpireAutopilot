@@ -27,6 +27,17 @@ try
 #else
     Check(prior.BattleMethod == CombatMethod.SpireAdvisor, "full edition retains selected advisor");
 #endif
+    Check(prior.CoopPlayIntervalSeconds == 1 && prior.CoopDecisionCooldownSeconds == 5,
+        "old Android profiles acquire the new co-op defaults");
+    prior.CoopPlayIntervalSeconds = 12;
+    prior.CoopDecisionCooldownSeconds = -1;
+    Check(prior.CoopPlayIntervalSeconds == 10 && prior.CoopDecisionCooldownSeconds == 0, "co-op timing limits");
+    prior.CoopPlayIntervalSeconds = 0;
+    prior.CoopDecisionCooldownSeconds = 7.5;
+    prior.Save(previous);
+    var reopened = AutopilotConfig.Load(previous);
+    Check(reopened.CoopPlayIntervalSeconds == 0 && reopened.CoopDecisionCooldownSeconds == 7.5,
+        "co-op timing survives Android restart");
     var freshPath = Path.Combine(folder.FullName, "fresh.json");
     var fresh = AutopilotConfig.Load(freshPath);
     Check(fresh.BaseUrl == "https://api.deepseek.com" && fresh.Model == "deepseek-flash" &&

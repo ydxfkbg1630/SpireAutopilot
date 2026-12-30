@@ -1,6 +1,6 @@
 # 尖塔全程领航 · 玩家指南
 
-**领航 v0.5.55** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.55) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
+**领航 v0.5.56** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.56) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
@@ -14,12 +14,12 @@
 
 ## Windows
 
-想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Workshop.zip)，按下面第 3 步开始安装。
+想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Workshop.zip)，按下面第 3 步开始安装。
 
 ### 从工坊切换到完整版
 
 1. 完全退出游戏。在上面的工坊页面点「已订阅」，取消订阅领航，等 Steam 同步完成。此前单独安装过 CombatSolver 或 SpireAdvisor 的玩家，请在游戏的模组列表中停用独立版。
-2. 打开 [v0.5.55 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.55)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.55-Windows.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Windows.zip)。文件名带 `Workshop` 的是轻量版，`Source code` 是给开发者的源码。
+2. 打开 [v0.5.56 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.56)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.56-Windows.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Windows.zip)。文件名带 `Workshop` 的是轻量版，`Source code` 是给开发者的源码。
 3. 在 Steam 库中右键《杀戮尖塔 2》，点 **管理 → 浏览本地文件**。在打开的游戏目录中找到 `mods`，首次安装可自行新建。
 4. 解压 ZIP，把里面的 **`SpireAutopilot` 文件夹整体**放进 `mods`。升级时先把旧文件夹移到游戏目录外，再放入新版。下面是完整版的关键文件位置。
 5. 启动游戏，在模组列表中只启用一份「尖塔全程领航」，按游戏提示重启。按 **F8 → 直播 → 战斗方式**，看到 **SpireAdvisor**，再打开 **策略 → 局外决策**，应有四个选项。
@@ -44,16 +44,18 @@ Slay the Spire 2/
 
 ## Android
 
-**从 0.5.54 安卓完整版升级**　退出游戏，保留已装的推理助手。下载[安卓完整版更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Update-from-0.5.54.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.55 后重启游戏。
+**从 0.5.55 安卓完整版升级**　退出游戏，保留已装的推理助手。下载[安卓完整版更新包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Update-from-0.5.55.zip)，直接将 ZIP 导入启动器，选择覆盖，确认只启用 0.5.56 后重启游戏。
+
+**[ONNX 预览版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)**　使用 ARM64 启动器，先停用旧版领航，再直接导入这个 ZIP。推理在游戏进程内运行，和常规完整版任选其一。
 
 **首次安装或更换版本**　使用支持 DLL 模组的安卓启动器。更换版本时先停用旧版领航。
 
-- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
-- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.55-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
+- **[轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-Workshop.zip)** 可直接将下载的 ZIP 导入启动器并启用。
+- **[完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-PlayerPower.zip)** 先解压外层包，再把里面的 `SpireAutopilot-0.5.56-Android-Full.zip` 导入启动器。另一个 APK 是给 SpireAdvisor 用的推理助手。
 
 **使用 SpireAdvisor** 需要 Android 8.0 或更高版本的 ARM64 设备，首次启动另留约 1.3 GB 空间。
 
-1. 首次使用时安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。0.5.55 沿用 0.5.54 的助手和角色权重，已安装的玩家可直接进入下一步。
+1. 首次使用时安装同包的 `SpireAutopilot-Helper-0.5.54-arm64.apk`。0.5.56 沿用 0.5.54 的助手和角色权重，已安装的玩家可直接进入下一步。
 2. 打开「领航推理助手」，点「启动推理」，看到「推理已就绪」后进入游戏，保持助手在后台运行。
 3. 轻点大肥鱼打开「设置」，分别在「策略」和「直播」页选好局外决策与战斗方式，点「保存设置」。系统回收了助手时，重新启动推理，回到游戏即可自动重连。
 
@@ -61,7 +63,7 @@ Slay the Spire 2/
 
 ## macOS
 
-下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.55/SpireAutopilot-0.5.55-macOS.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
+下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-macOS.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
 
 1. 退出游戏，在 Steam 库里浏览游戏本地文件。右键游戏的 `.app`，选择「显示包内容」。
 2. 进入 `Contents/MacOS/`，找到或新建 `mods`。把解压出的整个 `SpireAutopilot` 文件夹放进去，确保主程序位于 `Contents/MacOS/mods/SpireAutopilot/SpireAutopilot.dll`。升级时整体替换旧文件夹。
@@ -207,7 +209,7 @@ Slay the Spire 2/
 
 模型会读取当前领域、进阶规则、首领和换幕诅咒。内置资料包括 Spire Codex 单人 A10 统计，以及 [SpireNet](https://spirenet.dev/data/) 在游戏 v0.114.0 的 7,000 局战绩。六名角色各有 1,000 局普通 A10，故障机器人另有 1,000 局恐惧 A10。其他角色的恐惧模式参考各自的普通 A10 数据。
 
-三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.55/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
+三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.56/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
 
 </details>
 
@@ -218,8 +220,17 @@ Slay the Spire 2/
 ## 单人续局、出牌节奏与调皮模式
 
 - **自动续局**。全自动模式下，在「直播」页勾选「自动开始下一局」。标准、恐惧和闪电模式正常结算后，领航会通过游戏菜单沿用原角色与难度。轮换恐惧按游戏轮换规则选人。按 F9 可中止续局。
-- **出牌节奏**。想看清每张牌，在「直播」页把「出牌间隔」调到 0.5 秒试试。范围为 0–10 秒，0 沿用原速，适用于单人全自动 CombatSolver。「战斗动画速度」单独控制动画，可选 1–4 倍。
+- **出牌节奏**。想看清每张牌，在「直播」页把「单人出牌间隔」调到 0.5 秒试试。范围为 0–10 秒，0 沿用原速，适用于单人全自动 CombatSolver。「战斗动画速度」单独控制动画，可选 1–4 倍。
 - **调皮模式**。默认关闭。在单人全自动下从「策略」页开启后，模型可在规划路线时安排回血、购物补钱或击败即将造成致命伤害的敌人。每幕每种帮助最多一次，读档保留记录。触发后，结算页会揭晓本局帮助，辅助对局单独记录。
+
+**联机全自动的节奏**　打开 F8 → 直播。两个计时同时开始，默认等队友 5 秒，等候时间也算在出牌间隔里。
+
+| 设置 | 默认值 | 调节范围 | 用途 |
+| --- | --- | --- | --- |
+| 联机出牌间隔 | 1 秒 | 0–10 秒 | 控制出牌和用药的间隔，设为 0 沿用原速。 |
+| 联机等队友 | 5 秒 | 0–10 秒 | 回合开始和行动后，给队友留出操作时间。队友都结束后立即计算，设为 0 关闭等待。 |
+
+联机顾问会在当前回合沿用已算好的出牌顺序。队友改变战局或你改出别的牌时，会按实际局面重新评估。
 
 单人使用 CombatSolver 时，全自动和顾问模式都沿用求解器规划的路线。局面偏离原路线时，仍由 CombatSolver 重新推演。满足求解目标后即可出牌，复杂战斗会用更多时间比较路线。
 

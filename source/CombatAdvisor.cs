@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Runs;
@@ -13,8 +14,10 @@ using MegaCrit.Sts2.Core.Runs;
 namespace SpireAutopilot;
 
 /// <summary>Reads a solver route only when its captured root matches the current playable state.</summary>
-internal sealed class CombatAdvisor : IDisposable
+internal sealed partial class CombatAdvisor : IDisposable
 {
+    private static CombatAdvisor? owner;
+    private readonly PlayerChoiceSynchronizer choices;
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private readonly FieldInfo combatSession;
     private readonly FieldInfo searchSession;
@@ -33,6 +36,7 @@ internal sealed class CombatAdvisor : IDisposable
     private readonly PropertyInfo latestResult;
     private readonly PropertyInfo activeSearchStamp;
     private bool stateDirty = true;
+    private long retryCaptureAt;
     private bool issued;
     private int turn = -1;
     private object? liveStamp;
@@ -69,7 +73,15 @@ internal sealed class CombatAdvisor : IDisposable
             patcher.Patch(setup.GetMethod(method, Static)!, prefix: guard);
         patcher.Patch(controller.GetMethod("SetFullAuto", Static)!,
             prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowFullAutoChange)));
+        patcher.Patch(controller.GetMethod("RequestSearch", Static)!,
+            prefix: new HarmonyMethod(typeof(CombatAdvisor), nameof(AllowSearch)));
+        InstallChoiceObservers(patcher);
     }
+
+    // The native turn-start callback races the advisor's first post-draw tick. The
+    // advisor alone checks the turn checkpoint and requests a search on a miss.
+    private static bool AllowSearch(CombatState __1, object __2) =>
+        owner == null || !ReferenceEquals(owner.battle, __1) || __2.ToString() != "AutoTurnStart";
 
     private static bool AllowAutomatic() => (AutomaticDeploymentAllowed || AdvisoryDeploymentAllowed)
         && !CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState());
@@ -79,8 +91,9 @@ internal sealed class CombatAdvisor : IDisposable
         AllowAutomatic() && !(ModelOpeningEnabled && IsOpening(__0.DebugOnlyGetState()));
     private static bool AllowFullAutoChange(bool __2) => !__2 || AutomaticDeploymentAllowed && AllowAutomatic();
 
-    internal CombatAdvisor(Type controller, Action<string> reportPlayerAction)
+    internal CombatAdvisor(Type controller, CombatState battle, Action<string> reportPlayerAction)
     {
+        this.battle = battle;
         this.reportPlayerAction = reportPlayerAction;
         var assembly = controller.Assembly;
         combatSession = controller.GetField("_combat", Static)!;
@@ -98,10 +111,13 @@ internal sealed class CombatAdvisor : IDisposable
         renderAction = assembly.GetType("CombatSolver.SolverOverlaySnapshot", true)!.GetMethod("CaptureAction", Static)!;
         manualReason = Enum.Parse(request.GetParameters()[2].ParameterType, "Manual");
         executor = RunManager.Instance.ActionExecutor;
+        choices = RunManager.Instance.PlayerChoiceSynchronizer;
+        choices.PlayerChoiceReceived += ObservePick;
         executor.BeforeActionExecuted += RememberActionLabel;
         executor.AfterActionExecuted += OnAction;
         CombatManager.Instance.PlayerEndedTurn += OnTurnEndedByPlayer;
         CombatManager.Instance.StateTracker.CombatStateChanged += OnCombatChanged;
+        owner = this;
     }
 
     // Snapshot localized titles and targets before a potion vanishes or an attack kills its target.
@@ -110,6 +126,8 @@ internal sealed class CombatAdvisor : IDisposable
     {
         if (actionLabels.TryGetValue(action, out _) ||
             GameAdapter.LocalCombatPlayer(CombatManager.Instance.DebugOnlyGetState())?.NetId != action.OwnerId) return;
+        try { ObserveStep(action); }
+        catch (Exception ex) { InvalidateOnError(ex); }
         static string Target(Creature? creature) => creature == null ? "" : " → " + creature.Name;
         if (action is PlayCardAction card && card.NetCombatCard.ToCardModelOrNull() is { } model)
             actionLabels.Add(action, "打出「" + model.Title + "」" + Target(card.Target));
@@ -158,23 +176,36 @@ internal sealed class CombatAdvisor : IDisposable
         }
         if (stateDirty || turn != player.TurnNumber)
         {
+            if (Environment.TickCount64 < retryCaptureAt) return;
             object next;
             try { next = capture.Invoke(null, [state])!; }
             catch (TargetInvocationException ex)
             {
-                stateDirty = false;
-                turn = player.TurnNumber;
-                liveStamp = shownResult = null;
-                recommendation = null;
-                Progress = new("waiting", "求解器读取当前局面时遇到问题", Detail: ex.InnerException?.Message);
+                // A transient import failure must not lose an already observed
+                // play or require a second manual action to wake the advisor.
+                retryCaptureAt = Environment.TickCount64 + 500;
+                stateDirty = true;
+                Progress = new("waiting", "正在重新读取战斗局面", Detail: ex.InnerException?.Message);
                 return;
             }
-            if (turn != player.TurnNumber || !Equals(liveStamp, next))
+            retryCaptureAt = 0;
+            if (turn != player.TurnNumber || !Equals(liveStamp, next) || observed.Count > 0)
             {
                 // The solver validates the observed native inputs and simulated
                 // post-action state before publishing the remaining steps.
-                if (advanceAdvice != null && (shownResult != null || turn != player.TurnNumber))
-                    advanceAdvice.Invoke(null, [state, next]);
+                bool advanced = advanceAdvice != null && (shownResult != null || turn != player.TurnNumber)
+                    && advanceAdvice.Invoke(null, [state, next]) is true;
+                if (!advanced && shownResult != null && searchSession.GetValue(null) == null &&
+                    TryContinueAdvice(player.TurnNumber, next))
+                {
+                    turn = player.TurnNumber;
+                    liveStamp = next;
+                    stateDirty = false;
+                    Revision++;
+                    Progress = recommendation = DescribeTurn(state);
+                    return;
+                }
+                ClearRoute();
                 liveStamp = next;
                 issued = false;
                 shownResult = null;
@@ -186,6 +217,11 @@ internal sealed class CombatAdvisor : IDisposable
             stateDirty = false;
         }
         if (liveStamp == null) return;
+        if (offset > 0 && recommendation != null)
+        {
+            Progress = recommendation;
+            return;
+        }
         object session = combatSession.GetValue(null)!;
         var result = latestResult.GetValue(session);
         if (result != null && Equals(liveStamp, latestStamp.GetValue(session)))
@@ -193,8 +229,9 @@ internal sealed class CombatAdvisor : IDisposable
             if (!ReferenceEquals(result, shownResult))
             {
                 shownResult = result;
+                RememberRoute(result);
                 Revision++;
-                recommendation = DescribeTurn(result, state);
+                recommendation = DescribeTurn(state);
             }
             Progress = recommendation!;
             return;
@@ -224,7 +261,7 @@ internal sealed class CombatAdvisor : IDisposable
 
     internal ApiCombatOption? PlannedChoice(ApiCombatFrame frame)
     {
-        if (choiceKey == null || pendingChoice?.GetValue(null) is not { } plan ||
+        if (choiceKey == null || (pendingChoice?.GetValue(null) ?? FallbackChoice(frame)) is not { } plan ||
             Property(plan, "Cards") is not IEnumerable planned) return null;
         var cards = planned.Cast<object>().ToArray();
         if (cards.Length < frame.MinSelect || cards.Length > frame.MaxSelect || frame.Selected > cards.Length) return null;
@@ -258,12 +295,9 @@ internal sealed class CombatAdvisor : IDisposable
         catch (Exception) { return null; }
     }
 
-    private SolverProgressView DescribeTurn(object result, CombatState state)
+    private SolverProgressView DescribeTurn(CombatState state)
     {
-        var best = Property(result, "BestNode")!;
-        var actions = (IEnumerable)Property(best, "Actions")!;
-        var steps = actions.Cast<object>().Where(a => (int)Property(a, "Turn")! == turn &&
-            (Property(a, "IsExecutable") is true || Property(a, "Kind")?.ToString() == "EndTurn")).ToArray();
+        var steps = route.Skip(offset).TakeWhile(a => (int)Property(a, "Turn")! == turn).ToArray();
         UsesPotion = steps.Any(a => Property(a, "Kind")?.ToString() == "UsePotion");
         Hint = null;
         NextAction = null;
@@ -272,14 +306,8 @@ internal sealed class CombatAdvisor : IDisposable
         var target = Property(first, "TargetCombatId") is uint id ? state.GetCreature(id) : null;
         if (Property(first, "Kind")?.ToString() == "UsePotion")
             Hint = new(target, PotionSlot: (int?)Property(first, "PotionSlot"));
-        else if (Property(first, "CardId") is string { Length: > 0 } cardId)
-        {
-            var copies = GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Hand.Cards.Where(c => c.Id.Entry == cardId);
-            var card = choiceKey != null && Property(first, "CardStateKey") is string { Length: > 0 } key
-                ? copies?.Where(c => ReadCardKey(c) == key).ElementAtOrDefault((int)Property(first, "CardStateOccurrence")!)
-                : copies?.ElementAtOrDefault((int)Property(first, "CardOccurrence")!);
-            Hint = new(target, card);
-        }
+        else if (Property(first, "CardId") is string { Length: > 0 })
+            Hint = new(target, FindCard(first, state));
         var labels = steps.Select(DescribeAction).ToArray();
         NextAction = labels[0];
         return new("advice", "战斗建议", CurrentAction: string.Join(" → ", labels));
@@ -302,7 +330,7 @@ internal sealed class CombatAdvisor : IDisposable
 
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)!.GetValue(value);
 
-    internal bool CanDeployCurrent(CombatState state) => shownResult != null &&
+    internal bool CanDeployCurrent(CombatState state) => offset == 0 && shownResult != null &&
         !stateDirty && state.CurrentSide == CombatSide.Player && !CoopRun.IsMultiplayer(state.RunState) &&
         GameAdapter.LocalCombatPlayer(state)?.PlayerCombatState?.Phase == PlayerTurnPhase.Play &&
         !CombatManager.Instance.PlayerActionsDisabled && !RunManager.Instance.IsPaused &&
@@ -312,6 +340,8 @@ internal sealed class CombatAdvisor : IDisposable
 
     public void Dispose()
     {
+        if (ReferenceEquals(owner, this)) owner = null;
+        choices.PlayerChoiceReceived -= ObservePick;
         executor.BeforeActionExecuted -= RememberActionLabel;
         executor.AfterActionExecuted -= OnAction;
         CombatManager.Instance.PlayerEndedTurn -= OnTurnEndedByPlayer;
