@@ -1,5 +1,6 @@
 <Project Sdk="Godot.NET.Sdk/4.5.1">
   <PropertyGroup>
+    <SpireAndroidBuild>true</SpireAndroidBuild>
     <SpireWorkshopBuild Condition="'$(SpireAndroidBuild)' == 'true'">true</SpireWorkshopBuild>
     <DefineConstants Condition="'$(SpireAndroidBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_ANDROID</DefineConstants>
     <TargetFramework>net9.0</TargetFramework>
@@ -9,7 +10,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.56</Version>
+    <Version>0.5.57</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
     <GodotDisabledSourceGenerators Condition="'$(SpireWorkshopBuild)' == 'true'">GodotPluginsInitializer</GodotDisabledSourceGenerators>

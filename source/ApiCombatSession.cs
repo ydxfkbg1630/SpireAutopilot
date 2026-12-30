@@ -30,6 +30,10 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private bool validated;
     private bool blocked;
     private bool endSubmitted;
+    private GenericHookGameAction? incomingPotion;
+    private uint firstTurnHook;
+    private (UsePotionAction Action, uint FirstHook)? incomingThrow;
+    private readonly HashSet<uint> potionHooks = [];
     private GameAdapter.AutoEndResources? autoEnd;
     private bool dispatching;
     private bool coop;
@@ -102,6 +106,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             turn = liveTurn;
             ownerId = local.NetId;
             coop = CoopRun.IsMultiplayer(liveBattle.RunState);
+            if (coop) firstTurnHook = RunManager.Instance.ActionQueueSynchronizer.NextHookId;
         }
         else if (coop && activeMode is { } previous && previous != mode)
             Pause();
@@ -132,6 +137,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             }
             submittedActions.RemoveWhere(a => a.CompletionTask.IsCompletedSuccessfully);
         }
+        if (coop && TickIncomingPotion(local, config.AdvisorMode)) return;
         if (coop && awaitingEcho != null)
         {
             Progress = new("waiting", "等待房主确认", CurrentAction: awaitingEcho.Label);
@@ -273,6 +279,43 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
 
         Advance(frame);
+    }
+
+    private bool TickIncomingPotion(Player player, bool advisor)
+    {
+        var hook = GameAdapter.IncomingPotionChoice(player, firstTurnHook, potionHooks);
+        if (incomingPotion != hook)
+        {
+            incomingPotion = hook;
+            choiceSubmitted = null;
+            if (hook == null)
+            {
+                Hint = null;
+                MarkPrompt(null, null);
+                return false;
+            }
+            // The previous hand and any queued choices in its plan are stale.
+            // Keep submitted actions and their network receipts intact.
+            AbandonPlan();
+            partySolver.Reset();
+            if (requests >= RequestsPerTurn) localRemainder = true;
+        }
+        if (hook == null) return false;
+        if (hook.State == GameActionState.GatheringPlayerChoice &&
+            game.CaptureForcedChoice() is { ChoiceKey: not null } frame)
+        {
+            if (hook.ChoiceContext?.Source is PotionModel potion)
+                frame = frame with { PotionChoice = ForcedChoicePolicy.PotionPrompt(
+                    potion.Id.Entry, frame.ChoiceKey, frame.PromptKey) };
+            TickLocal(frame, advisor, usePreference: false);
+        }
+        else
+        {
+            Hint = null;
+            MarkPrompt(null, null);
+            Progress = new("waiting", "等待队友药水结算");
+        }
+        return true;
     }
 
     private bool WaitForTeam(ApiCombatFrame frame, AutopilotConfig config)
@@ -683,15 +726,18 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (coop && frame?.ChoiceKey == null) partyPacing.OwnAction();
             endSubmitted |= option.Legal.Kind == "end_turn";
             if (coop && option.Legal.Kind == "play_card") localPlays++;
-            Progress = new("deployment", endSubmitted ? "回合结算" : "执行回合计划",
+            Progress = new("deployment", incomingPotion != null ? "处理队友药水" : endSubmitted ? "回合结算" : "执行回合计划",
                 CompletedActions: plan == null ? null : cursor, TotalActions: plan?.Steps.Count, CurrentAction: option.Legal.Label);
             Executed?.Invoke(option.Legal.Label);
             return true;
         }
         catch (InvalidOperationException ex)
         {
-            autoEnd = null;
-            awaitingEcho = null;
+            if (frame?.ChoiceKey == null)
+            {
+                autoEnd = null;
+                awaitingEcho = null;
+            }
             choiceSubmitted = null;
             Replan(ex.Message);
             return false;
@@ -707,6 +753,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         actionQueue = nativeQueue;
         executor = RunManager.Instance.ActionExecutor;
         actionQueue.ActionEnqueued += ObserveQueue;
+        if (coop) executor.BeforeActionExecuted += ObserveThrow;
         executor.AfterActionExecuted += ObserveResult;
         if (coop && RunManager.Instance.PlayerChoiceSynchronizer is { } sync)
         {
@@ -718,7 +765,11 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private void DetachQueue()
     {
         if (actionQueue != null) actionQueue.ActionEnqueued -= ObserveQueue;
-        if (executor != null) executor.AfterActionExecuted -= ObserveResult;
+        if (executor != null)
+        {
+            executor.BeforeActionExecuted -= ObserveThrow;
+            executor.AfterActionExecuted -= ObserveResult;
+        }
         if (choiceSync != null) choiceSync.PlayerChoiceReceived -= ObserveSolverPick;
         choiceSync = null;
         actionQueue = null;
@@ -819,8 +870,23 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
     }
 
+    // Distilled Chaos can create several separate choices attributed to its
+    // auto-played cards. Only include hooks generated during the targeted throw.
+    private void ObserveThrow(GameAction action)
+    {
+        if (action is UsePotionAction { TargetId: { } target } use && use.OwnerId != ownerId &&
+            GameAdapter.LocalCombatPlayer(battle)?.Creature.CombatId == target)
+            incomingThrow = (use, RunManager.Instance.ActionQueueSynchronizer.NextHookId);
+    }
+
     private void ObserveResult(GameAction action)
     {
+        if (incomingThrow is { } gift && action == gift.Action)
+        {
+            uint end = RunManager.Instance.ActionQueueSynchronizer.NextHookId;
+            for (uint id = gift.FirstHook; id < end; id++) potionHooks.Add(id);
+            incomingThrow = null;
+        }
         if (coop && action.OwnerId != ownerId && action is PlayCardAction or UsePotionAction)
         {
             partyPacing.PeerActed();
@@ -920,6 +986,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         // resource snapshot taken before our own automatic end.
         autoEnd = null;
         endSubmitted = false;
+        incomingPotion = null;
+        incomingThrow = null;
+        potionHooks.Clear();
         awaitingEcho = null;
         choiceSubmitted = null;
         localPlays = 0;

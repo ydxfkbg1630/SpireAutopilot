@@ -38,6 +38,7 @@ internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? Choi
     // A frame is captured anew on the game thread. Discard estimates with it.
     internal readonly Dictionary<Creature, int> IncomingByTarget = new();
     internal string? PromptKey { get; init; }
+    internal ForcedChoicePolicy.PotionEffect PotionChoice { get; init; }
     internal IReadOnlyCollection<CardModel> SelectedCards { get; init; } = [];
     internal int ChoiceStamp()
     {
@@ -79,6 +80,37 @@ public sealed partial class GameAdapter
 
     // Native prompts can suspend the enemy move and turn setup just as they can suspend a played card.
     internal ApiCombatFrame? CaptureForcedChoice() => CaptureCombatFrame(null, choiceOnly: true);
+
+    // The throw finishes on the sender's queue. Its choice lives on a separate
+    // recipient hook, even while another player's move occupies the executor.
+    // On a client the hook exists *before* the host echoes its enqueue request.
+    internal static GenericHookGameAction? IncomingPotionChoice(Player player, uint firstTurnHook, IReadOnlySet<uint> potionHooks)
+    {
+        var run = RunManager.Instance;
+        bool Mine(GenericHookGameAction hook) => hook.OwnerId == player.NetId &&
+            hook.ChoiceContext is { Owner: { } owner } context && owner == player &&
+            (context.Source is PotionModel || potionHooks.Contains(hook.HookId)) &&
+            !hook.CompletionTask.IsCompleted && hook.State is not (GameActionState.Finished or GameActionState.Canceled);
+        if (!run.ActionQueueSet.IsEmpty)
+        {
+            foreach (var queue in Items(Member(run.ActionQueueSet, "_actionQueues")))
+            {
+                if (Member(queue, "ownerId") is not ulong id || id != player.NetId ||
+                    Member(queue, "actions") is not List<GameAction> { Count: > 0 } actions) continue;
+                if (actions[0] is GenericHookGameAction hook && Mine(hook)) return hook;
+                // An earlier card can still need its own local choice.
+                if (actions[0].State == GameActionState.GatheringPlayerChoice) return null;
+                break;
+            }
+        }
+        if (run.ActionExecutor.CurrentlyRunningAction is GenericHookGameAction active && Mine(active)) return active;
+        // A hook without a host echo can outlive a turn in the synchronizer.
+        // Only apply the cutoff here, never to a live choice already in the queue.
+        if (Member(run.ActionQueueSynchronizer, "_hookActions") is List<GenericHookGameAction> { Count: > 0 } pending)
+            foreach (var hook in pending.ToArray())
+                if (hook != null && hook.HookId >= firstTurnHook && Mine(hook) && !hook.ExecutionStartedTask.IsCompleted) return hook;
+        return null;
+    }
 
     internal ApiCombatFrame? CaptureApiCombatFrame(string? waitingKey = null) => CaptureCombatFrame(waitingKey, choiceOnly: false);
 

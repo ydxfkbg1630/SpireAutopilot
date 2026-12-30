@@ -1,0 +1,100 @@
+diff --git a/src/Runtime/Hextech/HexArena.Search.cs b/src/Runtime/Hextech/HexArena.Search.cs
+index 883d97bd..a9977996 100644
+--- a/src/Runtime/Hextech/HexArena.Search.cs
++++ b/src/Runtime/Hextech/HexArena.Search.cs
+@@ -61,6 +61,7 @@ internal static partial class HexArena
+     {
+         var watch = Stopwatch.StartNew();
+         int evaluated = 0;
++        int rejected = 0;
+         var original = (CombatState)root[0];
+         var starting = original.Players.First(p => p.NetId == id);
+         int startHp = starting.Creature.CurrentHp;
+@@ -89,7 +90,10 @@ internal static partial class HexArena
+                 foreach (var step in options)
+                 {
+                     token.ThrowIfCancellationRequested();
+-                    if (depth > 0 && (evaluated >= 550 || watch.ElapsedMilliseconds > (party ? 600 : 1750) && evaluated >= 35))
++                    // Failed hooks can exhaust the action timeout without ever
++                    // incrementing evaluated. Bound those retries even at depth zero.
++                    if (rejected >= 550 || (rejected > 0 && watch.ElapsedMilliseconds >= 10000) ||
++                        depth > 0 && (evaluated >= 550 || watch.ElapsedMilliseconds > (party ? 600 : 1750) && evaluated >= 35))
+                     {
+                         early = true;
+                         break;
+@@ -107,6 +111,7 @@ internal static partial class HexArena
+                     }
+                     catch (Exception error) when (error is not OperationCanceledException)
+                     {
++                        rejected++;
+                         firstError ??= error;
+                         if (depth == 0 && step.Hand >= 0) cardFailed = true;
+                         ReportBranchFailure(error);
+diff --git a/src/Runtime/Hextech/HexArena.cs b/src/Runtime/Hextech/HexArena.cs
+index 5447c542..c0c40f7e 100644
+--- a/src/Runtime/Hextech/HexArena.cs
++++ b/src/Runtime/Hextech/HexArena.cs
+@@ -55,13 +55,25 @@ internal static partial class HexArena
+         translator ??= new HexGraph(source[0].GetType().Assembly, (Assembly)source[3], game, hex);
+         fork ??= new HexGraph(game, hex, game, hex);
+         var root = translator.CopyRoot(source[0], source[1], source[2]);
+-        return Search(root, id, token, (int[])source[5], (bool)source[6], (bool)source[7]);
++        try
++        {
++            return Search(root, id, token, (int[])source[5], (bool)source[6], (bool)source[7]);
++        }
++        finally
++        {
++            // A cancelled search or the final winning branch may never bind another board.
++            ReleaseBranch();
++        }
+     }
+
+     private static void Initialize(Assembly hex, Dictionary<string,Dictionary<string,string>> localization)
+     {
+         TestMode.IsOn = true;
+         MegaCrit.Sts2.Core.Logging.Logger.GlobalLogLevel = MegaCrit.Sts2.Core.Logging.LogLevel.Warn;
++        // Generic defaults to Info and takes precedence over GlobalLogLevel in 0.115.
++        // Only the private game copy should suppress simulated CardSelectCmd receipts.
++        MegaCrit.Sts2.Core.Logging.Logger.SetLogLevelForType(MegaCrit.Sts2.Core.Logging.LogType.Generic,
++            MegaCrit.Sts2.Core.Logging.LogLevel.Warn);
+         var types = hex.GetTypes();
+         AccessTools.Field(typeof(ReflectionHelper), "_modTypes").SetValue(null, types);
+         ModManager.State = ModManagerState.Initialized;
+@@ -149,6 +161,20 @@ internal static partial class HexArena
+
+     private static void UseSeatId(ref ulong __result) => __result = LocalContext.NetId ?? __result;
+
++    private static void ReleaseBranch()
++    {
++        // InitializeShared registers a new reward listener on the arena singleton
++        // for every board. Victory stops before the normal room cleanup, so each
++        // listener would root a complete RunState for the lifetime of the game.
++        var run = RunManager.Instance;
++        if (run.RewardSynchronizer is { } rewards)
++        {
++            rewards.Dispose();
++            run.RewardSynchronizer = null!;
++        }
++        NetCombatCardDb.Instance.OnCombatEnded(null!);
++    }
++
+     private static Player Bind(object[] branch, ulong id)
+     {
+         var state = (CombatState)branch[0];
+@@ -156,6 +182,7 @@ internal static partial class HexArena
+         var rm = RunManager.Instance;
+         var cm = CombatManager.Instance;
+         var player = state.Players.First(p => p.NetId == id);
++        ReleaseBranch();
+         LocalContext.NetId = id;
+         rm.State = run;
+         var net = new NetSingleplayerGameService();
+@@ -165,7 +192,6 @@ internal static partial class HexArena
+         cm._turnState = new CombatTurnState(state) { IsInProgress = true, IsStarting = false };
+         foreach (var p in (IEnumerable<Player>)branch[2]) cm._turnState.PlayersTakingExtraTurn.Add(p);
+         HistoryField.SetValue(cm,branch[1]);
+-        NetCombatCardDb.Instance.OnCombatEnded(null!);
+         NetCombatCardDb.Instance.StartCombat(state.Players);
+         return player;
+     }

@@ -6,11 +6,13 @@ param(
     [Parameter(Mandatory)][string]$GameRoot,
     [string]$PilotDll,
     [string]$SolverDll,
+    [switch]$HexArena,
     [switch]$External,
     [switch]$Deviate,
     [string]$Output
 )
 $ErrorActionPreference = 'Stop'
+if ($HexArena -and ($External -or $Deviate)) { throw 'HexArena tests the embedded solver in isolation.' }
 $GameRoot = (Resolve-Path -LiteralPath $GameRoot).Path
 $package = Join-Path $GameRoot 'mods/SpireAutopilot'
 if (!$PilotDll) { $PilotDll = Join-Path $package 'SpireAutopilot.dll' }
@@ -45,6 +47,14 @@ Copy-Item -LiteralPath "$base/probe/AdvisorRouteClient.dll" -Destination $probe
   affects_gameplay=$true;min_game_version='0.115.0';dependencies=@(@{id='SpireAutopilot';min_version='0.5.53'})
 } | ConvertTo-Json | Set-Content -LiteralPath "$probe/AdvisorRouteClient.json"
 $mods = @('SpireAutopilot','AdvisorRouteClient')
+if ($HexArena) {
+    $hex = Join-Path $GameRoot '../../workshop/content/2868840/3747501308'
+    Copy-Item -LiteralPath $hex -Destination "$game/mods/HextechRunes" -Recurse
+    $mods = @('HextechRunes') + $mods
+    New-Item -ItemType Directory -Force -Path "$profile/HextechRunes" | Out-Null
+    '{"enabled":false}' | Set-Content -LiteralPath "$profile/HextechRunes/telemetry_config.json"
+    '{"config_version":1,"show_update_notice":false}' | Set-Content -LiteralPath "$profile/HextechRunes/ui_config.json"
+}
 if ($External) {
     $workshop = Join-Path $GameRoot '../../workshop/content/2868840'
     foreach ($item in @(@('3747602295','STS2-RitsuLib'),@('3790899961','CombatSolver'))) {
@@ -68,6 +78,7 @@ foreach ($name in 'spire_autopilot.json','spire_autopilot_workshop.json') {
 $environment = @{
     APPDATA="$base/roaming";LOCALAPPDATA="$base/local";DOTNET_PROCESSOR_COUNT='2'
     ADVISOR_ROUTE_OUTPUT="$base/result.json";ADVISOR_ROUTE_DEVIATE=[int]$Deviate.IsPresent
+    ADVISOR_HEX_ARENA=[int]$HexArena.IsPresent
     SPIRE_AUTOPILOT_API_KEY=$null;SPIRE_AUTOPILOT_PROBE=$null
     SPIRE_AUTOPILOT_SCENE_PROBE=$null;SPIRE_AUTOPILOT_SETTINGS_PROBE=$null
 }
@@ -84,7 +95,11 @@ if (!$proc.WaitForExit(120000)) {
 }
 if (!(Test-Path -LiteralPath "$base/result.json")) { throw "Missing result. See $base/stdout.log and stderr.log." }
 $result = Get-Content -LiteralPath "$base/result.json" -Raw | ConvertFrom-Json
-$result | Select-Object passed,solver,initialSearches,openingCards,turnChanges,searches,deviate,error
+if ($HexArena) { $result | Select-Object passed,solver,evaluated,retainedListeners,nativeActions,error }
+else { $result | Select-Object passed,solver,initialSearches,openingCards,turnChanges,searches,deviate,error }
 if (!$result.passed -or $proc.ExitCode) { throw "Client probe failed. See $base/result.json" }
 if ($External -and $result.solver -notlike 'CombatSolver,*') { throw "Wrong external solver: $($result.solver)" }
 if (!$External -and $result.solver -notlike 'SpireAutopilot.CombatSolver,*') { throw "Wrong embedded solver: $($result.solver)" }
+if ($HexArena -and (Select-String -LiteralPath "$base/stdout.log" -SimpleMatch ' chose cards [' -Quiet)) {
+    throw 'The simulation wrote a card choice to the game log.'
+}

@@ -59,6 +59,32 @@ foreach (var expected in new[] { reflex, burn, duplicate })
     remaining.Reverse();
 }
 
+var empty = safe with { Energy = 0, Stars = 0 };
+var wounds = new[] { new Card("WOUND", "Status", Instance: 2), new Card("WOUND", "Status", Instance: 4) };
+foreach (var (source, prompt) in new[] { ("ASHWATER", "TO_EXHAUST"), ("GAMBLERS_BREW", "TO_DISCARD") })
+{
+    var potion = PotionPrompt(source, "hand:14", source + ".selectionScreenPrompt");
+    var hand = new List<Card> { strike, wounds[0], defend, wounds[1] };
+    while (hand.Count > 0)
+    {
+        var pick = Best(hand, empty, prompt, false, potion);
+        if (pick.Rating.Score <= 0) break;
+        hand.RemoveAt(pick.Index);
+        hand.Reverse();
+    }
+    Check(hand.Count == 2 && hand.Contains(strike) && hand.Contains(defend),
+        $"{source} clears both wounds and keeps useful cards at zero energy");
+    Check(PotionPrompt(source, "hand:15", "TO_UPGRADE") == PotionEffect.None,
+        $"{source} does not turn a triggered upgrade into a discard");
+}
+Check(Rate(reflex, empty, "TO_DISCARD", false, PotionEffect.Redraw).Score > 0,
+    "A free discard trigger is still useful at zero energy");
+Check(Rate(damage, empty, "TO_EXHAUST", false, PotionEffect.Exhaust).Score <= 0,
+    "Exhausting nothing is valid when a teammate can still provide energy");
+Check(PotionPrompt("LIQUID_MEMORIES", "pile:2:4", "LIQUID_MEMORIES.selectionScreenPrompt") == PotionEffect.Free &&
+    PotionPrompt("DROPLET_OF_PRECOGNITION", "pile:2:5", "DROPLET_OF_PRECOGNITION.selectionScreenPrompt") == PotionEffect.None,
+    "Only the discard pile return grants free play");
+
 Card Curse(Situation situation, int perTurn, string other)
 {
     var curses = new[] { new Card("DISINTEGRATION", "Status", EndDamage: perTurn), new Card(other, "Status") };

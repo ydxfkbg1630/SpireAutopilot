@@ -56,23 +56,15 @@ dotnet run --project source/tests/VisualIsolationTests.csproj
 
 玩家说明见 [README](../README.md)，许可与第三方署名见 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。发布包携带构建出的 DLL 与版本一致的清单，源码中的个人配置始终以公开模板替代。
 
-完整版源码位于 `main` 分支，各版工坊源码位于对应的 `workshop/<版本>` 分支。切换到工坊分支后，以游戏目录、求解器项目和输出目录为参数执行 `tools/Build-Workshop.ps1`。下列命令适用于完整版分支。
+本分支用于构建安卓轻量版。准备同版本的安卓 ONNX 完整包，以便复用其中的战斗求解器和授权文件。打包脚本启用触屏支持并检查输出内容，玩家只需导入生成的轻量版 ZIP。
 
-完整发行包由 CombatSolver 兼容分支、SpireAdvisor 1.9.0、SpireNet 2.2 的六份 EMA 权重和 Windows x64 CPU 推理环境组成。SpireAdvisor 和 SpireNet 从各自官方 Release 获取，Python 和推理依赖按打包脚本中的文件名准备。构建会校验这些下载的 SHA-256。
-
-```powershell
-./tools/Build-Workshop.ps1 `
-    -GameRoot 'D:/SteamLibrary/steamapps/common/Slay the Spire 2' `
-    -SolverProject '../CombatSolver/CombatSolver.csproj' `
-    -AdvisorArchive './downloads/SpireAdvisor-v1.9.0-STS2-v0.115.0.zip' `
-    -AdvisorWeights './downloads/weights' `
-    -AdvisorRuntimeAssets './downloads/runtime' `
-    -Output './artifacts/workshop'
+```sh
+python tools/Package-AndroidLight.py --game /path/to/data_sts2_windows_x86_64 --full SpireAutopilot-0.5.57-Android-ONNX-Full.zip --output artifacts/release
+dotnet run --project source/tests/AndroidConfigTests.csproj -c Release
+dotnet run --project source/tests/ForcedChoiceTests.csproj -c Release
 ```
 
-`downloads/runtime/` 放置 Python 嵌入式压缩包，`downloads/runtime/wheels/` 放置推理环境的 wheel 文件，具体版本见 `tools/Build-SpireAdvisorRuntime.py`。
-
-`artifacts/workshop/content/` 可直接作为工坊上传目录。手动安装时将该目录的文件放入 `mods/SpireAutopilot/`。领航负责加载内置组件，工坊只有一个条目。
+各平台统一发布步骤见[主仓发行指南](https://github.com/ydxfkbg1630/SpireAutopilot/blob/main/docs/DEVELOPMENT.md#发行)。
 
 ## 诊断构建
 
