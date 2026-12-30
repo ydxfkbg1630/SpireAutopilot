@@ -87,6 +87,8 @@ internal static class CoopSupport
         var plannedCard = planned?.Hint?.Card;
         bool teamPlan = TeamPlay(planned);
         bool urgent = self.Lethal || allies.Any(s => s.Lethal);
+        var endStep = frame.Options.Any(o => o.Hint?.Card?.Id.Entry is "LIFT" or "RALLY" or "MIMIC" or "DEMONIC_SHIELD")
+            ? CoopEndTurn.EmergencyDefense(frame, me) : null;
         int reserve = Math.Max(0, planned?.Cost ?? 0);
         double best = 0;
         int bestSaved = 0;
@@ -97,7 +99,17 @@ internal static class CoopSupport
             bool same = teamPlan && card == plannedCard;
             int cost = Math.Max(0, option.Cost ?? 0);
             Benefit value;
-            if (IsSupport(option))
+            if (endStep != null && card.Id.Entry is "LIFT" or "RALLY" or "MIMIC" or "DEMONIC_SHIELD" &&
+                endStep.ByFirst.TryGetValue(option.Legal.Id, out var after))
+            {
+                // The hand resolves before Osty can absorb an attack. Use the
+                // same end step when validating a recommendation for an ally.
+                int saved = endStep.Start.Deaths - after.Deaths;
+                int prevented = endStep.Start.Loss - after.Loss;
+                if (saved < 0 || saved == 0 && prevented <= 0) continue;
+                value = new Benefit(Math.Max(1, prevented) * (saved > 0 ? 2 : 1.3), saved);
+            }
+            else if (IsSupport(option))
             {
                 var target = Array.Find(allies, s => s.Body == hint.Target);
                 if (target == null) continue;
@@ -151,7 +163,8 @@ internal static class CoopSupport
         bool hasTarget = false;
         foreach (var enemy in frame.Battle.Enemies.Where(e => e.IsAlive))
         {
-            if (!enemy.IsHittable || card.TargetType == TargetType.AnyEnemy && enemy != planned.Hint.Target) return false;
+            if (!enemy.IsHittable || CoopEndTurn.NextPhase(enemy) ||
+                card.TargetType == TargetType.AnyEnemy && enemy != planned.Hint.Target) return false;
             int damage = CoopTeam.Damage(frame, card, enemy);
             if (damage < enemy.CurrentHp + enemy.Block) return false;
             hasTarget = true;

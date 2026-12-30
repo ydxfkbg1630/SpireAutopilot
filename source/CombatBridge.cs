@@ -59,9 +59,13 @@ public sealed partial class CombatBridge
             _combat = state;
         }
         SolverPresentation.Activate(_controller!);
-        _advisor ??= new CombatAdvisor(_controller!, action => PlayerCombatAction?.Invoke(action));
-        if (ReadBoolean("FullAutoEnabled") || ReadBoolean("IsDeploying"))
+        _advisor ??= new CombatAdvisor(_controller!, state, action => PlayerCombatAction?.Invoke(action));
+        if (ReadBoolean("IsDeploying") || SolverProgressCapture.HasSetupOwner)
             StopNativeAutomation(host, state);
+        else if (ReadBoolean("FullAutoEnabled"))
+            // A native opening search may already be running. Revoke execution
+            // without discarding the route the player is waiting for.
+            Invoke(_setFullAuto!, [host, state, false]);
         _advisor.Update(host, state);
         Status = _advisor.Progress.Phase;
         return _advisor.Progress;
