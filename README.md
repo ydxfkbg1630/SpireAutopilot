@@ -107,7 +107,14 @@
 
 三个平台的完整版共用[六份权重与 SHA-256 清单](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.56/tools/AdvisorWeights.json)。铁甲战士使用 [D2 u5939](https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939)，故障机器人使用 [S61 v91619](https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0)，其余四名角色使用 [SpireNet v2.2](https://github.com/YuuLuo/spirenet/releases/tag/v2.2) 的对应权重。
 
-复建 v0.5.56 内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，仅应用一次完整补丁 `git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.55.patch`，再按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
+复建内置求解器时，将两仓库并排放置。在 CombatSolver 仓库检出[基线提交](https://github.com/ydxfkbg1630/CombatSolver/tree/a299dd4946d8a6bd0f3d0510d6071724c0e097a1)，按顺序应用补丁，再按[构建指南](docs/DEVELOPMENT.md#发行)传入 `-SolverProject`。
+
+```sh
+# v0.5.56 发行版使用第一条
+git apply ../SpireAutopilot/tools/patches/CombatSolver-0.5.55.patch
+# main 在此基础上修复海克斯模拟的内存累积与选牌刷屏
+git apply ../SpireAutopilot/tools/patches/CombatSolver-hex-arena.patch
+```
 
 </details>
 

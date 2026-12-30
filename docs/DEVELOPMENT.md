@@ -45,6 +45,14 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 
 该固定战斗要求首回合至少连续打出两张牌，按建议跨回合获胜时整场只搜索一次。`-Deviate` 在第二回合主动改打一张牌，要求只增加一次搜索，其后沿用新路线。每次运行的输出目录中均有逐步记录 `result.json`。
 
+复测 [#1](https://github.com/ydxfkbg1630/SpireAutopilot/issues/1) 时，先按 [README](../README.md) 构建 main 的内置求解器。以下命令使用本机工坊中的海克斯大乱斗 0.11.0，在隔离客户端中为储君配置「循环往复」和「类星体」。
+
+```powershell
+./source/tests/AdvisorRouteClient/Run.ps1 -GameRoot $gameRoot -HexArena -SolverDll ./artifacts/full/content/SpireAutopilot.CombatSolver.dll
+```
+
+测试只推演候选操作。通过条件为至少评估两个分支、实际出牌次数为零、游戏日志中模拟选牌记录为零，且推演结束后奖励同步器和牌堆数据库在模拟环境的战斗结束事件上均已解除订阅。
+
 ## 实现约定
 
 游戏状态读取和原生动作在 Godot 主线程执行，HTTP 请求异步执行。执行模型动作前校验当前局面与合法动作。会话、缓存与诊断采样保持资源上限。
