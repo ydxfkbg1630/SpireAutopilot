@@ -309,6 +309,142 @@ Check(Solve(lastHp with { Attacks = [[new(0, 12, 1)], [burn]] }).Best.AllyLoss =
     "Survivor cannot discard a teammate's Burn");
 Check(Solve(lastHp with { Moves = [lastHp.Moves[0], lastHp.Moves[1] with { DiscardBurn = false }] }).First == "potion",
     "Keep Burn damage when another discard takes priority");
+// Delayed payoffs must win by improving a real line; identical strikes from
+// different seats, spare cards and replays are not interchangeable.
+var calm = new Board([healthy with { HandCount = 5 }, healthy], [[], []], [200], 3, 0, [], Sequence: true);
+Move Payoff(Scale kind, int damage, int cost = 1, int hits = 1, int step = 1, int bonus = 0) =>
+    new("payoff", 0, cost, Damage: [damage * hits], IsAttack: true, Hits: hits,
+        Order: new(kind, 1, damage, hits, damage, step, bonus));
+var startBlock = new Move("guard", 1, 1, Block: 5, Skill: true);
+var secondBlock = startBlock with { Id = "more", Resource = 2 };
+var startAttack = new Move("jab", 1, 1, Damage: [6], IsAttack: true);
+var secondAttack = startAttack with { Id = "hit", Resource = 2 };
+var bodySlam = Payoff(Scale.Block, 0);
+foreach (var sequence in new[] { new[] { bodySlam, startBlock, secondBlock }, new[] { secondBlock, startBlock, bodySlam } })
+{
+    var slamPlan = Solve(calm with { Moves = sequence });
+    Check(slamPlan.First is "guard" or "more" && slamPlan.Best.Removed == 10 &&
+        PreferTactic(slamPlan, "payoff", false, false), "No attack intent: build both shields before Body Slam");
+}
+var upgradedSlam = Solve(calm with { Energy = 1, Moves = [bodySlam with { Cost = 0 }, startBlock] });
+Check(upgradedSlam.First == "guard" && upgradedSlam.Best.Removed == 5, "Zero-cost slam still waits");
+Check(Solve(calm with { Moves = [bodySlam] }).First == null, "Do not spend energy for zero damage");
+var withBlock = calm with { Seats = [healthy with { Block = 4 }, healthy],
+    Moves = [Payoff(Scale.Block, 4), startBlock] };
+Check(Solve(withBlock).Best.Removed == 9 && Solve(withBlock).First == "guard", "Existing shield is counted exactly once");
+Check(Solve(withBlock with { Enemies = [4] }).First == "payoff", "Skip an unnecessary block before lethal");
+Check(Solve(calm with { Moves = [bodySlam, startBlock, new("double", 2, 1, DoubleBlock: true, Skill: true)] })
+    .Best.Removed == 10, "Block before Entrench before Slam");
+Check(Solve(calm with { Moves = [bodySlam, startBlock with { Target = 1 }] }).Best.Removed == 0,
+    "Ally shield is not our shield");
+var finisher = Payoff(Scale.Attacks, 6, hits: 0);
+var lastAttack = Solve(calm with { Moves = [finisher, startAttack, secondAttack] });
+Check(lastAttack.First != "payoff" && lastAttack.Best.Removed == 24 && lastAttack.Depth == 3,
+    "Two attacks before Finisher");
+Check(Solve(calm with { Moves = [finisher, startBlock] }).Best.Removed == 0, "Skills do not charge Finisher");
+Check(Solve(calm with { Moves = [finisher, startAttack with { Plays = 2, Damage = [12], Hits = 2 }] })
+    .Best.Removed == 24, "Replayed strikes charge twice");
+Check(Solve(calm with { Moves = [Payoff(Scale.Skills, 7, hits: 0), startBlock, secondBlock] })
+    .Best.Removed == 14, "Lunar Blast counts skills only");
+Check(Solve(calm with { Moves = [Payoff(Scale.Energy, 3, 0, 0), startBlock with { Cost = 2 },
+    secondBlock with { Cost = 0 }] }).Best.Removed == 6, "Helix Drill uses actual energy paid");
+Check(Solve(calm with { Moves = [Payoff(Scale.Stars, 4, hits: 0), new("stars", 1, 1, GainStars: 3)] })
+    .Best.Removed == 12, "Radiate uses stars gained rather than balance");
+var needles = Solve(calm with { Attacks = [[new(0, 5, 1)], []], Moves = [Payoff(Scale.HandSkills, 5), startBlock] });
+Check(needles.First == "payoff" && needles.Best.Loss == 0 && needles.Best.Removed == 5,
+    "Flechettes comes before the last skill");
+Check(Solve(calm with { Moves = [Payoff(Scale.ThinHand, 5, 0, step: 2), startAttack, secondAttack] })
+    .Best.Removed == 21, "Thin the hand before Precise Cut");
+Check(Solve(calm with { Moves = [Payoff(Scale.Played, 2), startBlock, secondAttack] })
+    .Best.Removed == 10, "Gold Axe counts completed cards");
+var bashSetup = startAttack with { Expose = 1, Order = new(Mask: 1, Expose: 2) };
+Check(Solve(calm with { Moves = [Payoff(Scale.Vulnerable, 6, step: 2), bashSetup] }).Best.Removed == 21,
+    "Bully uses Vulnerable layers and then damage amplification");
+Check(Solve(calm with { Moves = [Payoff(Scale.Dismantle, 5, bonus: 1), bashSetup] }).Best.Removed == 20,
+    "Dismantle gains another hit only on a vulnerable target");
+Check(Solve(calm with { Moves = [Payoff(Scale.Debuffs, 10, step: 5), bashSetup, secondAttack with { Expose = 1 }] })
+    .Best.Removed == 37, "Rend counts debuff types instead of layers");
+Check(Solve(calm with { Enemies = [80, 80], Moves = [bodySlam with { Damage = [0,0] }, startBlock] })
+    .Best.Removed == 5, "Branch damage cannot leak across targets");
+var eye = new Move("eye", 2, 1, Block: 8, Skill: true, Order: new(Scale.EvilEye, Bonus: 8));
+var exhaustSetup = startAttack with { Order = new(Exhaust: true) };
+Check(Solve(calm with { Attacks = [[new(0, 16, 1)], []], Moves = [eye, exhaustSetup] })
+    .Best.Loss == 0, "Exhaust before Evil Eye");
+Check(Solve(calm with { Moves = [Payoff(Scale.Exhaust, 5, step: 3), exhaustSetup] }).Best.Removed == 14,
+    "Ashen Strike counts actual exhaust");
+Check(Solve(calm with { Moves = [Payoff(Scale.Drawn, 8, step: 4), startBlock with { Order = new(Draw: 3) }], DrawLeft = 2 })
+    .Best.Removed == 16, "Do not promise draws beyond the available pile");
+Check(Solve(calm with { Moves = [Payoff(Scale.Orbs, 5, hits: 0), startBlock with { Order = new(Channel: 2) }], OrbSpace = 1 })
+    .Best.Removed == 5, "Barrage respects actual orb capacity");
+Check(Solve(calm with { Moves = [Payoff(Scale.OstyHits, 7), startAttack with { Order = new(Osty: true) }] })
+    .Best.Removed == 20, "Osty attacks charge Rattle");
+Check(Solve(calm with { Moves = [Payoff(Scale.Blade, 10), startAttack with { Order = new(Forge: 7) }] })
+    .Best.Removed == 23, "Forge before using the blade");
+Check(Solve(calm with { Moves = [Payoff(Scale.Doom, 6), startBlock with { Order = new(Mask: 1, Doom: 7) }] })
+    .Best.Removed == 13, "Doom increases Time's Up only on the affected target");
+Check(Solve(calm with { Energy = 1, Moves = [Payoff(Scale.Pinpoint, 15, 2) with { FollowUpOnly = true },
+    startBlock with { Cost = 0 }] }).Best.Removed == 15, "A skill unlocks Pinpoint");
+Check(Solve(calm with { Moves = [Payoff(Scale.Hand, 7, 2, 3) with { Terminal = true }, startAttack] })
+    .Best.Removed == 21, "Fiend Fire consumes the hand");
+Check(Solve(calm with { Attacks = [[new(0, 40, 1)], []], Seats = [frail, healthy],
+    Moves = [finisher, startAttack, secondBlock with { Block = 40, Cost = 2 }] }).Best.Deaths == 0,
+    "A combo never outranks a guaranteed rescue");
+var echoes = new Move("echo", 0, 1, Damage: [10,10], IsAttack: true, Order: new(Scale.Echo, 3));
+var echoBoard = calm with { Enemies = [15,55], Energy = 2, Moves = [echoes,
+    startAttack with { Id = "wrong", Damage = [0,6] }, startAttack with { Damage = [6,0] }] };
+var echoPlan = Solve(echoBoard);
+Check(echoPlan.First == "jab" && echoPlan.Best.Removed == 35 && echoPlan.ByFirst["wrong"].Removed == 26 &&
+    PreferTactic(echoPlan, "wrong", false, false), "Set up the kill that starts Echoing Slash's chain");
+Check(Solve(echoBoard with { Enemies = [5,9,60], Moves = [echoes with { Damage = [10,10,10] }] })
+    .Best.Removed == 44, "Two kills in one wave schedule two more waves");
+Check(Solve(echoBoard with { Enemies = [5,50], ProtectedFoes = 1, Moves = [echoes] })
+    .Best.Removed == 14, "Unconfirmed kill cannot start an echo chain");
+Check(Solve(echoBoard with { Enemies = [5,50], Slippery = [0,1], Moves = [echoes] })
+    .Best.Removed == 16, "A later wave can break through Slippery");
+var pact = new Move("pact", 0, Damage: [0,0], Hits: 0, IsAttack: true,
+    Order: new(Scale.Pact, 3, 18, 0, Bonus: 1, TargetHits: [18,27]));
+var contract = calm with { Enemies = [40,40], Moves = [pact, startBlock with { Order = new(Exhaust: true) }] };
+Check(Solve(contract).Best.Removed == 45 && Solve(contract).First == "guard",
+    "Pact's End only activates at threshold and uses each target's damage");
+Check(Solve(contract with { Moves = [pact, startBlock] }).Best.Removed == 0,
+    "Playing a normal skill does not fill the exhaust pile");
+var door = new Move("door", 2, 1, Block: 6, Skill: true, Order: new(Scale.Door, Bonus: 12));
+var doomed = calm with { Attacks = [[new(0, 14, 1)], []],
+    Moves = [door, startAttack with { Order = new(Mask: 1, Blight: true) }] };
+Check(Solve(doomed).First == "jab" && Solve(doomed).Best.Loss == 0 &&
+    PreferTactic(Solve(doomed), "door", false, false), "Apply Doom before Death's Door even for equal attack damage");
+Check(Solve(doomed with { Doomed = 1, Moves = [door, startAttack] }).Best.Loss == 8,
+    "An old or teammate Doom stack does not trigger Death's Door");
+Check(Solve(calm with { Energy = 0, Moves = [Payoff(Scale.Flatten, 12, 2) with { FollowUpOnly = true },
+    startAttack with { Cost = 0, Order = new(Osty: true) }] }).Best.Removed == 18,
+    "An Osty attack makes Flatten free");
+Check(Solve(calm with { Energy = 1, Moves = [Payoff(Scale.Flatten, 12, 2) with { FollowUpOnly = true }, startAttack] })
+    .Best.Removed == 6, "The player's attack cannot discount Flatten");
+Check(Solve(calm with { Moves = [Payoff(Scale.Wah, 14, 2), startBlock with { Order = new(Melody: 2) }] })
+    .Best.Removed == 28, "Cho before Wah Blast");
+var xt = Payoff(Scale.EnergyX, 8, 3, 3) with { Order = new(Scale.EnergyX, 1, 8, 3, DoubleAt: 4) };
+Check(Solve(calm with { Moves = [xt, new("boost", 1, GainEnergy: 1)] }).Best.Removed == 64,
+    "Reach four energy before Heavenly Drill");
+Check(Solve(calm with { Moves = [xt, startAttack] }).Best.Removed == 24,
+    "An X attack spends the actual remaining energy");
+Check(Solve(calm with { Moves = [Payoff(Scale.StarX, 5, 0, 0), startBlock with { GainStars = 3 }] })
+    .Best.Removed == 15, "Star X spends gained stars even if the initial balance is zero");
+var addedCards = startBlock with { Order = new(Generated: 3) };
+Check(Solve(calm with { Moves = [Payoff(Scale.ThinHand, 5, 0, step: 2), addedCards] }).First == "payoff",
+    "Adding shivs cannot increase Precise Cut");
+Check(Solve(calm with { Seats = [healthy with { HandCount = 10 }, healthy],
+    Moves = [Payoff(Scale.Hand, 7, 2, 9) with { Terminal = true }, addedCards] }).Best.Removed == 63,
+    "Generated cards in overflow do not add Fiend Fire hits");
+var fire = Payoff(Scale.Hand, 7, 2, 2) with { Terminal = true };
+Check(Solve(calm with { Attacks = [[new(Hit.Status, 3, 1, DiscardRank: 3), new(Hit.TurnEnd, 4, 1)], []],
+    Moves = [fire] }).Best.Loss == 4, "Exhausting the hand clears Infection but keeps power damage");
+var ftl = new Move("ftl", 1, Damage: [5], IsAttack: true, Order: new(Scale.Ftl, 1, Bonus: 1, Draw: 1));
+var earlyDraw = Solve(calm with { DrawLeft = 2, Moves = [Payoff(Scale.Drawn, 4, 0, step: 4), ftl, secondAttack] });
+Check(earlyDraw.First == "ftl" && earlyDraw.Best.Removed == 19 && earlyDraw.ByFirst["hit"].Removed == 15,
+    "FTL must draw while its window is open");
+var lunarPlan = Solve(calm with { Moves = [Payoff(Scale.Skills, 4, 0, 0), startBlock, secondBlock] });
+Check(PreferTactic(lunarPlan, "end", true, false) && lunarPlan.Best.Removed == 8,
+    "An idle end cannot skip a safe skill setup for Lunar Blast");
 var options = new List<Move>();
 for (int card = 0; card < 9; card++)
 for (int target = 0; target < 5; target++)
