@@ -11,6 +11,8 @@
 
 **[安卓完整版 0.5.56 · ONNX 测试版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)**　将约 482 MB 的 ZIP 导入 ARM64 启动器，六角色推理随游戏运行。[安装与切换](docs/GUIDE.md#android)
 
+**安卓内置 ONNX 版 0.5.55 升级**　[下载 8.20 MB 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。保留旧版，导入 ZIP 时**取消勾选「完整更新」**，再点「使用新 MOD」，即可沿用六角色权重。[查看步骤](docs/GUIDE.md#android)
+
 单人跟着顾问出牌、用药和选牌，可以跨回合接着原路线打。联机全自动默认每步间隔 1 秒，每次决策前等队友 5 秒。点大肥鱼 → 设置 → 直播，可分别调整。
 
 ## 正式版下载 v0.5.56

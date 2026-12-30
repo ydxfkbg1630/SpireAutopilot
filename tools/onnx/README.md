@@ -12,3 +12,13 @@ python tools/Package-AndroidOnnx.py --base SpireAutopilot-0.5.55-Android-PlayerP
 ```
 
 打包程序逐项校验输出 ZIP，在 `artifacts/package.json` 中记录文件数量、大小和 SHA-256。
+
+## 制作 ONNX 增量包
+
+准备同一渠道新旧两份完整 ZIP，按先旧后新的顺序运行以下命令。输出目录使用空目录，避免覆盖已有发布包。
+
+```sh
+python tools/onnx/package_update.py SpireAutopilot-0.5.55-Android-ONNX-Preview.zip SpireAutopilot-0.5.56-Android-ONNX-Preview.zip artifacts/updates
+```
+
+脚本核对六个角色的权重和文件清单，按 SHA-256 选出变化的文件，再校验合并结果。若升级涉及删除旧文件，请发布完整包。安装增量包时，在启动器中取消勾选「完整更新」，再选择「使用新 MOD」。

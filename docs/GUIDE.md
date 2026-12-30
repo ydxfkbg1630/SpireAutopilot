@@ -44,6 +44,16 @@ Slay the Spire 2/
 
 ## Android
 
+**从 0.5.55 内置 ONNX 版升级至 0.5.56**
+
+1. 退出游戏，在启动器里确认原模组名称含「ONNX 测试版」。保留它，下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
+2. 在同一启动配置的模组管理里直接导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
+3. 确认模组列表显示 0.5.56，启用后重启游戏。
+
+如果启动器缺少「完整更新」开关，或已按完整更新导入补丁，请直接导入 [ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip) 补齐所有文件。
+
+**首次安装或切换到内置 ONNX 版**
+
 **[0.5.56 安卓完整版 · ONNX 测试版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)** 适用于支持 DLL 模组的 ARM64 安卓启动器。六个角色的权重和本机推理组件都在同一个 ZIP 里。
 
 1. 退出游戏。旧版用户可关闭「领航推理助手」。曾单独安装 SpireAdvisor 或 SpireAdvisorONNX 的玩家，请先停用独立顾问。
