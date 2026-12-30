@@ -44,28 +44,27 @@ Slay the Spire 2/
 
 ## Android
 
-**从 0.5.55 内置 ONNX 版升级至 0.5.56**
+**安卓后续只维护内置 ONNX 版。** 欢迎还在用「领航推理助手」APK 的玩家切换到 ONNX 版。六名角色的模型都在一个 ZIP 里，游戏会按当前角色自动加载，省去每次启动助手的步骤。
 
-1. 退出游戏，在启动器里确认原模组名称含「ONNX 测试版」。保留它，下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
-2. 在同一启动配置的模组管理里直接导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
-3. 确认模组列表显示 0.5.56，启用后重启游戏。
+**首次安装，或从外置 APK 版、轻量版切换**
 
-如果启动器缺少「完整更新」开关，或已按完整更新导入补丁，请直接导入 [ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip) 补齐所有文件。
+1. 退出游戏，关闭「领航推理助手」。如果另外装了独立的 SpireAdvisor 或 SpireAdvisorONNX，请先停用独立顾问。
+2. 下载 [0.5.56 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
+3. 如果出现「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」。只启用名称含「ONNX 测试版」的这一份领航，重启游戏。之后直接开游戏即可，旧助手可以一直关闭。
 
-**首次安装或切换到内置 ONNX 版**
+**已装 0.5.55 内置 ONNX 版**
 
-**[0.5.56 安卓完整版 · ONNX 测试版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)** 适用于支持 DLL 模组的 ARM64 安卓启动器。六个角色的权重和本机推理组件都在同一个 ZIP 里。
+1. 退出游戏，确认模组名称含「ONNX 测试版」，保留旧版。下载 [ONNX 专用增量包（8.20 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Update-from-0.5.55.zip)。
+2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
+3. 确认模组列表显示 0.5.56，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
 
-1. 退出游戏。旧版用户可关闭「领航推理助手」。曾单独安装 SpireAdvisor 或 SpireAdvisorONNX 的玩家，请先停用独立顾问。
-2. 在启动器的模组管理里，直接导入 `SpireAutopilot-0.5.56-Android-ONNX-Preview.zip`。如果已有领航，确认覆盖。请认准名称中的「ONNX 测试版」，启用后重启游戏。
-3. 第一次使用，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。角色权重会在对局中自动加载。
-4. 从旧版升级会保留原配置。想用纯本机方案，轻点大肥鱼，打开「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」保留 CombatSolver，或改选 SpireAdvisor，最后点「保存设置」。
+**开始使用**
 
-本机方案可直接开始游戏。需要对话、外部模型解释或局后总结时，在「模型」页填入自己的接口并测试连接，再到「策略」选择带 API 的局外方案。
+首次使用时，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。
+
+已有配置的玩家可以点大肥鱼，进入「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」选择 CombatSolver 或 SpireAdvisor，最后点「保存设置」。如需 AI 对话、模型补充理由或局后总结，在「模型」页配置自己的 API。
 
 拖动大肥鱼可以挪位置，隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。
-
-使用原版推理助手的玩家可以继续使用 [0.5.56 助手版安装说明](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.56/docs/GUIDE.md#android)。从助手版切换到 ONNX 版时，请下载上方的完整 ONNX 包。
 
 ## macOS
 

@@ -61,6 +61,10 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 
 ## 发行
 
+从 0.5.56 之后的版本起，安卓只维护内置 ONNX 版，源码分支为 `android/native-onnx-<版本>`。外置助手 APK 版和安卓轻量版保留在历史发行页。Windows 与 macOS 各自继续提供完整版和轻量版。
+
+每次发布在更新说明中邀请外置 APK 用户改用 ONNX 完整包，并附本版下载链接。安卓公告也要写明迁移方式。完整包可直接覆盖，增量包仅适用于标注的旧 ONNX 版本，提示玩家先取消勾选「完整更新」。用新旧完整包生成增量包，确认合并后的文件与全新安装一致。涉及删除旧文件时改发完整包。
+
 两个分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
 
 构建时 `CheckReleaseNews` 核对清单、程序集与最新公告的版本。游戏读取 DLL 内的标题与全部重点，按版本和公告内容记录已读状态。可单独运行 `dotnet msbuild source/SpireAutopilot.csproj -t:CheckReleaseNews` 检查公告。
@@ -89,13 +93,7 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 py -3 tools/Package-Release.py --full ./artifacts/full/content --workshop ./artifacts/workshop/content --output ./artifacts/release
 ```
 
-脚本核对版本和渠道文件，生成带同一 `SpireAutopilot/` 安装目录的两个 ZIP。GitHub 在同一版本下提供 Windows 和安卓各两份安装包，Windows 玩家动力使用 Windows.zip。推送标签后，在仓库根目录执行以下命令，`$notes` 指向本次发布说明。
-
-```powershell
-$version = (Get-Content -Raw SpireAutopilot.json | ConvertFrom-Json).version
-$prefix = "./artifacts/release/SpireAutopilot-$version"
-gh release create "v$version" "$prefix-Windows.zip" "$prefix-Workshop.zip" --verify-tag --title "SpireAutopilot $version" --notes-file $notes
-```
+安卓构建与增量打包见 [ONNX 打包指南](../tools/onnx/README.md)。将产物放入主仓发行目录，按照 [主仓发版流程](https://github.com/ydxfkbg1630/SpireAutopilot/blob/main/docs/DEVELOPMENT.md#发行) 统一生成含安卓迁移提示的 GitHub 更新说明，并校验上传结果。
 
 ## 诊断构建
 
