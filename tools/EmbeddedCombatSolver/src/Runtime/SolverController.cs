@@ -1200,25 +1200,8 @@ internal static partial class SolverController
                 theftPolicy: theftPolicy,
                 interaction: search.Interaction);
 #if SPIRE_EMBEDDED
-            // Only the first live request can spend this fight's HP allowance.
-            // Route repairs, turn setup, replays and manual targets keep their own policy.
-            if (PilotHpFloor is { } estimate && _combat.SearchesStarted == 1
-                && !searchPolicy.FixedBudget && searchPolicy.CanStopAtHpTarget
-                && searchPolicy.AcceptableBattleHpLoss == 0 && theftPolicy == null
-                && state.Players.Count == 1 && state.Players[0].PlayerCombatState?.TurnNumber == 1
-                && state.Encounter?.RoomType is RoomType.Monster or RoomType.Elite
-                && state.RunState.CurrentRoom?.RoomType is RoomType.Monster or RoomType.Elite)
-            {
-                try
-                {
-                    if (estimate(state, token) is { } floor)
-                        searchPolicy = searchPolicy with { AdvisorHpFloor = floor };
-                }
-                catch (Exception ex)
-                {
-                    Entry.Logger.Warn($"[CombatSolver] HP estimate skipped: {ex.GetType().Name}");
-                }
-            }
+            if (StartPilotHpFloor(state, searchPolicy, token, _combat.SearchesStarted == 1) is { } floor)
+                searchPolicy = searchPolicy with { AdvisorHpFloor = floor };
 #endif
             search.MaxDegreeOfParallelism = searchPolicy.MaxDegreeOfParallelism;
             setupStage = "combat_root_snapshot";

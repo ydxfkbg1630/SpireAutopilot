@@ -86,7 +86,7 @@ public sealed partial class GameAdapter
     {
         bool hand = card.Pile?.Type == PileType.Hand;
         int Value(string key) => card.DynamicVars.TryGetValue(key, out var value) ? (int)Math.Clamp(value.BaseValue, 0m, 10000m) : 0;
-        int hits = Math.Clamp(Math.Max(Value("HitCount"), Value("Repeat")), 1, 100);
+        int hits = Math.Clamp(Math.Max(Value("Hits"), Math.Max(Value("HitCount"), Value("Repeat"))), 1, 100);
         int cost = card.EnergyCost.CostsX ? 0 : Math.Max(0, card.EnergyCost.GetResolved());
         uint instance = hand && NetCombatCardDb.Instance.TryGetCardId(card, out uint id) ? id
             : unchecked((uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(card));

@@ -24,11 +24,11 @@
 **安卓完整版采用内置 ONNX。** 仍在用「领航推理助手」APK 的玩家可换用 ONNX 完整包。六名角色的模型随游戏自动加载，省去每次启动助手的步骤。
 
 - **首次安装完整版，或从外置 APK 版、轻量版切换到 ONNX**　[下载 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Full.zip)。退出游戏，关闭旧助手，在启动器里直接导入 ZIP 并覆盖旧版。
-- **已装 0.5.57 内置 ONNX 版**　[下载增量包（9.62 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。保留旧版，导入时**取消勾选「完整更新」**，再点「使用新 MOD」。[查看安装步骤](docs/GUIDE.md#android)
+- **已装 0.5.57 或原版 0.5.58 内置 ONNX 版**　[下载增量包（9.64 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。保留旧版，导入时**取消勾选「完整更新」**，再点「使用新 MOD」。[查看安装步骤](docs/GUIDE.md#android)
 
 **Windows 完整版新增 CoSpiral。** 打开 F8 → 直播 → 多人联机，默认使用「CoSpiral + 求解器」。模型负责选招，求解器复核斩杀和救援。也可选「CoSpiral 优先」或「沿用单人战斗引擎」。
 
-**海克斯多回合求解**　求解器会推演后续回合的抽牌、敌方行动和符文效果。打出「孤注一掷」之前，也会考虑下一回合能否活下来。
+**v0.5.58 海克斯热修复**　求解器跨回合沿用已算好的路线，推演符文生成的新牌。API 可以保留合适的符文，只刷新其余候选。完整版的普通战和精英战沿用 F8 动态战损设置。已装旧版 v0.5.58 的玩家请重新下载对应安装包。
 
 **变牌和附魔**　选牌界面刷新时沿用已定目标。遇到多张同名牌，会按牌组里的位置分别选择并确认。
 

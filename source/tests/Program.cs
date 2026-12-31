@@ -803,6 +803,23 @@ await Test("LAN gateway receives a single full turn, corrects stale choices and 
     var next = frame with { Token = "next", Scene = "Map", Actions = Frame().Actions };
     Check((await client.DecideAsync(cfg, next, default)).ActionId == "map:1", "next room");
 });
+await Test("Hextech refresh follows the current button list, including after the last reroll", async () =>
+{
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(JsonResponse(new
+    {
+        output_text = """{"actionId":"B","reason":"换掉与当前牌组配合较差的一项"}"""
+    }))));
+    using var client = new ProviderClient(http);
+    var config = Config();
+    config.ApiMode = "Responses";
+    var rune = new LegalAction("hex_rune:100", "选择符文", "hex_rune");
+    var refresh = new LegalAction("hex_refresh:100:0", "刷新候选", "hex_refresh", new { remaining = 1 });
+    var frame = new DecisionFrame("first", "HextechRuneSelectionScreen", new { }, [rune, refresh]);
+    Check((await client.DecideAsync(config, frame, default)).ActionId == refresh.Id, "short code maps to refresh");
+    var updated = new DecisionFrame("second", frame.Scene, new { }, [rune]);
+    await Throws<ModelProtocolException>(() => client.DecideAsync(config, updated, default));
+});
+
 await Test("only unambiguous button replies bind to a live event or a particular duplicate card", async () =>
 {
     var cfg = Config();

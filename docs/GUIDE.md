@@ -58,9 +58,9 @@ Slay the Spire 2/
 2. 下载 [0.5.58 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
 3. 如果出现「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」。只启用「尖塔全程领航 · 安卓完整版（内置 ONNX）」，重启游戏。之后直接开游戏即可，旧助手可以一直关闭。
 
-**已装 0.5.57 内置 ONNX 版**
+**已装 0.5.57 或原版 0.5.58 内置 ONNX 版**
 
-1. 退出游戏，确认旧版为 0.5.57，名称含「内置 ONNX」，保留旧版。下载 [ONNX 专用增量包（9.62 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。
+1. 退出游戏，确认旧版为 0.5.57 或原版 0.5.58，名称含「内置 ONNX」，保留旧版。下载 [ONNX 专用增量包（9.64 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。
 2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
 3. 确认模组列表显示 0.5.58，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
 
@@ -198,7 +198,7 @@ Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 ## 海克斯大乱斗
 
-**海克斯多回合求解**　求解器会推演后续回合的抽牌、敌方行动和符文效果。打出「孤注一掷」之前，也会考虑下一回合能否活下来。
+**v0.5.58 海克斯热修复**　求解器跨回合沿用已算好的路线，推演符文生成的新牌。API 可以保留合适的符文，只刷新其余候选。完整版的普通战和精英战沿用 F8 动态战损设置。已装旧版 v0.5.58 的玩家请重新下载对应安装包。
 
 同时启用领航和 [海克斯大乱斗 0.11.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3747501308)。联机时，**全队用同版海克斯**，领航仍可按个人需要安装。
 
