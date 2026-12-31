@@ -15,7 +15,7 @@ namespace CombatSolver;
 
 internal sealed record HexMove(int HandIndex, int PotionSlot, int TargetIndex, int[][] Choices,
     int Evaluated, int PredictedHp, int[] PredictedEnemyHp, int Remaining = 1, int Horizon = 1,
-    bool Winning = false, bool Reused = false, int EndHp = 0, string[]? ChoiceKeys = null);
+    bool Winning = false, bool Reused = false, int EndHp = 0, string[]? ChoiceKeys = null, bool LossEndTurn = false);
 
 // Use the installed gameplay assemblies for all active rune callbacks, including
 // private counters and monster hex dispatch. Only a detached snapshot crosses threads.
@@ -63,14 +63,15 @@ internal static class HexSimulation
 
     internal static bool Active(CombatState state) => FindRules(state) != null;
 
-    private sealed record Route(object[][] Steps, bool Won, int Depth, int EndHp, string Policy)
+    private sealed record Route(object[][] Steps, bool Won, int Depth, int EndHp, string Policy, bool LossRoute)
     {
         internal HexMove Read(int cursor, int evaluated, bool reused)
         {
             var entry = Steps[cursor];
             return new((int)entry[0], (int)entry[1], (int)entry[2], (int[][])entry[3], evaluated,
                 (int)entry[4], (int[])entry[5], Steps.Length - cursor,
-                Math.Max(1, Depth - (int)entry[7] + (int)Steps[0][7]), Won, reused, EndHp, entry.Length > 8 ? entry[8] as string[] : null);
+                Math.Max(1, Depth - (int)entry[7] + (int)Steps[0][7]), Won, reused, EndHp, entry.Length > 8 ? entry[8] as string[] : null,
+                LossRoute && cursor == Steps.Length - 1 && (int)entry[0] < 0 && (int)entry[1] < 0 && (int)entry[4] <= 0);
         }
     }
 
@@ -84,7 +85,8 @@ internal static class HexSimulation
     internal static void Invalidate(CombatState state) => Routes.Remove(state);
     internal static Func<CancellationToken, HexMove> Capture(CombatState state) => Prepare(state, out _);
 
-    internal static Func<CancellationToken, HexMove> Prepare(CombatState state, out HexMove? reused)
+    internal static Func<CancellationToken, HexMove> Prepare(CombatState state, out HexMove? reused,
+        CancellationToken liveSearch = default)
     {
         var hex = FindRules(state) ?? throw new InvalidOperationException("没有海克斯战斗对象");
         var me = LocalContext.GetMe(state) ?? throw new InvalidOperationException("本地玩家尚未就位");
@@ -107,24 +109,32 @@ internal static class HexSimulation
         reused = null;
         var progress = Routes.GetValue(state, static _ => new Progress());
         var key = HexPosition.Key(state);
-        string policy = $"{id}/{clearFirst}/{strategy.DefaultPolicy}/" +
+        string policy = $"{id}/{clearFirst}/{strategy.DefaultPolicy}/{settings.StopAtAcceptableBattleHpLoss}/{settings.AcceptableBattleHpLoss}/" +
             string.Join(',', directives.Select(d => $"{d.Slot}:{d.PotionId}:{d.Directive}")) + "/" +
             string.Join(',', strategy.Thresholds.Overrides.Select(p => $"{p.Key}:{p.Value}"));
         long version;
         lock (progress)
         {
             version = ++progress.Version;
-            if (progress.Plan is { } plan && plan.Policy == policy)
+            if (progress.Plan is { } plan)
             {
-                int cursor = progress.Cursor;
-                if (cursor + 1 < plan.Steps.Length && (string)plan.Steps[cursor + 1][6] == key)
-                    progress.Cursor = ++cursor;
-                if ((string)plan.Steps[cursor][6] == key)
+                bool samePolicy = plan.Policy == policy;
+                if (samePolicy)
                 {
-                    var hit = reused = plan.Read(cursor, 0, true);
-                    return token => { token.ThrowIfCancellationRequested(); return hit; };
+                    // A fast manual sequence can advance several actions before the
+                    // next observer tick. Match only forward, with the full history,
+                    // ordered piles, rune counters and RNG of the projected step.
+                    for (int cursor = progress.Cursor; cursor < plan.Steps.Length; cursor++)
+                    {
+                        if ((string)plan.Steps[cursor][6] != key) continue;
+                        progress.Cursor = cursor;
+                        var hit = reused = plan.Read(cursor, 0, true);
+                        return token => { token.ThrowIfCancellationRequested(); return hit; };
+                    }
                 }
-                // A divergent draw, rune proc or ally action invalidates the whole suffix.
+                string reason = !samePolicy ? "policy_changed" :
+                    progress.Cursor + 1 >= plan.Steps.Length && !plan.Won ? "partial_exhausted" : "state_changed";
+                Entry.Logger.Info($"[CombatSolver/Hex] REPLAN reason={reason} step={progress.Cursor + 1}/{plan.Steps.Length}");
             }
             progress.Plan = null;
         }
@@ -138,6 +148,8 @@ internal static class HexSimulation
         object[] frozen = graph.CopyRoot(state, CombatManager.Instance.History, CombatManager.Instance.PlayersTakingExtraTurn);
         var localization = texts ??= LocManager.Instance._tables.ToDictionary(e => e.Key,
             e => new Dictionary<string,string>(e.Value._translations));
+        var hpTarget = SolverController.CaptureHexHpTarget(state, settings, liveSearch);
+        bool stopAtHpTarget = state.Players.Count > 1 || settings.StopAtAcceptableBattleHpLoss;
         return token =>
         {
             lock (Sync)
@@ -161,8 +173,11 @@ internal static class HexSimulation
                 }
                 if (gameRules != hex || sponsorRules != sponsor) throw new InvalidOperationException("海克斯规则已更新，请重启游戏");
                 using var isolated = AssemblyLoadContext.EnterContextualReflection(search.Method.Module.Assembly);
-                object[] r = search([.. frozen, hex, localization, costs, require, clearFirst, sponsor!, resolve, expected], id, token);
-                var result = new Route((object[][])r[7], (bool)r[8], (int)r[9], (int)r[10], policy);
+                object[] r = search([.. frozen, hex, localization, costs, require, clearFirst, sponsor!, resolve, expected,
+                    stopAtHpTarget, hpTarget.RemainingLoss, hpTarget.Floor!], id, token);
+                if (r.Length > 11 && (int)r[11] > 0)
+                    Entry.Logger.Info($"[CombatSolver/Hex] ADVISOR_HP_TARGET floor={r[11]} remaining={r[10]}");
+                var result = new Route((object[][])r[7], (bool)r[8], (int)r[9], (int)r[10], policy, (bool)r[12]);
                 result.Steps[0][6] = key;
                 lock (progress)
                 {

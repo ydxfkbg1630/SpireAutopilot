@@ -83,18 +83,20 @@ internal static partial class SolverController
         }
         var started = Stopwatch.GetTimestamp();
         var stamp = LiveCombatStamp.Capture(state);
-        Func<CancellationToken, HexMove> run;
-        HexMove? cached;
-        try { run = HexSimulation.Prepare(state, out cached); }
-        catch (Exception failure)
-        {
-            HandleHexFailure(host, state, turn, stamp, deployWhenReady, failure, "capture");
-            return;
-        }
         var search = new SolverSearchSession(++_nextSearchGeneration, state, stamp, deployWhenReady)
         {
             StartTurnNumber = turn, ReplanCause = cause, RootCaptureInputSequence = inputSequence
         };
+        Func<CancellationToken, HexMove> run;
+        HexMove? cached;
+        try { run = HexSimulation.Prepare(state, out cached, search.Cancellation.Token); }
+        catch (Exception failure)
+        {
+            search.Cancellation.Cancel();
+            DisposeSearchCancellationOnce(search);
+            HandleHexFailure(host, state, turn, stamp, deployWhenReady, failure, "capture");
+            return;
+        }
         _search = search;
         if (cached == null)
         {
@@ -152,6 +154,7 @@ internal static partial class SolverController
             HexRetries.Remove(state);
             _liveLastStopReason = null;
             _combat.HexStep = step;
+            if (move.Reused) _combat.ContinuationsReused++;
             _combat.LatestStamp = search.Stamp;
             _combat.LatestResult = result;
             _combat.Divergence.RecordValidatedRoute(search.RootCaptureInputSequence);

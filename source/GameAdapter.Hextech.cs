@@ -1,5 +1,7 @@
 using System.Reflection;
 using Godot;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens;
@@ -38,9 +40,36 @@ public sealed partial class GameAdapter
             BindingFlags.Public, [typeof(RunState)])?.Invoke(null, [run]) is Task { IsCompleted: false };
     }
 
-    // The native reroll counter only advances when the candidate actually changes.
-    // Remember attempts on the overlay as well, including empty replacement pools.
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Node, HashSet<(string Kind, int Slot)>> hexAttempts = new();
+    // The native counter advances only if the candidate changed. Block a no-op at
+    // that counter value, not subsequent legal rerolls of the same slot.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Node, HashSet<(string Kind, int Slot, int Used)>> hexAttempts = new();
+
+    private static int HexRerollsLeft(int limit, int used) =>
+        Math.Max(0, (limit == -1 ? 3 : limit) - used); // Bound automatic calls on unlimited presets.
+
+    // CardHoverTip stores a card, not a title and description. Only include
+    // extra tips here; the rune's own description is already on the action.
+    private static object[]? HexRelatedEffects(RelicModel relic)
+    {
+        var effects = new List<object>();
+        try
+        {
+            foreach (var tip in Items(Member(relic, "ExtraHoverTips")))
+            {
+                if (tip is CardHoverTip { Card: { } card })
+                {
+                    effects.Add(new { id = card.Id.ToString(), name = card.Title,
+                        cost = card.EnergyCost.CostsX ? "X" : card.EnergyCost.GetResolved().ToString(),
+                        stars = card.HasStarCostX ? "X" : card.CurrentStarCost > 0 ? card.CurrentStarCost.ToString() : null,
+                        description = card.GetDescriptionForPile(PileType.Deck) });
+                }
+                else if (Text(Member(tip, "Title")) is { Length: > 0 } name)
+                    effects.Add(new { name, description = Text(Member(tip, "Description")) });
+            }
+        }
+        catch (Exception) { /* Optional mod tips may require an owner before the rune is obtained. */ }
+        return effects.Count == 0 ? null : effects.ToArray();
+    }
 
     private static object? HexCall(object target, string name, params object[] args)
     {
@@ -87,6 +116,8 @@ public sealed partial class GameAdapter
         var rerolls = Member(screen, "_rerollButtons") as IReadOnlyList<Button>;
         var refresh = Member(screen, "_playerRuneRerollCounts") as IReadOnlyList<int>;
         var enemyRefresh = Member(screen, "EnemyHexRerollCounts") as IReadOnlyList<int>;
+        int playerLimit = Member(screen, "_playerRuneRerollLimit") as int? ?? 1;
+        int enemyLimit = Member(screen, "_enemyHexRerollLimit") as int? ?? 1;
         bool golden = Member(screen, "PresenterGoldenRerollActive") is true;
         var enemies = new List<object>();
         var removable = new Dictionary<int, string>();
@@ -103,7 +134,9 @@ public sealed partial class GameAdapter
         object Context(string stage) => new
         {
             stage, title = Text(Member(screen, "_titleOverride")), enemies, selfPick = self, golden,
-            instruction = "结合牌组、已有符文、血量与敌方效果选一项。优先选适配的强化。可移除高威胁的敌方强化，保留对自己有利的效果。仅在收益明显时刷新，随后按新候选判断。"
+            instruction = forge ? "选择最适合当前牌组和血量的锻造。" :
+                "先评估敌方效果，可移除或刷新高威胁项，保留有利项。再按牌组、已有符文与血量比较候选，计入新增卡牌的费用与配合。" +
+                "金色刷新能提高稀有度且有多格可选时，保留最适配的一格，先刷新最弱的一格争取更好效果。普通刷新用于候选与构筑不合时。每次只换该格，拿到新选项后重新比较。remaining 为该格可用次数，选定或确认会结束选择。"
         };
 
         if (enemyOnly && !canAdjust && !nextOnly)
@@ -157,8 +190,9 @@ public sealed partial class GameAdapter
                 {
                     slot = slot + 1, id = relic.Id.ToString(), name,
                     description = Text(Member(relic, "DynamicDescription") ?? Member(relic, "Description")),
+                    relatedEffects = HexRelatedEffects(relic),
                     rarity = Text(self ? Member(relic, "Rarity") : HexCall(screen, "PresenterOptionRarity", slot)),
-                    footer = self ? null : HexCall(screen, "PresenterOptionFooter", slot) as string
+                    footer = self ? HexCall(relic, "GetSelectionFooterText") as string : HexCall(screen, "PresenterOptionFooter", slot) as string
                 };
                 var kind = forge ? "hex_forge" : "hex_rune";
                 if (session != null)
@@ -170,15 +204,17 @@ public sealed partial class GameAdapter
                 else AddHexButton(screen, button!, label, kind, details);
             }
             if (actions.Count == 0) return null;
-            // At most one speculative refresh per slot, even for infinite-reroll presets.
-            if (!self && !forge && (pool.Count > 1 || golden))
+            if (!self && !forge)
                 for (int index = 0; index < pool.Count; ++index)
                 {
                     int slot = index;
-                    if (attempts.Contains(("hex_refresh", slot)) || refresh?.ElementAtOrDefault(slot) > 0 ||
+                    int used = refresh?.ElementAtOrDefault(slot) ?? 0;
+                    int remaining = HexRerollsLeft(playerLimit, used);
+                    if (remaining == 0 || attempts.Contains(("hex_refresh", slot, used)) ||
                         HexCall(screen, "PresenterCanRerollOption", slot) is not true) continue;
                     string label = (golden ? "金色刷新 · " : "刷新符文 · ") + ModelTitle(pool[slot]);
-                    var details = new { slot = slot + 1, golden };
+                    var details = new { slot = slot + 1, golden, used, remaining,
+                        upgradeTo = golden ? Text(Member(screen, "PresenterGoldenRerollRarity")) : null };
                     if (session != null)
                     {
                         string id = "hex_refresh:" + screen.GetInstanceId() + ":" + slot;
@@ -196,7 +232,8 @@ public sealed partial class GameAdapter
             for (int index = 0; index < enemyCount; ++index)
             {
                 int slot = index;
-                if (removable.TryGetValue(slot, out string? title) && !attempts.Contains(("hex_enemy_remove", slot)))
+                if (!removable.TryGetValue(slot, out string? title)) continue;
+                if (!attempts.Contains(("hex_enemy_remove", slot, 0)))
                 {
                     string remove = $"移除敌方海克斯 · {title}";
                     var target = new { slot = slot + 1 };
@@ -209,10 +246,12 @@ public sealed partial class GameAdapter
                     else if (removeButtons?.ElementAtOrDefault(slot) is Button removeButton && HexButtonReady(removeButton))
                         AddHexButton(screen, removeButton, remove, "hex_enemy_remove", target);
                 }
-                if (attempts.Contains(("hex_enemy_refresh", slot)) || enemyRefresh?.ElementAtOrDefault(slot) > 0 ||
+                int used = enemyRefresh?.ElementAtOrDefault(slot) ?? 0;
+                int remaining = HexRerollsLeft(enemyLimit, used);
+                if (remaining == 0 || attempts.Contains(("hex_enemy_refresh", slot, used)) ||
                     HexCall(screen, "PresenterCanRerollEnemyHex", slot) is not true) continue;
-                string label = $"刷新第 {slot + 1} 个敌方海克斯";
-                var details = new { slot = slot + 1 };
+                string label = $"刷新第 {slot + 1} 个敌方海克斯 · {title}";
+                var details = new { slot = slot + 1, used, remaining };
                 if (session != null)
                 {
                     string id = "hex_enemy_refresh:" + screen.GetInstanceId() + ":" + slot;
@@ -226,11 +265,12 @@ public sealed partial class GameAdapter
         foreach (var action in actions.Where(a => a.Kind is "hex_refresh" or "hex_enemy_refresh" or "hex_enemy_remove"))
         {
             if (Member(action.Details, "slot") is not int number) continue;
+            int used = Member(action.Details, "used") as int? ?? 0;
             var submit = dispatch[action.Id];
             dispatch[action.Id] = () =>
             {
                 submit();
-                attempts.Add((action.Kind, number - 1));
+                attempts.Add((action.Kind, number - 1, used));
             };
         }
         return Context(enemyOnly ? "敌方海克斯" : forge ? "锻造" : self ? "符文自选" : "选择海克斯");
