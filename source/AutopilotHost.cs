@@ -810,7 +810,8 @@ public partial class AutopilotHost : Node
                 : hex && frame.Actions.Count == 1 ? frame.Actions[0]
                 : hex && !modelConfigured && !config.LocalNavigation ? frame.Actions.FirstOrDefault(a => a.Kind is "confirm" or "hex_rune" or "hex_forge")
                 : retained == null
-                ? (advisorOnly ? AdvisorProgress(frame) : null)
+                ? game.SubmittedConfirmation
+                    ?? (advisorOnly ? AdvisorProgress(frame) : null)
                     ?? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement")
                     ?? (advisorOnly && frame.Actions.Any(a => a.Details is GameAdapter.AdvisorPotion) ? null : route.PlannedTravel(frame))
@@ -862,8 +863,17 @@ public partial class AutopilotHost : Node
                 else if (!InParty && !hex && !(hybridReward && RewardApiCoolingDown && failedRewardToken == frame.Token))
                     localDecision = await SpireAdvisorStrategy.ChooseAsync(frame, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
-                if (!enabled || exiting || requestGeneration != generation ||
-                    game.Capture() is not { } live || frame.Token != live.Token) return;
+                if (!enabled || exiting || requestGeneration != generation || game.Capture() is not { } live) return;
+                if (frame.Token != live.Token)
+                {
+                    if (!GameAdapter.SamePicker(frame, live)) return;
+                    if (localDecision != null)
+                    {
+                        var bound = GameAdapter.RebindPickerAction(frame, live, localDecision.ActionId);
+                        if (bound == null) return;
+                        localDecision = localDecision with { ActionId = bound.Id };
+                    }
+                }
                 frame = live;
                 if (localDecision != null && !frame.Actions.Any(a => a.Id == localDecision.ActionId))
                     localDecision = null;
@@ -1002,7 +1012,13 @@ public partial class AutopilotHost : Node
                 if (fresh == null || (recovered ? frame.Token != fresh.Token : !SameAdviceFrame(frame, fresh)))
                 { if (!recovered) provider.DiscardLastDecision(); Record("场景已更新，重新读取局面。"); nextPoll = clock + .5; return; }
                 modelThinking = false;
-                action = fresh.Actions.Single(item => item.Id == decision.ActionId);
+                if (frame.PickerKey != null && frame.Token != fresh.Token)
+                {
+                    if (GameAdapter.RebindPickerAction(frame, fresh, decision.ActionId) is not { } bound)
+                    { provider.DiscardLastDecision(); return; }
+                    action = bound;
+                }
+                else action = fresh.Actions.Single(item => item.Id == decision.ActionId);
                 frame = fresh;
                 reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
                 AddEntry(recovered ? "本地规则" : "模型", SceneTitle(frame.Scene), action.Label, reason, outcome, true);
