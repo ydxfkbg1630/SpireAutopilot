@@ -7,6 +7,10 @@ public sealed record DecisionFrame(string Token, string Scene, object State, IRe
     internal Action<ModelDecision>? ValidateRoute { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal RouteSegments? Segments { get; init; }
+    // Native deck grids recycle their holders while scrolling. The picker key
+    // identifies the choice independently of the current holder bindings.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? PickerKey { get; init; }
 }
 internal sealed record RouteSegments(string Legend, IReadOnlyList<RouteStep[]> Paths, bool LongMap = false)
 {

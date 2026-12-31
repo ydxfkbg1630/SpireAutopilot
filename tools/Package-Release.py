@@ -46,6 +46,19 @@ def stage_version(content: Path, *, full: bool) -> str:
     }
     if full:
         required.add("advisor")
+        if (content / "coop").is_dir():
+            required.add("coop")
+            coop = content / "coop"
+            for asset in ("CoSpiralEncoder.dll", "worker.py", "pinned_weights.py", "src/spiral_policy.py",
+                          "configs/catalog.cfg", "configs/vocab.cfg", "configs/removal-ratings.cfg",
+                          "weights/cospiral-2-4p.cfg", "LICENSE", "LICENSE.SpireNet", "NOTICE.md"):
+                if not (coop / asset).is_file():
+                    raise ValueError(f"Missing CoSpiral asset {asset}")
+            with (coop / "weights/cospiral-2-4p.safetensors").open("rb") as checkpoint:
+                if hashlib.file_digest(checkpoint, "sha256").hexdigest() != "e27a35dc2af188f2cd6860bc3718d2a6d80b897695292002c8c7f5a6ffceccaa":
+                    raise ValueError("Unexpected CoSpiral checkpoint")
+            if len(list(coop.rglob("*.safetensors"))) != 1 or any(coop.rglob("*.json")):
+                raise ValueError("Use one CoSpiral checkpoint and scanner-safe .cfg files")
         if not (content / "advisor" / "SpireAdvisor.dll").is_file():
             raise ValueError(f"Missing bundled SpireAdvisor in {content}")
         records = json.loads(Path(__file__).with_name("AdvisorWeights.json").read_bytes())["models"]

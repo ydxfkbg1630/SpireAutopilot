@@ -262,6 +262,8 @@ internal sealed partial class SpireAdvisorBridge
             // BuildDecision receives the local Player. It only reads native state, and
             // returns false while a purchase, reward animation or room change is pending.
             if (Method(scanner, "BuildDecision").Invoke(__instance, [manager, run, player, __result]) is not true) return;
+            if (coopRoomFrame != null && api.Kind.GetValue(decision)?.ToString() is { } kind)
+                AddRoomTeamActions(decision, kind, run, seat, coopRoomFrame);
             if (api.Kind.GetValue(decision)?.ToString() is "Map" or "Shop" or "Rest" or "Event" or "Reward" or "Treasure")
                 Method(RequireType(scanner.Assembly, "SpireAdvisor.Decisions.RoomDecisions"), "ExtendPotions")
                     .Invoke(null, [run, player, decision]);

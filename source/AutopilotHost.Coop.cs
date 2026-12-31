@@ -8,6 +8,8 @@ namespace SpireAutopilot;
 public partial class AutopilotHost
 {
     private static bool InParty => CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState());
+    private bool CoopNavigation => config.LocalNavigation && CoSpiralWorker.Installed && InParty;
+    private string LocalNavigator => CoopNavigation ? "CoSpiral" : "SpireAdvisor";
     private (IRunState? Run, Player? Me, INetGameService? Service, object? Queue, bool Ready) partySession;
     private SolverProgressView partyProgress = new("waiting", "等待联机战斗");
 
@@ -26,6 +28,10 @@ public partial class AutopilotHost
         bool sameSeat = ReferenceEquals(partySession.Run, run) && ReferenceEquals(partySession.Me, CoopRun.Local(run)) &&
             ReferenceEquals(partySession.Service, manager.NetService) && ReferenceEquals(partySession.Queue, manager.ActionQueueSet);
         partySession = next;
+        apiCombat.CoSpiral.ResetRooms();
+        if (multiplayer && run!.Players.Count is >= 2 and <= 4 &&
+            (config.EffectivePartyStrategy != CoopStrategy.Follow || config.LocalNavigation) && !manager.IsCleaningUp && !manager.HasRunEnded)
+            apiCombat.PreloadCoSpiral();
         generation++;
         pending?.Cancel();
         ClearForcedChoice();
@@ -76,14 +82,14 @@ public partial class AutopilotHost
             return;
         }
         // Each engine uses the synchronized local action queue and keeps its own plan.
-        apiCombat.Tick(config, localPlan: config.BattleMethod != CombatMethod.ApiModel);
+        apiCombat.Tick(config, localPlan: config.EffectivePartyStrategy != CoopStrategy.Follow || config.BattleMethod != CombatMethod.ApiModel);
         partyProgress = apiCombat.Progress;
         if (config.AdvisorMode && partyProgress is { Mode: "advice", CurrentAction: { Length: > 0 } action })
         {
             var key = $"{solverBattle}:{me.PlayerCombatState?.TurnNumber}:{action}:{apiCombat.Hint?.Target?.CombatId}";
             if (combatAdviceKey == key) return;
             combatAdviceKey = key;
-            if (config.BattleMethod != CombatMethod.ApiModel)
+            if (config.EffectivePartyStrategy != CoopStrategy.Follow || config.BattleMethod != CombatMethod.ApiModel)
                 combatEntry = AddEntry("联机顾问", "战斗", action, partyProgress.Detail ?? "", "建议");
         }
     }

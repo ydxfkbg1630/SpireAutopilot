@@ -128,15 +128,36 @@ internal sealed partial class SpireAdvisorBridge
             var choosing = RunManager.Instance.ActionQueueSet.ActionQueueIsPaused(peer.NetId);
             __result = Enum.Parse<T>(choosing ? "CardSelect" : "Combat");
         }
+        else if (encodingRoom != null && (uint)__0 < run.Players.Count)
+        {
+            var vote = PublicRoomStatus(run.Players[__0]);
+            if ((vote & 2) != 0) __result = Enum.Parse<T>("Map");
+            else if ((vote & 8) != 0) __result = Enum.Parse<T>("Event");
+            else if ((vote & 16) != 0) __result = Enum.Parse<T>("Treasure");
+        }
         return false;
     }
 
-    private static bool PartyStatus(ref int __result)
+    // A teammate may still be shopping or picking rewards while we are on
+    // the map. Encode only progress that is public on the native synchronizers.
+    private static int PublicRoomStatus(Player player)
     {
-        if (!CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState())) return true;
-        // SeatStatus encodes map, event, rest, treasure and act votes only.
-        // All are unset while this combat-only bridge is active.
-        __result = 0;
+        var manager = RunManager.Instance;
+        int bits = manager.MapSelectionSynchronizer.GetVote(player).HasValue ? 3 : 0;
+        if (manager.EventSynchronizer.Events.Any(e => e.Owner == player && e.IsShared) &&
+            manager.EventSynchronizer.GetPlayerVote(player).HasValue) bits |= 8;
+        if (manager.TreasureRoomRelicSynchronizer.CurrentRelics is { Count: > 0 } &&
+            manager.TreasureRoomRelicSynchronizer.GetPlayerVote(player).voteReceived) bits |= 16;
+        if (manager.DebugOnlyGetState()?.CurrentRoom is MegaCrit.Sts2.Core.Rooms.RestSiteRoom &&
+            manager.RestSiteSynchronizer.GetOptionsForPlayer(player) is { Count: 0 }) bits |= 32;
+        return bits;
+    }
+
+    private static bool PartyStatus(int __0, ref int __result)
+    {
+        var run = RunManager.Instance.DebugOnlyGetState();
+        if (run == null || !CoopRun.IsMultiplayer(run)) return true;
+        __result = encodingRoom != null && (uint)__0 < run.Players.Count ? PublicRoomStatus(run.Players[__0]) : 0;
         return false;
     }
 

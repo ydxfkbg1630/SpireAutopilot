@@ -25,6 +25,8 @@ public partial class AutopilotPanel : CanvasLayer
     private LineEdit url=null!,key=null!,model=null!;
     private OptionButton mode=null!,thinking=null!,navigationMode=null!,decisionFormat=null!;
     private OptionButton battleMethod = null!;
+    private OptionButton partyStrategy = null!;
+    private Label partyStrategyHint = null!;
     private Label battleStatus = null!;
     private OptionButton combatAnimationSpeed = null!;
     private SpinBox solverPlayInterval = null!;
@@ -181,7 +183,7 @@ public partial class AutopilotPanel : CanvasLayer
         broadcast = Check(live, "打开设置时显示直播页", config.BroadcastMode);
         Section(live, "战斗与操作");
         autoCombat = Check(live, "自动战斗", config.AutoCombat);
-        battleMethod = Select(Row(live, "战斗方式"), ["CombatSolver", "我的 API 模型", "SpireAdvisor"],
+        battleMethod = Select(Row(live, "单人战斗方式"), ["CombatSolver", "我的 API 模型", "SpireAdvisor"],
             Math.Clamp((int)config.BattleMethod, 0, 2));
         battleStatus = Wrap("");
         battleStatus.AddThemeColorOverride("font_color", AutopilotTheme.Amber);
@@ -191,12 +193,6 @@ public partial class AutopilotPanel : CanvasLayer
         combatAnimationSpeed = Select(Row(live, "战斗动画速度"), ["1 倍（原速）", "2 倍", "3 倍", "4 倍"], config.CombatAnimationSpeed - 1);
         solverPlayInterval = Number(live, "单人出牌间隔（秒）", 0, 10, .05, config.SolverPlayIntervalSeconds);
         solverPlayInterval.TooltipText = "单人全自动求解器每两步之间的停留时间。设为 0 沿用原速。";
-        coopPlayInterval = Number(live, "联机出牌间隔（秒）", 0, 10, .05, config.CoopPlayIntervalSeconds);
-        coopPlayInterval.Name = nameof(AutopilotConfig.CoopPlayIntervalSeconds);
-        coopPlayInterval.TooltipText = "联机全自动时，控制出牌和用药的节奏，默认 1 秒。设为 0 沿用原速。";
-        coopDecisionCooldown = Number(live, "联机等队友（秒）", 0, 10, .05, config.CoopDecisionCooldownSeconds);
-        coopDecisionCooldown.Name = nameof(AutopilotConfig.CoopDecisionCooldownSeconds);
-        coopDecisionCooldown.TooltipText = "联机全自动时，回合开始和每次行动后，先等队友再计算，默认 5 秒。队友都结束时立即计算。设为 0 关闭。";
         combatAnimationSpeed.TooltipText = "仅用于单人战斗。";
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -207,6 +203,7 @@ public partial class AutopilotPanel : CanvasLayer
         delay.TooltipText = "全自动时两次局外操作之间的最短间隔。地图路线显示后也会停留这么久再出发。";
         navigationMode.ItemSelected += _ => ModeChanged();
         ModeChanged();
+        BuildPartySettings(live, config);
         Section(live, "策略偏好");
         strategy = new TextEdit { Text = config.Strategy, CustomMinimumSize = new(0, 105), WrapMode = TextEdit.LineWrappingMode.Boundary };
         live.AddChild(strategy);
@@ -357,6 +354,8 @@ public partial class AutopilotPanel : CanvasLayer
     {
         initial = saved;
         SetAdvisorMode(saved.AdvisorMode);
+        partyStrategy.Select((int)saved.EffectivePartyStrategy);
+        RefreshPartyStrategyHint();
         localBattle.ButtonPressed = saved.LocalBattleOnly;
         SelectNavigation(saved.Navigation);
         RefreshNavigationSettings();
@@ -379,7 +378,7 @@ public partial class AutopilotPanel : CanvasLayer
         string protocol = saved.UseClaudeCode ? "Claude Code" : ProtocolName(saved.ApiMode);
         SetConnectionFeedback(saved.CredentialNotice ?? (saved.LocalBattleOnly
             ? "设置已保存 · 仅战斗辅助" : saved.Navigation == NavigationEngine.AdvisorOnly
-            ? "设置已保存 · 局外仅使用 SpireAdvisor" : $"设置已保存 · {saved.Model} · {protocol}"));
+            ? CoSpiralWorker.Installed ? "设置已保存 · 局外仅用本地模型" : "设置已保存 · 局外仅使用 SpireAdvisor" : $"设置已保存 · {saved.Model} · {protocol}"));
     }
 
     internal event Action<bool>? ModeRequested;
@@ -470,6 +469,36 @@ public partial class AutopilotPanel : CanvasLayer
         row.AddChild(selector);
         BindRow(row, selector);
         return selector;
+    }
+    private void BuildPartySettings(VBoxContainer parent, AutopilotConfig config)
+    {
+        Section(parent, "多人联机");
+        partyStrategy = Select(Row(parent, "联机战斗策略"),
+            ["沿用单人战斗引擎", "CoSpiral 优先", "CoSpiral + 求解器"], (int)config.EffectivePartyStrategy);
+        partyStrategy.GetParent<Control>().Visible = CoSpiralWorker.Installed;
+        partyStrategy.Name = nameof(AutopilotConfig.PartyStrategy);
+        partyStrategyHint = Wrap("");
+        partyStrategyHint.Visible = CoSpiralWorker.Installed;
+        partyStrategyHint.AddThemeFontSizeOverride("font_size", 15);
+        partyStrategyHint.AddThemeColorOverride("font_color", AutopilotTheme.Muted);
+        parent.AddChild(partyStrategyHint);
+        partyStrategy.ItemSelected += _ => RefreshPartyStrategyHint();
+        RefreshPartyStrategyHint();
+        coopPlayInterval = Number(parent, "联机出牌间隔（秒）", 0, 10, .05, config.CoopPlayIntervalSeconds);
+        coopPlayInterval.Name = nameof(AutopilotConfig.CoopPlayIntervalSeconds);
+        coopPlayInterval.TooltipText = "联机全自动时，控制出牌和用药的节奏，默认 1 秒。设为 0 沿用原速。";
+        coopDecisionCooldown = Number(parent, "联机等队友（秒）", 0, 10, .05, config.CoopDecisionCooldownSeconds);
+        coopDecisionCooldown.Name = nameof(AutopilotConfig.CoopDecisionCooldownSeconds);
+        coopDecisionCooldown.TooltipText = "联机全自动时，回合开始和每次行动后，先等队友再计算，默认 5 秒。队友都结束时立即计算。设为 0 关闭。";
+    }
+    private void RefreshPartyStrategyHint()
+    {
+        partyStrategyHint.Text = (CoopStrategy)partyStrategy.Selected switch
+        {
+            CoopStrategy.Follow => "联机时沿用上方的「单人战斗方式」。",
+            CoopStrategy.Coach => "优先采用 CoSpiral 为你选的动作。海克斯战斗由求解器接手。",
+            _ => "CoSpiral 选招，求解器复核斩杀和救援。海克斯战斗由求解器接手。"
+        };
     }
     private static LineEdit Field(VBoxContainer parent,string title,string text,string placeholder){parent.AddChild(Wrap(title));var field=new LineEdit{Text=text,PlaceholderText=placeholder,CustomMinimumSize=new(0,36)};parent.AddChild(field);return field;}
     private static CheckBox Check(VBoxContainer parent,string title,bool pressed)
@@ -587,6 +616,7 @@ public partial class AutopilotPanel : CanvasLayer
         EliteWinRateDropPercent = eliteDrop.Value, EliteHpLossLimit = (int)eliteLoss.Value,
         ProtectHalfHp = protectHalfHp.ButtonPressed,
 #endif
+        PartyStrategy = CoSpiralWorker.Installed ? (CoopStrategy)partyStrategy.Selected : initial.PartyStrategy,
         CoopPlayIntervalSeconds = coopPlayInterval.Value, CoopDecisionCooldownSeconds = coopDecisionCooldown.Value,
         BroadcastMode=broadcast.ButtonPressed,LightweightSolverDiagnostics=lightweightDiagnostics.ButtonPressed,AllowNativeUiFallback=fallback.ButtonPressed,Temperature=initial.Temperature,DeepSeekEconomy=deepSeekEconomy.ButtonPressed,ThinkingEnabled=thinking.Selected==0?null:thinking.Selected==1,UseJsonMode=jsonMode.ButtonPressed};
     internal Func<string>? ReadSpireAdvisorStatus { get; set; }

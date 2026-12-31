@@ -21,10 +21,11 @@ public partial class AutopilotPanel
         navigationPicker.AddItem("纯 API", (int)NavigationEngine.Api);
         navigationPicker.Disabled = true;
 #else
-        navigationPicker.AddItem("SpireAdvisor 优先，API 解释", (int)NavigationEngine.AdvisorExplained);
+        string local = CoSpiralWorker.Installed ? "本地模型" : "SpireAdvisor";
+        navigationPicker.AddItem(local + "优先，API 解释", (int)NavigationEngine.AdvisorExplained);
         navigationPicker.AddItem("纯 API", (int)NavigationEngine.Api);
-        navigationPicker.AddItem("SpireAdvisor 优先，按需调用", (int)NavigationEngine.AdvisorEconomy);
-        navigationPicker.AddItem("仅 SpireAdvisor", (int)NavigationEngine.AdvisorOnly);
+        navigationPicker.AddItem(local + "优先，按需调用", (int)NavigationEngine.AdvisorEconomy);
+        navigationPicker.AddItem("仅用" + local, (int)NavigationEngine.AdvisorOnly);
 #endif
         SelectNavigation(config.Navigation);
         navigationHint = Wrap("");
@@ -55,6 +56,8 @@ public partial class AutopilotPanel
             _ => "模型负责选牌、规划路线和房间决策。"
 #endif
         };
+        if (CoSpiralWorker.Installed && !manual && SelectedNavigation != NavigationEngine.Api)
+            navigationHint.Text = "单人用 SpireAdvisor，联机用 CoSpiral。" + navigationHint.Text;
         if (manual)
         {
 #if SPIRE_AUTOPILOT_WORKSHOP

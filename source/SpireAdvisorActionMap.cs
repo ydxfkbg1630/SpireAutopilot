@@ -29,6 +29,10 @@ internal sealed partial class SpireAdvisorBridge
 
 public sealed partial class GameAdapter
 {
+    internal static bool IsMendTarget(LegalAction action, int zeroBasedSeat) =>
+        action.Kind == "rest" && Member(action.Details, "option") is "MEND" &&
+        Member(action.Details, "targetSeat") is int target && target == zeroBasedSeat + 1;
+
     internal static Node? AdvisorScreen(DecisionFrame frame)
     {
         if (ActiveScreenContext.Instance.GetCurrentScreen() is not Node screen || !LiveVisible(screen) ||
@@ -142,6 +146,8 @@ public sealed partial class GameAdapter
                 var option = Related<NEventOptionButton>(b => ReferenceEquals(b.Option, source), "event", "continue");
                 return Member(option?.Details, "lethal") is true ? null : option;
             case "Rest":
+                if (source is MegaCrit.Sts2.Core.Entities.RestSite.MendRestSiteOption)
+                    return One(a => IsMendTarget(a, aux));
                 return Related<NRestSiteButton>(b => ReferenceEquals(b.Option, source), "rest");
             case "Reward":
                 return Related<NRewardButton>(b => ReferenceEquals(b.Reward, source), "reward");

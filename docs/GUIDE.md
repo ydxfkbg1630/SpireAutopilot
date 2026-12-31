@@ -1,6 +1,6 @@
 # 尖塔全程领航 · 玩家指南
 
-**领航 v0.5.57** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.57) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
+**领航 v0.5.58** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.58) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
@@ -14,15 +14,15 @@
 
 ## Windows
 
-想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Windows-Light.zip)，按下面第 3 步开始安装。
+想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Windows-Light.zip)，按下面第 3 步开始安装。
 
 ### 从工坊切换到完整版
 
 1. 完全退出游戏。在上面的工坊页面点「已订阅」，取消订阅领航，等 Steam 同步完成。此前单独安装过 CombatSolver 或 SpireAdvisor 的玩家，请在游戏的模组列表中停用独立版。
-2. 打开 [v0.5.57 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.57)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.57-Windows-Full.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Windows-Full.zip)。文件名带 `Light` 的是轻量版，`Source code` 是给开发者的源码。
+2. 打开 [v0.5.58 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.58)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.58-Windows-Full.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Windows-Full.zip)。文件名带 `Light` 的是轻量版，`Source code` 是给开发者的源码。
 3. 在 Steam 库中右键《杀戮尖塔 2》，点 **管理 → 浏览本地文件**。在打开的游戏目录中找到 `mods`，首次安装可自行新建。
 4. 解压 ZIP，把里面的 **`SpireAutopilot` 文件夹整体**放进 `mods`。升级时先把旧文件夹移到游戏目录外，再放入新版。下面是完整版的关键文件位置。
-5. 启动游戏，在模组列表中只启用一份「尖塔全程领航」，按游戏提示重启。按 **F8 → 直播 → 战斗方式**，看到 **SpireAdvisor**，再打开 **策略 → 局外决策**，应有四个选项。
+5. 启动游戏，在模组列表中只启用一份「尖塔全程领航」，按游戏提示重启。按 **F8 → 直播 → 单人战斗方式**，看到 **SpireAdvisor**，再打开 **策略 → 局外决策**，应有四个选项。
 6. 工坊版与完整版分别保存连接设置。首次切换时，在新版的「模型」页[测试并保存连接](#api)。想先试试算牌，选「仅战斗辅助」就能开始。
 
 ```text
@@ -46,7 +46,7 @@ Slay the Spire 2/
 
 **轻量版安装与升级**
 
-[下载安卓轻量版（8.8 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-Light.zip)。退出游戏，在原启动配置的模组管理中直接导入 ZIP。若提示「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」，重启游戏。
+[下载安卓轻量版（8.9 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-Light.zip)。退出游戏，在原启动配置的模组管理中直接导入 ZIP。若提示「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」，重启游戏。
 
 点大肥鱼打开设置，选「仅战斗辅助」即可用 CombatSolver 在本机算牌。想让领航自动走图、选牌和购物，请选「全程领航」并连接自己的模型 API。想用本地 SpireAdvisor，请选下方的 ONNX 完整版。
 
@@ -55,14 +55,14 @@ Slay the Spire 2/
 **首次安装 ONNX 完整版，或从外置 APK 版、轻量版切换**
 
 1. 退出游戏，关闭「领航推理助手」。如果另外装了独立的 SpireAdvisor 或 SpireAdvisorONNX，请先停用独立顾问。
-2. 下载 [0.5.57 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
+2. 下载 [0.5.58 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
 3. 如果出现「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」。只启用「尖塔全程领航 · 安卓完整版（内置 ONNX）」，重启游戏。之后直接开游戏即可，旧助手可以一直关闭。
 
-**已装 0.5.56 内置 ONNX 版**
+**已装 0.5.57 内置 ONNX 版**
 
-1. 退出游戏，确认旧版为 0.5.56，名称含「ONNX 测试版」，保留旧版。下载 [ONNX 专用增量包（9.60 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Update-from-0.5.56.zip)。
+1. 退出游戏，确认旧版为 0.5.57，名称含「内置 ONNX」，保留旧版。下载 [ONNX 专用增量包（9.62 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。
 2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
-3. 确认模组列表显示 0.5.57，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
+3. 确认模组列表显示 0.5.58，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
 
 **使用 ONNX 完整版**
 
@@ -74,7 +74,7 @@ Slay the Spire 2/
 
 ## macOS
 
-下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-macOS-Full.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
+下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-macOS-Full.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
 
 1. 退出游戏，在 Steam 库里浏览游戏本地文件。右键游戏的 `.app`，选择「显示包内容」。
 2. 进入 `Contents/MacOS/`，找到或新建 `mods`。把解压出的整个 `SpireAutopilot` 文件夹放进去，确保主程序位于 `Contents/MacOS/mods/SpireAutopilot/SpireAutopilot.dll`。升级时整体替换旧文件夹。
@@ -176,6 +176,10 @@ Slay the Spire 2/
 
 ## 多人联机
 
+**Windows 完整版新增 CoSpiral。** 打开 F8 → 直播 → 多人联机，默认使用「CoSpiral + 求解器」。模型负责选招，求解器复核斩杀和救援。也可选「CoSpiral 优先」或「沿用单人战斗引擎」。
+
+在「策略」页选择本地模型参与的局外决策，单人使用 SpireAdvisor，联机使用 CoSpiral。启用海克斯战斗时，求解器负责符文推演与出牌。
+
 **Windows 上，想用领航的人装即可。** 你可以建房，也可以加入朋友的原版房间。每个人单独切换全自动、顾问或暂停，领航只操作本机角色。
 
 1. 与原版朋友组队时，请先停用额外添加角色、卡牌或改动规则的模组。仍在用 0.5.38 的队友可以升级领航或停用旧版，再重启游戏。
@@ -188,11 +192,13 @@ Slay the Spire 2/
 
 联机求解器会分别计算每位队员受到的多段伤害，优先用手牌减伤或击杀。需要救场时，它可以把允许对队友使用的药水投给队友。遇到流沙时，每位角色的倒计时分开判断。
 
-Windows 两版和安卓轻量版 DLL 已在 Windows 双客户端联机验证，覆盖 9 种选牌药水、结束回合后接药和等待 API 回复时接药。Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
+Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 <a name="hextech"></a>
 
 ## 海克斯大乱斗
+
+**海克斯多回合求解**　求解器会推演后续回合的抽牌、敌方行动和符文效果。打出「孤注一掷」之前，也会考虑下一回合能否活下来。
 
 同时启用领航和 [海克斯大乱斗 0.11.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3747501308)。联机时，**全队用同版海克斯**，领航仍可按个人需要安装。
 
@@ -222,7 +228,7 @@ Windows 两版和安卓轻量版 DLL 已在 Windows 双客户端联机验证，�
 
 模型会读取当前领域、进阶规则、首领和换幕诅咒。内置资料包括 Spire Codex 单人 A10 统计，以及 [SpireNet](https://spirenet.dev/data/) 在游戏 v0.114.0 的 7,000 局战绩。六名角色各有 1,000 局普通 A10，故障机器人另有 1,000 局恐惧 A10。其他角色的恐惧模式参考各自的普通 A10 数据。
 
-三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.57/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
+三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.58/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
 
 </details>
 

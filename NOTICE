@@ -6,6 +6,9 @@ Version 2.0. The bundled CombatSolver assembly retains its MIT license.
 See CombatSolver.LICENSE and CombatSolver.NOTICE.md in the distribution.
 The bundled SpireAdvisor and SpireNet components retain their MIT licenses.
 Their notices are included in the advisor directory.
+Windows Full builds with CoSpiral include code and weights from yzhhr/CoSpiral
+and an encoder adapted from YuuLuo/spire-advisor. See coop/LICENSE,
+coop/LICENSE.SpireNet and coop/NOTICE.md for the MIT licenses and credits.
 Game and other mod assemblies retain their respective terms and licenses.
 
 Slay the Spire 2 is a game by Mega Crit. CombatSolver, RitsuLib,

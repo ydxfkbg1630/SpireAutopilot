@@ -39,7 +39,6 @@ public sealed partial class GameAdapter
     private readonly List<Task> nativeTasks = new();
     private string? nativeFailure;
     private bool selectionWaiting;
-    private (ulong Screen, string Session, string Card)? submittedSelection;
     public bool AllowNativeUiFallback { get; set; }
     public string Status { get; private set; } = "等待游戏场景。";
     public bool InCombat => CombatManager.Instance.IsInProgress;
@@ -94,6 +93,8 @@ public sealed partial class GameAdapter
         SelectedShopCard = null;
         CurrentUpgrade = null;
         SelectionReadyToConfirm = false;
+        picker = null;
+        SubmittedConfirmation = null;
         ToyScreen = 0;
         dispatch.Clear();
         actions.Clear();
@@ -268,14 +269,18 @@ public sealed partial class GameAdapter
             controls = scene is NMapScreen ? [] : Walk(CardSelectionScope(scene)).Where(n => n is NClickableControl || n is NCardHolder).Where(LiveVisible)
                 .Select(n => new { id = n.GetInstanceId(), type = n.GetType().Name, enabled = n is NClickableControl b ? b.IsEnabled : Member(n, "_isClickable") }).ToArray()
         };
-        var stable = JsonSerializer.Serialize(new { state, actions });
+        // The full display state is still sent to the model. Ignore animated
+        // previews and hover labels when validating a deck operation.
+        string? pickerKey = picker?.Key;
+        var stable = pickerKey == null ? JsonSerializer.Serialize(new { state, actions })
+            : JsonSerializer.Serialize(new { pickerKey, bindings = actions.Select(a => new { a.Id, card = (a.Details as ShopCardChoice)?.cardKey }) });
         string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stable)));
         Status = "可决策：" + sceneType;
         // Votes and team resources inform a local decision. Peer activity alone must not
         // invalidate a pending local action or repeatedly start a new model request.
         return new DecisionFrame(token, sceneType,
             coop ? state with { team = CoopRun.Team(run), votes = PartyVotes(scene, player) } : state,
-            actions.ToArray());
+            actions.ToArray()) { PickerKey = pickerKey };
     }
 
     public Task ExecuteAsync(string token, string actionId)
@@ -285,23 +290,24 @@ public sealed partial class GameAdapter
         return Task.CompletedTask;
     }
 
-    internal bool TryExecuteCurrent(string token, string actionId, bool keepPotions = false)
+    internal bool TryExecuteCurrent(string token, string actionId, bool keepPotions = false, DecisionFrame? request = null)
     {
         var fresh = Capture();
-        if (fresh == null || !StringComparer.Ordinal.Equals(token, fresh.Token)) return false;
+        if (fresh == null) return false;
+        if (token != fresh.Token)
+        {
+            if (request?.Token != token || RebindPickerAction(request, fresh, actionId) is not { } bound) return false;
+            actionId = bound.Id;
+        }
         if (!dispatch.TryGetValue(actionId, out var execute))
             throw new InvalidOperationException("动作需要来自当前场景的合法动作列表。");
         // A native purchase/event may await another card-selection screen. Dispatch without awaiting that nested choice.
-        submittedSelection = null;
-        if (fresh.Scene is "NDeckCardSelectScreen" or "NDeckTransformSelectScreen" or "NDeckEnchantSelectScreen"
-            && fresh.Actions.First(a => a.Id == actionId).Details is ShopCardChoice { selected: false } choice
-            && ActiveScreenContext.Instance.GetCurrentScreen() is Node screen
-            && Member(screen, "_completionSource") is { } completion)
-            submittedSelection = (screen.GetInstanceId(), ShopObjectKey(completion), choice.cardKey);
         var selectedAction = fresh.Actions.First(a => a.Id == actionId);
+        var submitted = NextSubmittedSelection(selectedAction);
         bool keep = fresh.Scene == "NRewardsScreen" && (selectedAction.Kind == "continue" || keepPotions && selectedAction.Kind == "reward")
             || fresh.Scene == "NCardRewardSelectionScreen" && openedRewardCards && keepPotions;
         execute();
+        submittedSelection = submitted;
         if (keep) KeepPendingPotions();
         Status = "已提交原生动作：" + actionId;
         return true;
@@ -435,9 +441,13 @@ public sealed partial class GameAdapter
         var prefs = Member(scene, "_prefs");
         Node selectionScope = CardSelectionScope(scene);
         bool preview = !ReferenceEquals(selectionScope, scene);
-        // A preview is mechanical only for the exact single card submitted by this adapter.
-        bool confirmSubmitted = preview && completion != null && selected.Length == 1
-            && submittedSelection == (scene.GetInstanceId(), ShopObjectKey(completion), ShopObjectKey(selected[0]));
+        bool deckOperation = !localCombatChoice && scene is NDeckTransformSelectScreen or NDeckEnchantSelectScreen;
+        bool confirmSubmitted = false;
+        if (player != null && completion != null && (deckOperation || scene is NDeckCardSelectScreen))
+        {
+            picker = ReadPicker(scene, player, completion, selected, prefs, preview, deckOperation);
+            confirmSubmitted = preview && picker.OwnedBy(submittedSelection);
+        }
         var grid = Walk(scene).OfType<NCardGrid>().FirstOrDefault();
         var holders = Walk(scene).OfType<NCardHolder>().Where(LiveVisible).Where(h => h.CardModel != null && h.GetType().Name != "NPreviewCardHolder").ToArray();
         if (scene is NCardRewardSelectionScreen or NChooseACardSelectionScreen)
@@ -502,6 +512,16 @@ public sealed partial class GameAdapter
                 Add(button, preview ? "返回选牌" : "取消本次选牌", "cancel_selection", null, () => Click(button));
         }
         if (localCombatChoice) return scene.GetType().Name;
+        if (deckOperation && picker != null)
+        {
+            BindPickerActions();
+            if (preview && !actions.Any(a => a.Kind == "confirm"))
+            {
+                selectionWaiting = true;
+                Status = "等待选牌预览确认按钮就绪。";
+                return new { selectionEntering = true };
+            }
+        }
         // A native picker can leave its other tiles clickable during confirmation.
         // Once the requested count is reached, another click can undo a valid pick.
         SelectionReadyToConfirm = preview ||

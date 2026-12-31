@@ -11,7 +11,7 @@ $env:STS2_GAME_DATA = 'D:/SteamLibrary/steamapps/common/Slay the Spire 2/data_st
 dotnet build source/SpireAutopilot.csproj -c Release -m:1
 ```
 
-上述命令单独编译领航程序集。包含战斗求解器的可运行版本使用下方的工坊打包命令构建。
+上述命令单独编译领航程序集。v0.5.58 对应的 [内置求解器源码和构建说明](../tools/EmbeddedCombatSolver/README.md) 包含海克斯多回合搜索。构建后将两个程序集放在同一个模组目录。
 
 ## 测试
 

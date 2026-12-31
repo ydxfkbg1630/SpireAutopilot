@@ -38,10 +38,11 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     private bool dispatching;
     private bool coop;
     private readonly CoopSolver partySolver = new();
+    private readonly CoSpiralSession coSpiral = new();
     private readonly CoopCombatPacing partyPacing = new();
     private bool localRemainder;
     private ulong ownerId;
-    private (bool LocalPlan, bool Advisor, CombatMethod Engine)? activeMode;
+    private (bool LocalPlan, bool Advisor, CombatMethod Engine, CoopStrategy Strategy)? activeMode;
     private sealed record CombatSubmission(string Kind, string Label, uint? TargetId, uint? CardIndex, int? PotionSlot)
     {
         internal static CombatSubmission From(ApiCombatOption option) => new(option.Legal.Kind, option.Legal.Label,
@@ -85,6 +86,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
     public event Action<string>? Executed;
     public event Action<Exception>? Failed;
 
+    internal CoSpiralSession CoSpiral => coSpiral;
+    internal void PreloadCoSpiral() => coSpiral.Preload();
+
     public void Tick(AutopilotConfig config, bool localPlan = false)
     {
         var liveBattle = CombatManager.Instance.DebugOnlyGetState();
@@ -95,7 +99,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             return;
         }
         int liveTurn = local.PlayerCombatState?.TurnNumber ?? -1;
-        var mode = (localPlan, config.AdvisorMode, config.BattleMethod);
+        var mode = (localPlan, config.AdvisorMode, config.BattleMethod, config.EffectivePartyStrategy);
         if (!ReferenceEquals(battle, liveBattle) || turn != liveTurn || ownerId != local.NetId
             || !ReferenceEquals(actionQueue, RunManager.Instance.ActionQueueSet)
             || !ReferenceEquals(executor, RunManager.Instance.ActionExecutor))
@@ -150,6 +154,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (manualInput)
         {
+            coSpiral.ClearPosition();
             autoEnd = null;
             manualInput = false;
             partyPacing.Reset();
@@ -178,7 +183,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (pending != null || plan != null) AbandonPlan();
             if (game.CaptureApiCombatFrame() is { ChoiceKey: not null } forced)
             {
-                if (coop && localPlan && config.BattleMethod == CombatMethod.CombatSolver)
+                if (coop && localPlan && (config.EffectivePartyStrategy != CoopStrategy.Follow || config.BattleMethod == CombatMethod.CombatSolver))
                 {
                     if (!WaitingForChoice(forced)) TickSolver(forced, config.AdvisorMode);
                 }
@@ -231,7 +236,14 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         if (coop && WaitingForChoice(frame)) return;
         if (monitorTeam)
         {
-            if (frame.ChoiceKey == null && WaitForTeam(frame, config)) return;
+            if (frame.ChoiceKey == null && WaitForTeam(frame, config))
+            {
+                // Prepare during the user's cooldown. Any peer action invalidates this snapshot.
+                if (localPlan && config.EffectivePartyStrategy != CoopStrategy.Follow &&
+                    localPlays < 64 && !CoopHexRoute.Active(frame.Battle))
+                    coSpiral.Poll(frame, config, out _, out _);
+                return;
+            }
             if (pending is { IsCompleted: false })
             {
                 Progress = new("search", "模型规划本回合", timer?.Elapsed.TotalSeconds);
@@ -240,7 +252,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (localPlan || localRemainder)
         {
-            if (coop && localPlan && config.BattleMethod == CombatMethod.CombatSolver)
+            if (coop && localPlan && config.EffectivePartyStrategy != CoopStrategy.Follow && frame.ChoiceKey == null &&
+                localPlays < 64 && !CoopHexRoute.Active(frame.Battle) && TickCoSpiral(frame, config)) return;
+            if (coop && localPlan && (config.EffectivePartyStrategy != CoopStrategy.Follow || config.BattleMethod == CombatMethod.CombatSolver))
                 TickSolver(frame, config.AdvisorMode);
             else
                 TickLocal(frame, config.AdvisorMode, localPlan);
@@ -323,6 +337,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         long now = Environment.TickCount64;
         if (partyPacing.Observe(now, CoopTeam.Stamp(frame)))
         {
+            coSpiral.ClearPosition();
             // An external change can leave a cached defense legal but pointless.
             // Our own plays open fresh windows and keep their expected follow-ups.
             partySolver.Invalidate();
@@ -634,6 +649,34 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         choiceSubmitted = null;
         return false;
+    }
+
+    private bool TickCoSpiral(ApiCombatFrame frame, AutopilotConfig config)
+    {
+        if (!coSpiral.Poll(frame, config, out var action, out string phase)) return false;
+        ClearSolverAdvice();
+        Hint = null;
+        if (action == null)
+        {
+            Progress = new("search", phase);
+            return true;
+        }
+        if (config.AdvisorMode)
+        {
+            Hint = action.Hint;
+            MarkPrompt(frame, action);
+            Progress = new("advice", phase, CurrentAction: action.Legal.Label);
+            return true;
+        }
+        if (WaitForPlay(frame)) return true;
+        if (Dispatch(action, frame))
+        {
+            Godot.GD.Print($"[CoSpiral] submitted strategy={config.EffectivePartyStrategy} turn={frame.Turn} move={action.Legal.Id}");
+            Progress = new("deployment", phase, CurrentAction: action.Legal.Label);
+        }
+        coSpiral.ClearPosition();
+        partySolver.Reset();
+        return true;
     }
 
     private void TickSolver(ApiCombatFrame frame, bool advisor)
@@ -948,6 +991,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
 
     private void ClearPlanning()
     {
+        coSpiral.ClearPosition();
         partyPacing.Reset();
         partySolver.Reset();
         AbandonPlan();
@@ -1006,5 +1050,9 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         provider.ResetSession();
     }
 
-    public void Dispose() => Reset();
+    public void Dispose()
+    {
+        Reset();
+        coSpiral.Dispose();
+    }
 }
