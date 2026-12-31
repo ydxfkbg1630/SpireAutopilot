@@ -51,7 +51,9 @@ internal static class ForcedChoicePolicy
         bool exhaust = prompt == "TO_EXHAUST";
         bool discard = prompt == "TO_DISCARD";
         bool lose = LosesCard(prompt);
-        bool junk = card.Type is "Status" or "Curse" or "Quest";
+        // Hextech's White Hole is a zero-cost draw card typed as a status.
+        bool junk = card.Type is "Curse" or "Quest" ||
+            card.Type == "Status" && (card.Id != "WHITE_HOLE_CARD" || card.Unplayable);
         if (lose && card.Reserved) return new(-1000, "保留后续计划要打出的手牌。");
         if (discard && card.Sly)
             return new(100 + Math.Min(card.Draw, 5) + Math.Min(card.Block, state.Incoming)

@@ -10,6 +10,7 @@ void Check(bool condition, string behavior)
 var defend = new Card("DEFEND_REGENT", "Skill", 1, Block: 5, Basic: true);
 var strike = new Card("STRIKE_REGENT", "Attack", 1, Damage: 6, Basic: true);
 var burn = new Card("BURN", "Status", Unplayable: true);
+var whiteHole = new Card("WHITE_HOLE_CARD", "Status", Draw: 2);
 var safe = new Situation(Hp: 48, Incoming: 0, Energy: 3, Stars: 2, EnemyHp: 30);
 var threat = safe with { Incoming = 15, Hp = 12 };
 
@@ -19,6 +20,9 @@ Card Exhaust(Situation situation, params Card[] cards) =>
 Check(Exhaust(safe, defend, burn, strike) == burn, "Exhaust the middle curse before useful cards");
 Check(Exhaust(safe, strike, defend, burn) == burn, "Same cards after reordering");
 Check(Exhaust(safe, burn, strike, defend) == burn, "Same cards after moving the curse to the first slot");
+Check(Exhaust(safe, whiteHole, defend, strike) == defend, "Keep Hextech White Hole for zero-cost draw");
+Check(Best([strike, whiteHole], safe, "TO_DISCARD", false).Index == 0, "A playable White Hole is not a wound");
+Check(Best([strike, whiteHole, burn], safe, "HEXTECH_TO_DRAW", false).Index == 1, "Select White Hole for its draw");
 Check(Exhaust(safe, strike, defend) == defend, "Save damage against a harmless intent");
 Check(Exhaust(threat, strike, defend) == strike, "Save block against lethal damage");
 Check(Exhaust(threat with { EnemyHp = 5 }, strike, defend) == defend, "Keep lethal strike");
