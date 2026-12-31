@@ -1,14 +1,14 @@
-# 安卓 0.5.57 内置 ONNX 版的模型转换与打包
+# 安卓 0.5.58 内置 ONNX 版的模型转换与打包
 
 ## 复用上版模型
 
-在仓库根目录运行，准备 Python 3.11 或更高版本、.NET 9 和本机游戏数据目录。下载 [0.5.56 安卓 ONNX 完整包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.56/SpireAutopilot-0.5.56-Android-ONNX-Preview.zip)，将本版内置求解器放到 `artifacts/solver`。可从本版安卓完整包提取该 DLL。它包含海克斯模拟修复，构建时使用 `-p:DebugType=None`。
+在仓库根目录运行，准备 Python 3.11 或更高版本、.NET 9 和本机游戏数据目录。下载 [0.5.57 安卓 ONNX 完整包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.57/SpireAutopilot-0.5.57-Android-ONNX-Full.zip)，将本版内置求解器放到 `artifacts/solver`。可从本版安卓完整包提取该 DLL。它包含海克斯模拟修复，构建时使用 `-p:DebugType=None`。
 
 ```sh
-python tools/Package-AndroidOnnx.py --base SpireAutopilot-0.5.56-Android-ONNX-Preview.zip --solver artifacts/solver/SpireAutopilot.CombatSolver.dll --game /path/to/data_sts2_windows_x86_64 --output artifacts/release
+python tools/Package-AndroidOnnx.py --base SpireAutopilot-0.5.57-Android-ONNX-Full.zip --solver artifacts/solver/SpireAutopilot.CombatSolver.dll --game /path/to/data_sts2_windows_x86_64 --output artifacts/release
 ```
 
-脚本核验旧包、求解器和 ARM64 运行库，编译领航与 ONNX 组件，复用六个角色的模型，生成 `SpireAutopilot-0.5.57-Android-ONNX-Full.zip`。
+脚本核验旧包、求解器和 ARM64 运行库，编译领航与 ONNX 组件，复用六个角色的模型，生成 `SpireAutopilot-0.5.58-Android-ONNX-Full.zip`。
 
 ## 重新转换模型
 
@@ -30,7 +30,7 @@ python tools/Package-AndroidOnnx.py --base SpireAutopilot-0.5.55-Android-PlayerP
 准备同一渠道新旧两份完整 ZIP，按先旧后新的顺序运行以下命令。输出目录使用空目录，避免覆盖已有发布包。
 
 ```sh
-python tools/onnx/package_update.py SpireAutopilot-0.5.56-Android-ONNX-Preview.zip artifacts/release/SpireAutopilot-0.5.57-Android-ONNX-Full.zip artifacts/updates
+python tools/onnx/package_update.py SpireAutopilot-0.5.57-Android-ONNX-Full.zip artifacts/release/SpireAutopilot-0.5.58-Android-ONNX-Full.zip artifacts/updates
 ```
 
 脚本核对六个角色的权重和文件清单，按 SHA-256 选出变化的文件，再校验合并结果。若升级涉及删除旧文件，请发布完整包。安装增量包时，在启动器中取消勾选「完整更新」，再选择「使用新 MOD」。

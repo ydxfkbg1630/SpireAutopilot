@@ -44,8 +44,8 @@ def prepare(args):
     payload = {}
     reuse = not args.library
     if reuse:
-        require(digest(args.base) == "55858aa724d73c21e4160447603fd62fa1569a3f2f6961727b77d7dddc482a1f",
-                "expected 0.5.56 Android ONNX archive")
+        require(digest(args.base) == "741df6e0d433c1592e60c1caaef92ba65d7e9fd9f2cb9a9d4f7355aee950a569",
+                "expected 0.5.57 Android ONNX archive")
     prefix = onnx if reuse else lib
     with ZipFile(args.base) as z:
         # The 0.5.55 full mod is also distributed alone as an upgrade archive.
@@ -56,7 +56,7 @@ def prepare(args):
             base_files(z, payload)
     payload[mod + "SpireAutopilot.CombatSolver.dll"] = args.solver.read_bytes()
     require(hashlib.sha256(payload[mod + "SpireAutopilot.CombatSolver.dll"]).hexdigest()
-            == "62b91b5992622f985c3e6925d1586e015e296a3acfe1b3e54f3f6a9946bf8dde", "Hex Arena solver")
+            == "702117b84fb4fb5ac98ae93bf57874fc92c8d84b1317f557810193686421c620", "Hex Arena solver")
     with ZipFile(args.library or args.base) as z:
         for name, sha in dependencies.items():
             data = read_pinned(z, prefix + name, sha)
@@ -102,7 +102,7 @@ def prepare(args):
 
 def base_files(z, payload):
     previous = json.loads(z.read(mod + "SpireAutopilot.json"))["version"]
-    require(previous in ("0.5.55", "0.5.56"), "base")
+    require(previous in ("0.5.55", "0.5.57"), "base")
     for name in ("CombatSolver.LICENSE", "CombatSolver.NOTICE.md", "advisor/LICENSE", "advisor/NOTICE.txt"):
         payload[mod + name] = z.read(mod + name)
     note = mod + "advisor/NOTICE.txt"

@@ -21,7 +21,7 @@ public partial class AutopilotHost
 
     private bool DispatchNavigation(DecisionFrame frame, LegalAction action, bool keepPotions = false)
     {
-        if (WaitingForNavigation || !game.TryExecuteCurrent(frame.Token, action.Id, keepPotions)) return false;
+        if (WaitingForNavigation || !game.TryExecuteCurrent(frame.Token, action.Id, keepPotions, frame)) return false;
         NavigationSent(frame.Token);
         return true;
     }
