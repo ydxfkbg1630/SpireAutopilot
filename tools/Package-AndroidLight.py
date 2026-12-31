@@ -1,7 +1,7 @@
 """Build Android Light with the solver from the matching Android ONNX release.
 
 python tools/Package-AndroidLight.py --game /path/to/data_sts2_windows_x86_64 \
-  --full SpireAutopilot-0.5.57-Android-ONNX-Full.zip --output artifacts/release
+  --full SpireAutopilot-0.5.58-Android-ONNX-Full.zip --output artifacts/release
 """
 import argparse
 import hashlib
