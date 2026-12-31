@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -63,7 +64,8 @@ internal static partial class HexArena
     private sealed record Trail(Trail? Parent, string Before, HexMove Move, int Turn, int Length);
     private sealed record Branch(object[] Board, Trail? Path, int Cost, bool Used, bool Forced, double Score,
         string Key, int Turn, bool Gambit);
-    private sealed record Finish(Trail Path, double Value, int Turn, int Hp, bool Safe);
+    private sealed record Finish(Trail Path, double Value, int Turn, int Hp, bool Safe,
+        bool CleanWin = false, int Damage = 0);
 
     private static void Retain(List<Branch> beam, Branch candidate, int width)
     {
@@ -82,7 +84,7 @@ internal static partial class HexArena
     }
 
     private static object[] Search(object[] root, ulong id, CancellationToken token, int[] costs, bool requirePotion,
-        bool clearFirst)
+        bool clearFirst, bool stopAtHpTarget, int remainingLoss, Task<int>? advisorHpFloor)
     {
         var watch = Stopwatch.StartNew();
         var original = (CombatState)root[0];
@@ -90,13 +92,16 @@ internal static partial class HexArena
         int startHp = starting.Creature.CurrentHp;
         int startTurn = starting.PlayerCombatState!.TurnNumber;
         bool party = original.Players.Count > 1;
+        int firstEntry = remainingLoss > 0 ? CombatManager.Instance.History.Entries.Count() : 0;
+        int acceptedFloor = 0;
         bool exposed = starting.Creature.HasPower<TheGambitPower>();
         var initial = new Branch(root, null, 0, false, false, 0, HexPosition.Key(original), startTurn, false);
         int evaluated = 0, rejected = 0;
         bool endingKills = false, forcedAvailable = false, done = false;
         Exception? firstError = null;
         Finish? win = null, settled = null, rescue = null, partial = null, defeat = null;
-        int budget = party ? 1450 : 7800;
+        const int soloWindowMs = 7800, maxSoloMs = 22500;
+        int budget = party ? 1450 : soloWindowMs;
         int deadline = budget;
         bool Expired() => rejected >= 48 || (evaluated + rejected >= 1 && watch.ElapsedMilliseconds >= deadline);
         static void Better(ref Finish? slot, Finish option)
@@ -105,19 +110,38 @@ internal static partial class HexArena
                 option.Safe == slot.Safe && option.Value > slot.Value) slot = option;
         }
 
-        foreach (int width in new[] { 1, 4, 10 })
+        // End-of-turn snapshots belong to this search only. If the best partial
+        // path runs out, widen *there*, preserving the actual cards, RNG, potion
+        // costs and rune counters that led to it. Only the Trail escapes the arena.
+        Branch? checkpoint = null;
+        Finish? lastStand = null;
+        bool searchedLastTurn = false;
+        var phaseRoot = initial;
+        int[] widths = [1, 4, 10];
+        // Keep the short co-op budget. Only extend an unresolved solo line,
+        // with a strictly later turn and a shared deadline across all windows.
+        for (int pass = 0; !done && rejected < 48; pass++)
         {
-            // Leave room to try alternative openings when a narrow line stalls.
-            deadline = width switch
+            int index = pass % widths.Length;
+            if (index == 0 && pass > 0)
             {
-                // In co-op the opening pass already runs under a short live-state
-                // budget. Widen only when that pass reaches a terminal board early.
-                1 when !party => budget / 2,
-                4 when !party => budget * 4 / 5,
+                if (party || win != null || checkpoint == null || checkpoint.Turn <= phaseRoot.Turn ||
+                    watch.ElapsedMilliseconds >= maxSoloMs) break;
+                phaseRoot = checkpoint;
+                checkpoint = null;
+                lastStand = null;
+                searchedLastTurn = false;
+                budget = Math.Min(maxSoloMs, (int)watch.ElapsedMilliseconds + soloWindowMs);
+            }
+            int width = widths[index];
+            deadline = party ? budget : width switch
+            {
+                1 => budget - soloWindowMs / 2,
+                4 => budget - soloWindowMs / 5,
                 _ => budget
             };
-            if (done || rejected >= 48 || watch.ElapsedMilliseconds >= budget) break;
-            List<Branch> round = [initial];
+            if (watch.ElapsedMilliseconds >= deadline) continue;
+            List<Branch> round = [phaseRoot];
             while (round.Count > 0 && !done && !Expired())
             {
                 var later = new List<Branch>();
@@ -135,7 +159,7 @@ internal static partial class HexArena
                         var player = Bind(parent.Board, id);
                         var options = Moves(state, player, costs).ToList();
                         int baseCount = options.Count;
-                        int alternateLimit = party ? 0 : width == 1 ? (parent.Path == null ? 4 : 0) : width * 2;
+                        int alternateLimit = party ? 0 : width == 1 ? (ReferenceEquals(parent, phaseRoot) ? 4 : 0) : width * 2;
                         if (parent.Path == null)
                             forcedAvailable = options.Any(s => s.Cost < 0);
                         int turn = parent.Turn;
@@ -149,8 +173,9 @@ internal static partial class HexArena
                             bool end = step.Hand < 0 && step.Potion < 0;
                             // Branch boards have a single owner. The last successor
                             // can take over its parent's isolated board. Retain the
-                            // original root for widening and the party baseline.
-                            var board = i == options.Count - 1 && parent.Path != null && alternateLimit == 0
+                            // roots and the best checkpoint for subsequent passes.
+                            var board = i == options.Count - 1 && alternateLimit == 0 &&
+                                !ReferenceEquals(parent.Board, phaseRoot.Board) && !ReferenceEquals(parent.Board, checkpoint?.Board)
                                 ? parent.Board : fork!.CopyRoot(parent.Board);
                             var sim = (CombatState)board[0];
                             var me = Bind(board, id);
@@ -198,8 +223,17 @@ internal static partial class HexArena
                                 utility += restored * 5.0;
                                 if (party)
                                     utility += sim.Players.Where(p => p != me).Sum(p => p.Creature.CurrentHp - p.Creature.MaxHp) * 4.5;
-                                Better(ref win, new(path, utility, turn, hp, compliant));
-                                if (compliant && (clearFirst || hp + restored >= Math.Min(starting.Creature.MaxHp, startHp + heal) && cost == 0 &&
+                                bool clean = !party && compliant && !used && hp > 0
+                                    && me.Creature.MaxHp >= starting.Creature.MaxHp
+                                    && !sim.Enemies.Any(e => e.IsAlive)
+                                    && !SpentDeathSave(starting, me);
+                                int damage = clean && remainingLoss > 0
+                                    ? Math.Max(startHp - hp, CombatManager.Instance.History.Entries.Skip(firstEntry)
+                                        .OfType<DamageReceivedEntry>().Where(e => ReferenceEquals(e.Receiver, me.Creature))
+                                        .Sum(e => Math.Max(0, e.Result.UnblockedDamage)))
+                                    : 0;
+                                Better(ref win, new(path, utility, turn, hp, compliant, clean, damage));
+                                if (compliant && (clearFirst || stopAtHpTarget && hp + restored >= Math.Min(starting.Creature.MaxHp, startHp + heal) && cost == 0 &&
                                     (!party || sim.Players.All(p => p.Creature.CurrentHp >= original.Players.First(q => q.NetId == p.NetId).Creature.CurrentHp))))
                                 {
                                     done = true;
@@ -210,6 +244,14 @@ internal static partial class HexArena
                             if (lost)
                             {
                                 if (parent.Path == null && end) endingKills = true;
+                                // Keep a real EndTurn, never a self-kill or a speculative
+                                // Gambit. It is usable only if the widest pass on this
+                                // turn finishes with no surviving continuation.
+                                if (!party && end && turn == phaseRoot.Turn && !parent.Gambit && hp <= 0)
+                                {
+                                    double value = ReferenceEquals(parent, phaseRoot) ? double.MinValue : parent.Score;
+                                    Better(ref lastStand, new(path, value, turn, hp, compliant));
+                                }
                                 if (!parent.Gambit)
                                     Better(ref defeat, new(path, (turn - startTurn) * 1000 + length, turn, hp, false));
                                 continue;
@@ -231,7 +273,18 @@ internal static partial class HexArena
                             {
                                 // Compare surviving lines on board quality and progress.
                                 // An extra idle round by itself is never an improvement.
-                                Better(ref settled, outcome);
+                                if (party) Better(ref settled, outcome);
+                                else if (after > phaseRoot.Turn)
+                                {
+                                    // A new window extends its validated prefix. Never let an
+                                    // earlier, higher-HP prefix displace all later progress.
+                                    if (checkpoint == null && (settled == null || !settled.Safe || compliant))
+                                        settled = outcome;
+                                    else Better(ref settled, outcome);
+                                    if (ReferenceEquals(settled, outcome))
+                                        checkpoint = new(board, path, cost, used, forced, score,
+                                            HexPosition.Key(sim), after, false);
+                                }
                             }
                             else if (after == startTurn) Better(ref partial, outcome);
                             var dest = crossed ? later : next;
@@ -247,8 +300,23 @@ internal static partial class HexArena
                 }
                 round = later;
             }
+            if (index == widths.Length - 1 && !party && !Expired() && rejected == 0 &&
+                checkpoint == null && win == null && rescue == null && lastStand != null)
+                searchedLastTurn = true;
+            // Like the ordinary portfolio, finish the pass before testing its
+            // incumbent. The floor is absolute HP before post-combat healing.
+            if (!done && stopAtHpTarget && win is { CleanWin: true })
+            {
+                if (remainingLoss > 0 && win.Damage <= remainingLoss) break;
+                if (startTurn == 1 && advisorHpFloor is { IsCompletedSuccessfully: true }
+                    && advisorHpFloor.Result > 0 && advisorHpFloor.Result < startHp && win.Hp >= advisorHpFloor.Result)
+                {
+                    acceptedFloor = advisorHpFloor.Result;
+                    break;
+                }
+            }
         }
-        var result = win ?? settled ?? rescue ?? partial ?? defeat
+        var result = win ?? (searchedLastTurn ? lastStand : null) ?? settled ?? rescue ?? partial ?? defeat
             ?? throw new InvalidOperationException("海克斯模拟没有可执行的分支", firstError);
         var route = new object[result.Path.Length][];
         for (var t = result.Path; t != null; t = t.Parent)
@@ -259,8 +327,14 @@ internal static partial class HexArena
         }
         var head = route[0];
         return [head[0], head[1], head[2], head[3], evaluated, head[4], head[5], route, win != null,
-            result.Turn - startTurn + 1, result.Hp];
+            result.Turn - startTurn + 1, result.Hp, acceptedFloor, searchedLastTurn];
     }
+
+    private static bool SpentDeathSave(Player before, Player after)
+        => before.Relics.Count(r => r is LizardTail { WasUsed: false } && !r.IsMelted)
+                > after.Relics.Count(r => r is LizardTail { WasUsed: false } && !r.IsMelted)
+            || before.PotionSlots.Count(p => p?.Id.Entry == "FAIRY_IN_A_BOTTLE")
+                > after.PotionSlots.Count(p => p?.Id.Entry == "FAIRY_IN_A_BOTTLE");
     private static readonly HashSet<string> reported = [];
     private static void ReportBranchFailure(Exception ex)
     {

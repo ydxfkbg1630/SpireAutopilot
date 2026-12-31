@@ -212,6 +212,7 @@ public sealed partial class ProviderClient : IDisposable
         bool buttonChoice = frame.Scene switch
         {
             "NMapScreen" => gravity != null,
+            "HextechRuneSelectionScreen" => frame.Actions.Any(a => a.Kind.StartsWith("hex_", StringComparison.Ordinal)),
             "NEventRoom" or "ConnectionTest" => frame.Actions.Any(a => a.Kind == "event"),
             "NDeckCardSelectScreen" or "NDeckEnchantSelectScreen" or "NDeckTransformSelectScreen"
                 or "NCardRewardSelectionScreen" or "NDeckUpgradeSelectScreen" or "NSimpleCardSelectScreen"
@@ -232,6 +233,8 @@ public sealed partial class ProviderClient : IDisposable
             + "ID@row,column rooms>next IDs. M fight, ? event, E elite, R rest, S shop, T chest, B boss, * quest.\n"
             + segments.Legend;
         if (choices != null && frame.Scene != "ConnectionTest") responseFormat = choices.Contract;
+        if (frame.Scene == "HextechRuneSelectionScreen" && choices != null)
+            responseFormat += "按本轮 instruction 评估选项，金色刷新可保留强项并提升另一格的稀有度。输出一个 JSON 对象，右花括号后立即结束。";
         if (gravity != null)
         {
             string rule = gravity["started"]?.GetValue<bool>() == false ? "先进入本幕起点。" :
