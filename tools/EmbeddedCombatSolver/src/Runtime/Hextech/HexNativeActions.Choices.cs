@@ -81,8 +81,14 @@ internal static partial class HexNativeActions
                 };
                 value += 2 * card.CurrentUpgradeLevel + (card.Enchantment != null ? 2 : 0);
                 if (card.Type == CardType.Power) value += 2;
-                bool junk = card.Type is CardType.Status or CardType.Curse or CardType.Quest;
                 bool unplayable = card.Keywords.Contains(CardKeyword.Unplayable);
+                // White Hole is a playable status token. It draws cards when played
+                // and can generate energy on draw. Keep it for Prelude and for
+                // discard/exhaust prompts instead of throwing it away as a status.
+                bool whiteHole = card.Id.Entry == "WHITE_HOLE_CARD" && !unplayable;
+                bool junk = card.Type is CardType.Curse or CardType.Quest ||
+                    card.Type == CardType.Status && !whiteHole;
+                if (whiteHole) value += 2 * card.DynamicVars.Cards.IntValue;
                 bool affordable = !unplayable;
                 if (junk || (unplayable && action == HexHandPriority.Action.Other))
                     value = -10;
@@ -102,7 +108,7 @@ internal static partial class HexNativeActions
                 {
                     int Read(string key) => card.DynamicVars.TryGetValue(key, out var v)
                         ? (int)Math.Clamp(v.BaseValue, 0m, 10000m) : 0;
-                    int hits = Math.Clamp(Math.Max(Read("HitCount"), Read("Repeat")), 1, 100);
+                    int hits = Math.Clamp(Math.Max(Read("Hits"), Math.Max(Read("HitCount"), Read("Repeat"))), 1, 100);
                     score = HexHandPriority.Score(action, card.Id.Entry, value, junk, card.IsSlyThisTurn,
                         affordable && card.GetStarCostWithModifiers() <= pcs.Stars, card.ShouldRetainThisTurn,
                         Math.Max(Read("Damage"), Read("CalculatedDamage")) * hits,

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Models;
 
 namespace CombatSolver;
 
@@ -29,9 +30,15 @@ internal static class HexRuleCatalog
         var players = (IEnumerable<Type>)Property("AllTypes", Property("PlayerRuneMetadata"));
         var enemies = (IEnumerable)Property("AllKinds", Property("MonsterHexMetadata"));
         var forges = (IEnumerable<Type>)Property("AllForgeTypes");
+        // Token cards can be created several turns after capture. Resolve their
+        // actual registered IDs now, including cards that aren't in the deck yet.
+        var cards = hex.GetType("HextechRunes.HextechCatalog")?.GetMethod("GetAllCustomCardTypes", Any)
+            ?.Invoke(null, null) as IEnumerable<Type> ?? hex.GetTypes().Where(t =>
+                !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(typeof(CardModel)));
         return players.Select(t => "rune/" + t.FullName)
             .Concat(enemies.Cast<object>().Select(kind => "enemy/" + kind))
             .Concat(forges.Select(t => "forge/" + t.FullName))
+            .Concat(cards.Select(t => "card/" + t.FullName + "/" + ModelDb.GetById<CardModel>(ModelDb.GetId(t)).Id.Entry))
             .Order(StringComparer.Ordinal).ToArray();
     }
 
@@ -44,7 +51,7 @@ internal static class HexRuleCatalog
             throw new InvalidOperationException("海克斯模拟规则与游戏清单不同 " + string.Join(", ", missing));
         }
         int Count(string prefix) => live.Count(t => t.StartsWith(prefix, StringComparison.Ordinal));
-        Godot.GD.Print($"[HexArena] catalog match runes={Count("rune/")} enemies={Count("enemy/")} forges={Count("forge/")}");
+        Godot.GD.Print($"[HexArena] catalog match runes={Count("rune/")} enemies={Count("enemy/")} forges={Count("forge/")} cards={Count("card/")}");
     }
 
     // Use the target model rather than the spelling of its enclosing rune.
