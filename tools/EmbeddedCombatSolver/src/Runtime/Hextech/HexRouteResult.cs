@@ -44,7 +44,7 @@ internal static class HexRouteResult
             MaxBlockByTurn = At(player.Creature.Block), ActualBlockByTurn = At(player.Creature.Block),
             EnergyLeftByTurn = At(pcs.Energy), PotionCountByTurn = At(used), PotionStrategicCostByTurn = At(0),
             KillsAfterAction = new Dictionary<int, IReadOnlyList<string>>(), CombatEndedTurn = null,
-            DeathTurn = move.PredictedHp <= 0 ? turn : null, OnlyDeathRoutesFound = false,
+            DeathTurn = move.PredictedHp <= 0 ? turn : null, OnlyDeathRoutesFound = move.LossEndTurn,
             IsActEndingBoss = false, BossHpRelief = BossHpRelief.None, Elapsed = elapsed,
             TotalSearchElapsed = elapsed, Continuations = []
         };
