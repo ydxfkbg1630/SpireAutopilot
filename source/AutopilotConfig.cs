@@ -10,6 +10,7 @@ using System.Text.Json.Serialization;
 namespace SpireAutopilot;
 
 public enum NavigationEngine { Api, AdvisorExplained, AdvisorEconomy, AdvisorOnly }
+public enum CoopStrategy { Follow, Coach, Hybrid }
 
 public sealed class AutopilotConfig
 {
@@ -132,6 +133,13 @@ public sealed class AutopilotConfig
         get => solverPlayIntervalSeconds;
         set => solverPlayIntervalSeconds = double.IsFinite(value) ? Math.Clamp(value, 0, 10) : 0;
     }
+    private CoopStrategy partyStrategy = CoopStrategy.Hybrid;
+    public CoopStrategy PartyStrategy
+    {
+        get => partyStrategy;
+        set => partyStrategy = Enum.IsDefined(value) ? value : CoopStrategy.Hybrid;
+    }
+    internal CoopStrategy EffectivePartyStrategy => CoSpiralWorker.Installed ? PartyStrategy : CoopStrategy.Follow;
     private const double DefaultCoopPlayInterval = 1, DefaultCoopDecisionCooldown = 5;
     private double coopPlayIntervalSeconds = DefaultCoopPlayInterval, coopDecisionCooldownSeconds = DefaultCoopDecisionCooldown;
     public double CoopPlayIntervalSeconds

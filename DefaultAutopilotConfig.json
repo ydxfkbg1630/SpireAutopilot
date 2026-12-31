@@ -14,6 +14,7 @@
   "RequestTimeoutSeconds": 90,
   "DecisionDelaySeconds": 0.3,
   "SolverPlayIntervalSeconds": 0,
+  "PartyStrategy": 2,
   "CoopPlayIntervalSeconds": 1,
   "CoopDecisionCooldownSeconds": 5,
   "CardChoicePreviewSeconds": 1,

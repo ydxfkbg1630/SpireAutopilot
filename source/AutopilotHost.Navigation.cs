@@ -51,7 +51,7 @@ public partial class AutopilotHost
         Record($"HybridReward scene={frame.Scene} local={action.Kind}");
         return new(action.Id, "API 暂不可用，本地处理奖励");
     }
-    private string RouteStyle => config.LocalNavigation ? config.Strategy + "\nSpireAdvisor" : config.Strategy;
+    private string RouteStyle => config.LocalNavigation ? config.Strategy + "\n" + LocalNavigator : config.Strategy;
 
     private void StopExplanations()
     {
@@ -72,7 +72,7 @@ public partial class AutopilotHost
             InParty ? "联机选择请手动完成，下一步自动接续。" :
             "请手动完成这一步，场景变化后自动接续。";
         panel.SetDecision(hint);
-        SetStatus("SpireAdvisor · " + hint);
+        SetStatus(LocalNavigator + " · " + hint);
     }
 
     private async Task ExplainLocalAsync(DecisionFrame frame, LegalAction choice, long id)
@@ -199,7 +199,7 @@ public partial class AutopilotHost
                 if (active != null && wording != null)
                     foreach (var (entryId, token) in active.Entries)
                         ApplyExplanation(entryId, token, choice.Label, wording.Render(null));
-                if (presentationOwner == "SpireAdvisor" && chatDecisionEntry == id)
+                if (presentationOwner == LocalNavigator && chatDecisionEntry == id)
                     SetStatus(hint);
                 Godot.GD.Print($"[SpireAutopilot] AdvisorExplanation {frame.Scene}: {error.GetType().Name} http={status ?? 0}");
             }
@@ -238,7 +238,7 @@ public partial class AutopilotHost
 
     private void ShowExplanationStatus(long id, string token, string label, string reason)
     {
-        if ((pendingEntry == id || (pendingEntry == 0 && chatDecisionEntry == id)) && presentationOwner == "SpireAdvisor" &&
+        if ((pendingEntry == id || (pendingEntry == 0 && chatDecisionEntry == id)) && presentationOwner == LocalNavigator &&
             (presentationKey == token || presentationKey == "card-preview:" + token))
             panel.SetModelChoice(Redact(label), reason);
     }

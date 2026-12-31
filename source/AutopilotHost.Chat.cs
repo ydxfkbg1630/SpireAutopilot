@@ -21,7 +21,7 @@ public partial class AutopilotHost
     {
         chatDecisionEntry = entryId;
         lastChatDecision = new(game.RunIdentity, frame.Scene, ChatContext.Snapshot(frame.FullState ?? frame.State),
-            Redact(action), Redact(reason), entryId > 0 ? "SpireAdvisor" : "API");
+            Redact(action), Redact(reason), entryId > 0 ? LocalNavigator : "API");
     }
 
     private (DecisionFrame? Frame, JsonObject? State, IReadOnlyList<LegalAction> Options) CaptureChatState()

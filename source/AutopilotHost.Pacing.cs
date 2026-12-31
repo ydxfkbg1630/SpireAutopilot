@@ -21,7 +21,7 @@ public partial class AutopilotHost
 
     private bool DispatchNavigation(DecisionFrame frame, LegalAction action, bool keepPotions = false)
     {
-        if (WaitingForNavigation || !game.TryExecuteCurrent(frame.Token, action.Id, keepPotions)) return false;
+        if (WaitingForNavigation || !game.TryExecuteCurrent(frame.Token, action.Id, keepPotions, frame)) return false;
         NavigationSent(frame.Token);
         return true;
     }
@@ -34,7 +34,7 @@ public partial class AutopilotHost
             ulong until = navigationReadyAt;
             if (action.Kind == "travel")
             {
-                game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && !InParty);
+                game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && (!InParty || CoopNavigation));
                 // Give deferred map controls a chance to appear. A sole Ancient
                 // entrance or a mod without a drawable path still gets a dwell.
                 ulong layoutDeadline = Time.GetTicksMsec() + 750;

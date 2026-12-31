@@ -193,7 +193,7 @@ public partial class AutopilotHost : Node
         RefreshPartySession();
         if (!exiting)
         {
-            game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && !InParty, enabled && !config.LocalBattleOnly);
+            game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && (!InParty || CoopNavigation), enabled && !config.LocalBattleOnly);
             panel.SetRouteObstacles(game.VisibleRouteAreas());
         }
         UpdateRunExperience();
@@ -317,7 +317,8 @@ public partial class AutopilotHost : Node
     {
         if (enabled) { Pause("已暂停，可手动操作；F9 继续。"); return; }
         // F9 resumes the last applied configuration. Edits stay in the F8 form until Save.
-        if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel)
+        if (!ProviderConfigured && config.BattleMethod == CombatMethod.ApiModel &&
+            (!InParty || config.EffectivePartyStrategy == CoopStrategy.Follow))
         { SetStatus("请填写接口 URL 和模型名。"); panel.ShowPanel(); return; }
         enabled = true;
         nextPoll = clock;
@@ -834,11 +835,12 @@ public partial class AutopilotHost : Node
                 : hex && frame.Actions.Count == 1 ? frame.Actions[0]
                 : hex && !modelConfigured && !config.LocalNavigation ? frame.Actions.FirstOrDefault(a => a.Kind is "confirm" or "hex_rune" or "hex_forge")
                 : retained == null
-                ? (advisorOnly ? AdvisorProgress(frame) : null)
+                ? game.SubmittedConfirmation
+                    ?? (advisorOnly ? AdvisorProgress(frame) : null)
                     ?? (frame.Scene == "NRewardsScreen" && frame.Actions.Count == 1 && LocalDecisionPolicy.RewardsSettled(frame.Actions[0]) ? frame.Actions[0] : null)
                     ?? frame.Actions.FirstOrDefault(a => a.Kind == "claim_replacement")
                     ?? (advisorOnly && frame.Actions.Any(a => a.Details is GameAdapter.AdvisorPotion) ? null : route.PlannedTravel(frame))
-                    ?? (config.LocalNavigation && !InParty && frame.Scene == "NMapScreen" &&
+                    ?? (config.LocalNavigation && (!InParty || CoopNavigation) && frame.Scene == "NMapScreen" &&
                         frame.Actions is [{ Kind: "travel" } soleExit] ? soleExit : null)
                     ?? (frame.Scene == "NSimpleCardsViewScreen" ? LocalDecisionPolicy.Choose(frame) : null)
                     ?? (config.LocalMechanicalActions && game.ToyScreen == 0 ? LocalDecisionPolicy.Choose(frame) : null)
@@ -847,7 +849,7 @@ public partial class AutopilotHost : Node
             {
                 savedModelCalls++;
                 bool travel = localAction.Kind == "travel";
-                if (travel && (route.IsGravity || config.LocalNavigation && !InParty))
+                if (travel && (route.IsGravity || config.LocalNavigation && (!InParty || CoopNavigation)))
                     game.PreviewMapRoute(route, frame, localAction);
                 BeginCurrent(config.AdvisorMode ? "顾问" : "领航", travel
                     ? route.IsGravity ? "重力地图 · 下一站" : "沿本幕路线前进"
@@ -876,18 +878,29 @@ public partial class AutopilotHost : Node
                 if (localWaitToken == frame.Token && clock < nextLocalAttempt) return;
                 if (localWaitToken != frame.Token)
                 {
-                    BeginCurrent("SpireAdvisor", frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene), frame.Token);
+                    BeginCurrent(LocalNavigator, frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene), frame.Token);
                     panel.SetPetMotion("thinking");
                     panel.SetDecision("正在比较当前选项");
                 }
                 AdvisorDecisionStatus status = AdvisorDecisionStatus.NoDecision;
-                if (advisorOnly)
+                if (CoopNavigation && !hex)
+                    (localDecision, status) = await apiCombat.CoSpiral.ChooseRoomAsync(frame, advisorOnly, cts.Token);
+                else if (advisorOnly)
                     (localDecision, status) = await SpireAdvisorStrategy.ChooseOnlyAsync(frame, cts.Token);
                 else if (!InParty && !hex && !(hybridReward && RewardApiCoolingDown && failedRewardToken == frame.Token))
                     localDecision = await SpireAdvisorStrategy.ChooseAsync(frame, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
-                if (!enabled || exiting || requestGeneration != generation ||
-                    game.Capture() is not { } live || frame.Token != live.Token) return;
+                if (!enabled || exiting || requestGeneration != generation || game.Capture() is not { } live) return;
+                if (frame.Token != live.Token)
+                {
+                    if (!GameAdapter.SamePicker(frame, live)) return;
+                    if (localDecision != null)
+                    {
+                        var bound = GameAdapter.RebindPickerAction(frame, live, localDecision.ActionId);
+                        if (bound == null) return;
+                        localDecision = localDecision with { ActionId = bound.Id };
+                    }
+                }
                 frame = live;
                 if (localDecision != null && !frame.Actions.Any(a => a.Id == localDecision.ActionId))
                     localDecision = null;
@@ -899,7 +912,7 @@ public partial class AutopilotHost : Node
                         localDecision = new ModelDecision(ball.Id, config.Navigation == NavigationEngine.AdvisorExplained
                             ? "" : "按当前资源和首领解锁进度选择下一站。");
                 }
-                else if (advisorOnly || frame.Scene == "NMapScreen" && localDecision == null && !modelConfigured)
+                else if (advisorOnly || !modelConfigured && (CoopNavigation && !hex || frame.Scene == "NMapScreen" && localDecision == null))
                 {
                     // The scan may have yielded while a purchase, a vote or a picker was settling.
                     // Only score and execute actions from the re-captured, unchanged native frame.
@@ -964,7 +977,7 @@ public partial class AutopilotHost : Node
                 pendingEntry = saved.EntryId;
                 journal.SetOutcome(pendingEntry, outcome);
                 RefreshJournal();
-                BeginCurrent(saved.Local ? "SpireAdvisor" : "模型", SceneTitle(frame.Scene), frame.Token);
+                BeginCurrent(saved.Local ? LocalNavigator : "模型", SceneTitle(frame.Scene), frame.Token);
             }
             else if (localDecision != null)
             {
@@ -973,7 +986,7 @@ public partial class AutopilotHost : Node
                 reason = Redact(decision.Reason);
                 savedModelCalls++;
                 string title = frame.Scene == "NMapScreen" ? "选择下一站" : SceneTitle(frame.Scene);
-                string source = reason.Length > 0 ? "本地规则" : "SpireAdvisor";
+                string source = reason.Length > 0 ? "本地规则" : LocalNavigator;
                 AddEntry(source, title, action.Label, reason, outcome, true);
                 retained = new(frame.Token, pendingEntry, action.Id, reason, config, true);
                 retainedDecision = decision;
@@ -1026,7 +1039,13 @@ public partial class AutopilotHost : Node
                 if (fresh == null || (recovered ? frame.Token != fresh.Token : !SameAdviceFrame(frame, fresh)))
                 { if (!recovered) provider.DiscardLastDecision(); Record("场景已更新，重新读取局面。"); nextPoll = clock + .5; return; }
                 modelThinking = false;
-                action = fresh.Actions.Single(item => item.Id == decision.ActionId);
+                if (frame.PickerKey != null && frame.Token != fresh.Token)
+                {
+                    if (GameAdapter.RebindPickerAction(frame, fresh, decision.ActionId) is not { } bound)
+                    { provider.DiscardLastDecision(); return; }
+                    action = bound;
+                }
+                else action = fresh.Actions.Single(item => item.Id == decision.ActionId);
                 frame = fresh;
                 reason = Redact(string.IsNullOrWhiteSpace(decision.Reason) ? decision.ReasoningSummary ?? "" : decision.Reason);
                 AddEntry(recovered ? "本地规则" : "模型", SceneTitle(frame.Scene), action.Label, reason, outcome, true);
@@ -1072,6 +1091,7 @@ public partial class AutopilotHost : Node
                 nextPoll = clock + .3;
                 return;
             }
+            apiCombat.CoSpiral.SubmittedRoom(frame.Token, action.Id);
             if (action.Kind == "close_shop") exitedLocalShop = game.ShopVisit;
             lastAdvisorShopAction = advisorOnly && game.CurrentShop != null ? action.Kind : null;
             if (advisorOnly && action.Details is GameAdapter.ShopSwap exchange) pendingShopSwap = exchange;
@@ -1170,7 +1190,7 @@ public partial class AutopilotHost : Node
         double seconds = Math.Clamp(config.CardChoicePreviewSeconds, 0, 10);
         if (seconds <= 0) return false;
 
-        BeginCurrent(retained?.Local == true ? "SpireAdvisor" : "模型", "选牌预览", "card-preview:" + token);
+        BeginCurrent(retained?.Local == true ? LocalNavigator : "模型", "选牌预览", "card-preview:" + token);
         string headline = Redact(action.Label);
         panel.SetModelChoice(headline, Redact(reason));
         var tree = GetTree();

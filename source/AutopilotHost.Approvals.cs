@@ -46,6 +46,7 @@ public partial class AutopilotHost
             now.cardKey == card.cardKey && now.selected == card.selected : current.Details is not ShopCardChoice);
 
     private bool SameAdviceFrame(DecisionFrame requested, DecisionFrame fresh) => requested.Token == fresh.Token ||
+        GameAdapter.SamePicker(requested, fresh) || requested.PickerKey == null &&
         config.AdvisorMode && requested.Scene != GameAdapter.HexScreen && requested.Scene == fresh.Scene && requested.Actions.Count == fresh.Actions.Count &&
         requested.Actions.All(option => fresh.Actions.Any(current => current.Id == option.Id && SameAdviceTarget(option, current)));
 
