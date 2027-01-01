@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from zipfile import ZipFile
 
 EDITIONS = ("Windows-Full", "Windows-Light", "macOS-Full", "macOS-Light", "Android-ONNX-Full")
 CHECKSUMS = "SHA256SUMS.txt"
@@ -27,7 +28,7 @@ def release_files(version, assets, notes, folder):
         if not bases or (current == (0, 5, 59) and bases != {"0.5.58"}):
             raise SystemExit(f"Missing or invalid update base for {version}")
         labels.update(set(EDITIONS) - {"Android-ONNX-Full"}, {"Android-Light"})
-        required.update(VOICE_PACKS | {prefix + "Desktop-Models.zip", CHECKSUMS})
+        required.update(VOICE_PACKS | {CHECKSUMS})
         local.update(p.name for p in folder.glob("SpireAutopilot-Voice-*.zip") if p.is_file())
         if (folder / CHECKSUMS).is_file():
             local.add(CHECKSUMS)
@@ -47,6 +48,42 @@ def release_files(version, assets, notes, folder):
     if bases and "完整更新" not in notes:
         raise SystemExit("Explain the launcher's 完整更新 option")
     return required
+
+
+def verify_overlay(path):
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(set(names)) != len(names):
+            raise SystemExit(f"Duplicate files in {path.name}")
+        platform = path.name.split("-")[2]
+        targets = {"Windows": {"win-x64"}, "Android": {"android-arm64"},
+                   "macOS": {"osx-x64", "osx-arm64"}}[platform]
+        root = "SpireAutopilot/"
+        voice = root + "voice/"
+        native = voice + "native/"
+        actual = {n[len(native):].split("/")[0] for n in names
+                  if n.startswith(native) and "/" in n[len(native):]}
+        if actual != targets:
+            raise SystemExit(f"Wrong voice runtimes in {path.name}")
+        libraries = {"Windows": ("onnxruntime.dll", "sherpa-onnx-c-api.dll"),
+                     "Android": ("libonnxruntime.so", "libsherpa-onnx-c-api.so"),
+                     "macOS": ("libonnxruntime.dylib", "libsherpa-onnx-c-api.dylib")}
+        required = {native + target + "/" + lib for target in targets for lib in libraries[platform]}
+        required.update(voice + "models/" + model for model in (
+            "asr/model.int8.onnx", "asr/tokens.txt", "dafeiyu/model.onnx", "dafeiyu/MODEL_CARD.txt",
+            "dafeiyu/lexicon.txt", "dafeiyu/date.fst", "dafeiyu/phone.fst", "dafeiyu/number.fst",
+            "dafeiyu/tokens.txt", "tts/model.int8.onnx", "tts/voices.bin", "tts/lexicon-zh.txt",
+            "tts/tokens.txt", "NOTICE.txt", "NOTICE-Kokoro.txt"))
+        if "-Light-" not in path.name:
+            if platform == "Android":
+                required.update(root + "advisor/onnx/models/" + card + ".onnx"
+                                for card in ("SILENT", "IRONCLAD"))
+            else:
+                required.update(root + "advisor/models/" + weight for weight in
+                                ("IRONCLAD-dread-v20261228.pt", "SILENT-dread-u4484-ema.pt"))
+        missing = required - {i.filename for i in archive.infolist() if i.file_size}
+        if missing:
+            raise SystemExit(f"Incomplete update {path.name}: {sorted(missing)}")
 
 
 def read_checksums(folder, required):
@@ -84,6 +121,8 @@ def main():
     for name in sorted(required):
         asset = assets[name]
         path = args.folder / name
+        if version == "0.5.59" and "-Update-from-" in name:
+            verify_overlay(path)
         if asset["state"] != "uploaded" or asset["size"] != path.stat().st_size:
             raise SystemExit(f"Size or upload status mismatch: {name}")
         with path.open("rb") as stream:

@@ -5,7 +5,7 @@
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 装模组，或从工坊换到完整版 | [Windows](#windows) · [Android](#android) · [macOS](#macos) |
-| 已安装 0.5.58，想少下载一些 | [增量更新](#update) |
+| 从 0.5.58 升级 | [按平台选一个增量包](#update) |
 | 和 AI 队友交流 | [队伍群聊与私聊](#chat) · [离线语音包](#voice) |
 | 看 AI 打一场，或者跟着提示自己打 | [第一次进游戏](#start) · [顾问和地图](#advisor) |
 | 让 AI 走图、选牌、逛商店 | [连接模型与费用](#api) · [选择战斗和局外引擎](#engines) |
@@ -18,7 +18,7 @@
 
 ## 从 0.5.58 增量更新
 
-适用于 0.5.58 首发版和海克斯热修版。先退出游戏，保留旧版。首次安装、从更早版本升级、切换轻量版和完整版，或从安卓外置助手版迁移，请用[新装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)。Steam 订阅版由工坊更新。
+**只下载与原平台和版本对应的一个 ZIP。** 适用于 0.5.58 首发版和海克斯热修版。先退出游戏，保留旧版。首次安装、从更早版本升级、切换轻量版和完整版，或从安卓外置助手版迁移，请用[新装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)。Steam 订阅版由工坊更新。
 
 | 平台 | 已装轻量版 | 已装完整版 |
 | --- | --- | --- |
@@ -26,9 +26,11 @@
 | Android | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light-Update-from-0.5.58.zip) | [ONNX 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Update-from-0.5.58.zip) |
 | macOS | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light-Update-from-0.5.58.zip) | [完整版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full-Update-from-0.5.58.zip) |
 
-**Windows 和 macOS 手动安装**　解压对应的增量包，打开包里的 `SpireAutopilot`，把里面的文件合并到原模组目录，覆盖同名文件，保留其余内容。Mac 请在访达中选择「合并」。**桌面完整版再用同样的方法合并[共用模型包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Desktop-Models.zip)**，更新铁甲战士和静默猎手，其他四份权重沿用旧版。
+六个增量包均含[大肥鱼和 Kokoro 两套语音](#voice)、共用的中文识别模型及对应平台的运行库。三个完整版增量包还会更新铁甲战士和静默猎手的权重，其余四份沿用旧版。
 
-**Android**　确认原模组名是「内置 ONNX」还是「安卓轻量版」，在原启动配置导入对应的增量 ZIP。遇到「MOD ID 冲突」时，**取消勾选「完整更新」，再点「使用新 MOD」**。ONNX 增量包已含两份新权重。若启动器仅支持完整更新，请改用[安卓新装包](#android)。
+**Windows 和 macOS**　解压增量包，打开包里的 `SpireAutopilot`，把里面的文件合并到原模组目录，覆盖同名文件，保留其余内容。Mac 请在访达中选择「合并」。
+
+**Android**　确认原模组名是「内置 ONNX」还是「安卓轻量版」，在原启动配置导入对应的增量 ZIP。遇到「MOD ID 冲突」时，**取消勾选「完整更新」，再点「使用新 MOD」**。若启动器仅支持完整更新，请改用[安卓新装包](#android)。
 
 重启游戏，在模组列表确认版本为 0.5.59。使用安卓完整版的玩家再确认名称含「内置 ONNX」。
 
@@ -217,15 +219,20 @@ Slay the Spire 2/
 
 ### 免费离线语音
 
-Windows x64、Android ARM64、Apple Silicon 与 Intel Mac 共用语音包，选一份即可。
+**增量升级用户**　两套语音已装好，直接开启即可。默认大肥鱼音色仅限个人非商业使用。想用开源 Kokoro，退出游戏，把模组目录下的 `voice/models/dafeiyu` 文件夹改名为 `dafeiyu.off`，再启动游戏。改回原名并重启即可切回大肥鱼。
+
+**首次安装和 Steam 订阅用户**　想用语音时从下方选一份。两种语音包都支持 Windows x64、Android ARM64、Apple Silicon 和 Intel Mac。
 
 - [大肥鱼个人体验版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-DaFeiYu-ZH-2.zip)　鱼鱼酱 v2，含自然、轻柔、元气三种风格，仅限个人非商业使用。
 - [开源模型版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-Open-ZH-2.zip)　Kokoro 中文清亮、温柔、活泼三种声线。
 
-1. 解压后把 `voice` 放进已安装的 `SpireAutopilot` 目录，与 `SpireAutopilot.dll` 同级。安卓从启动器的模组文件目录进入。切换音色包时整体替换 `voice`。
-2. 在「设置 → 大肥鱼」开启「在对话窗使用语音」，选好声线或风格，点「试听声音」，保存设置。
-3. 打开对话，选好聊天对象。清空输入框后点「录音」，问「我还有多少血」，再点「发送」。每次最多 20 秒。「停止」可取消录音、识别或朗读。想听文字消息，勾选「文字回复也朗读」。
-4. 若只能试听，检查游戏和启动器的麦克风权限。手机可用键盘麦克风，Mac 可用系统听写。
+单独安装语音包时，解压后把 `voice` 放进已安装的模组目录，与 `SpireAutopilot.dll` 同级。安卓从启动器的模组文件目录进入。
+
+**开启和使用**
+
+1. 在「设置 → 大肥鱼」开启「在对话窗使用语音」，选好声线或风格，点「试听声音」，保存设置。
+2. 打开对话，选好聊天对象。清空输入框后点「录音」，问「我还有多少血」，再点「发送」。每次最多 20 秒。「停止」可取消录音、识别或朗读。想听文字消息，勾选「文字回复也朗读」。
+3. 若只能试听，检查游戏和启动器的麦克风权限。手机可用键盘麦克风，Mac 可用系统听写。
 
 识别和朗读都在本机 CPU 上完成。语音询问战况、资源和最近建议时，可由本机回答。开启「开放式问题交给聊天模型」后，其他语音问题会转成文字交给配置的模型，按服务商规则计费。
 
