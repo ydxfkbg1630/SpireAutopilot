@@ -71,7 +71,7 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 
 安卓完整版从 0.5.56 之后统一使用内置 ONNX，源码分支为 `android/native-onnx-<版本>`。外置助手 APK 版保留在历史发行页。安卓轻量版来自 `android-workshop/<版本>`，使用 CombatSolver 和触屏界面。Windows 与 macOS 各自继续提供完整版和轻量版。
 
-每次发布在更新说明中邀请外置 APK 用户改用 ONNX 完整包，并附本版下载链接。安卓公告也要写明迁移方式。完整包可直接覆盖，增量包仅适用于标注的旧 ONNX 版本，提示玩家先取消勾选「完整更新」。用新旧完整包生成增量包，确认合并后的文件与全新安装一致。涉及删除旧文件时改发完整包。
+每次发布在更新说明中邀请外置 APK 用户改用 ONNX 完整包，并附本版下载链接。安卓公告也要写明迁移方式。完整包可直接覆盖。增量包仅适用于标注的起始版本，分别提供轻量版和 ONNX 完整版，提示玩家先取消勾选「完整更新」。用同一类型的新旧安装包生成差异，确认合并后模组本体与全新安装一致，另行核对随增量包提供的语音资源。涉及删除旧文件时改发完整包。
 
 各平台分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
 
@@ -113,12 +113,19 @@ $prefix = "./artifacts/release/SpireAutopilot-$version"
 py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows-Full.zip" --cache ./downloads/mac
 ```
 
-发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-Light` 和 `Android-ONNX-Full`。增量包使用同平台名称加 `-Update-from-<起始版本>`，安卓 ONNX 版使用 `Android-ONNX-Update-from-<起始版本>`。桌面完整版共用的差异权重单列为 `Desktop-Models`，可选语音包以 `SpireAutopilot-Voice-` 开头。已发布的旧附件沿用原文件名，保留外部下载链接。
+发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-Light` 和 `Android-ONNX-Full`。增量包使用同平台名称加 `-Update-from-<起始版本>`，安卓 ONNX 版使用 `Android-ONNX-Update-from-<起始版本>`。已发布的增量包沿用原文件名，保留外部下载链接。
+
+从 0.5.58 升到 0.5.59，每个平台、每种版本只需一个增量 ZIP。六个增量包均在 `voice` 目录下合并大肥鱼和 Kokoro 两套语音资源，保留一份共用的中文识别模型，以及对应平台的运行库和授权说明。三个完整版增量包还需打入对应平台的铁甲战士和静默猎手新权重，复用旧版其余四份。首次安装和 Steam 订阅用户另有两个以 `SpireAutopilot-Voice-` 开头的可选语音包。
 
 将同版本的桌面版和安卓安装包放到发行目录。`$notes` 指向本次更新说明，包含完整包和适用的增量包链接。下方命令将安卓迁移提示合入发布正文。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
 
 ```powershell
-$packages = (Get-ChildItem -Path "$prefix-*.zip", "./artifacts/release/SpireAutopilot-Voice-*.zip" -File).FullName
+py -3 tools/Bundle-Updates.py ./artifacts/0.5.58 ./artifacts/release ./artifacts/release --base 0.5.58 --version $version
+if ($LASTEXITCODE) { throw "增量包制作失败" }
+$archives = Get-ChildItem ./artifacts/release/SpireAutopilot-*.zip -File | Sort-Object Name
+$sums = "./artifacts/release/SHA256SUMS.txt"
+$archives | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $_.Name } | Set-Content -LiteralPath $sums -Encoding ASCII
+$packages = @($archives.FullName) + $sums
 $notice = (Get-Content -Raw -Encoding UTF8 ./docs/releases/ANDROID.md).Trim()
 $body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notes
 if (-not $body.Contains($notice)) { $body = "$notice`n`n$body" }

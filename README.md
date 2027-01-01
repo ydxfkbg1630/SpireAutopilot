@@ -19,7 +19,7 @@
 | [**Android · ARM64**](docs/GUIDE.md#android) | [下载轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light.zip) | [下载 ONNX 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Full.zip) |
 | [**macOS**](docs/GUIDE.md#macos) | [下载轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light.zip) | [下载完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full.zip) |
 
-**已经装了 v0.5.58？** [按平台下载增量包](docs/GUIDE.md#update)。Windows、macOS 手动安装的完整版另需一份共用模型包。安卓 ONNX 增量包已包含战士和猎手的新权重，导入时取消勾选「完整更新」。
+**从 v0.5.58 手动升级，只下载[对应的一个增量包](docs/GUIDE.md#update)。** 六个增量包均含大肥鱼和 Kokoro 两套离线语音，完整版还含铁甲战士和静默猎手的新权重。安卓导入增量包时取消勾选「完整更新」。Steam 订阅版由工坊自动更新。
 
 **安卓完整版采用内置 ONNX。** 仍在用「领航推理助手」APK 的玩家可换用 ONNX 完整包。六名角色的模型随游戏自动加载，省去每次启动助手的步骤。
 
@@ -29,7 +29,7 @@
 
 **[队伍群聊和私聊](docs/GUIDE.md#chat)**　点大肥鱼打开对话，问「大家还有多少血」，或点名说「@战士 先留着药水」。每位 AI 会根据提问和自己的局面决定是否接话。想换个名字，房主可以自定义，也可以从 3,000 个名字里随机选。
 
-**[离线语音](docs/GUIDE.md#voice)**　另装一份语音包，就能按「录音」提问、听大肥鱼回答。中文识别和朗读都在本机运行。气泡太窄、字太小，可以在 **F8 → 大肥鱼** 调整。
+**[离线语音](docs/GUIDE.md#voice)**　增量升级后，在 **F8 → 大肥鱼** 开启语音就能按「录音」提问、听回复。默认大肥鱼音色仅限个人非商业使用，也可切换到开源 Kokoro。首次安装和 Steam 订阅用户可按需选装一套语音包。
 
 **[联机海克斯](docs/GUIDE.md#hextech)**　AI 队友各自选符文、锻造并确认领取。想给敌方保留一点挑战，在 **F8 → 策略** 里限制每局移除敌方海克斯的次数。
 
