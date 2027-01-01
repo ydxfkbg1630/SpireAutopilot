@@ -50,7 +50,7 @@ def release_files(version, assets, notes, folder):
     return required
 
 
-def verify_overlay(path):
+def verify_package(path):
     with ZipFile(path) as archive:
         names = archive.namelist()
         if len(set(names)) != len(names):
@@ -63,6 +63,10 @@ def verify_overlay(path):
         native = voice + "native/"
         actual = {n[len(native):].split("/")[0] for n in names
                   if n.startswith(native) and "/" in n[len(native):]}
+        if "-Light-" in path.name or path.name.endswith("-Light.zip"):
+            if any(n.startswith((voice, root + "advisor/")) for n in names):
+                raise SystemExit(f"Unexpected bundled models in {path.name}")
+            return
         if actual != targets:
             raise SystemExit(f"Wrong voice runtimes in {path.name}")
         libraries = {"Windows": ("onnxruntime.dll", "sherpa-onnx-c-api.dll"),
@@ -74,7 +78,11 @@ def verify_overlay(path):
             "dafeiyu/lexicon.txt", "dafeiyu/date.fst", "dafeiyu/phone.fst", "dafeiyu/number.fst",
             "dafeiyu/tokens.txt", "tts/model.int8.onnx", "tts/voices.bin", "tts/lexicon-zh.txt",
             "tts/tokens.txt", "NOTICE.txt", "NOTICE-Kokoro.txt"))
-        if "-Light-" not in path.name:
+        if "-Update-from-" not in path.name:
+            models = [n for n in names if n.startswith(root + "advisor/") and n.endswith((".pt", ".onnx"))]
+            if len(models) != 6:
+                raise SystemExit(f"Expected six character models in {path.name}")
+        if path.name.startswith("SpireAutopilot-0.5.59-"):
             if platform == "Android":
                 required.update(root + "advisor/onnx/models/" + card + ".onnx"
                                 for card in ("SILENT", "IRONCLAD"))
@@ -83,7 +91,23 @@ def verify_overlay(path):
                                 ("IRONCLAD-dread-v20261228.pt", "SILENT-dread-u4484-ema.pt"))
         missing = required - {i.filename for i in archive.infolist() if i.file_size}
         if missing:
-            raise SystemExit(f"Incomplete update {path.name}: {sorted(missing)}")
+            raise SystemExit(f"Incomplete package {path.name}: {sorted(missing)}")
+
+
+def compare_update(path):
+    stem = path.name.split("-Update-from-")[0]
+    if stem.endswith("-Android-ONNX"):
+        stem += "-Full"
+    with ZipFile(path) as update, ZipFile(path.with_name(stem + ".zip")) as install:
+        for item in update.infolist():
+            full = install.getinfo(item.filename)
+            if (item.file_size, item.CRC, item.external_attr) != (full.file_size, full.CRC, full.external_attr):
+                raise SystemExit(f"Update differs from installation: {path.name} {item.filename}")
+        if path.name.startswith("SpireAutopilot-0.5.59-"):
+            def voices(archive):
+                return {n for n in archive.namelist() if n.startswith("SpireAutopilot/voice/")}
+            if voices(update) != voices(install):
+                raise SystemExit(f"Voice inventory mismatch: {path.name}")
 
 
 def read_checksums(folder, required):
@@ -121,8 +145,11 @@ def main():
     for name in sorted(required):
         asset = assets[name]
         path = args.folder / name
-        if version == "0.5.59" and "-Update-from-" in name:
-            verify_overlay(path)
+        if name.startswith(f"SpireAutopilot-{version}-") and tuple(map(int, version.split("."))) >= (0, 5, 59):
+            if version == "0.5.59" or "-Update-from-" not in name:
+                verify_package(path)
+            if "-Update-from-" in name:
+                compare_update(path)
         if asset["state"] != "uploaded" or asset["size"] != path.stat().st_size:
             raise SystemExit(f"Size or upload status mismatch: {name}")
         with path.open("rb") as stream:
