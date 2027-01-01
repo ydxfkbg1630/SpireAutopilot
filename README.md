@@ -11,7 +11,12 @@
 
 ## 下载 v0.5.59
 
-适配《杀戮尖塔 2》公开测试版 **v0.115.0**。轻量版自带 **CombatSolver**，本机算牌，接入自己的 API 后还能走图选牌。完整版另含 **SpireAdvisor**，默认由本机先选，API 补充理由。使用模型服务按提供商规则计费。[纯本地设置](docs/GUIDE.md#engines)
+适配《杀戮尖塔 2》公开测试版 **v0.115.0**。按平台和版本选一个 ZIP 即可。
+
+- **完整版**　自带 CombatSolver、SpireAdvisor、六名角色的权重、大肥鱼和 Kokoro 两套离线语音、中文识别模型及本机运行库。默认由本地模型先选，API 补充理由，也可[全程使用本地模型](docs/GUIDE.md#engines)。
+- **轻量版**　新装包和增量包均约 19 MiB。自带 CombatSolver，接入自己的 API 后还能走图选牌。语音可选装。
+
+使用外部模型服务按提供商规则计费。
 
 | 安装教程 | 轻量版下载 | 完整版下载 |
 | :--- | :--- | :--- |
@@ -19,7 +24,7 @@
 | [**Android · ARM64**](docs/GUIDE.md#android) | [下载轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light.zip) | [下载 ONNX 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Full.zip) |
 | [**macOS**](docs/GUIDE.md#macos) | [下载轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light.zip) | [下载完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full.zip) |
 
-**从 v0.5.58 手动升级，只下载[对应的一个增量包](docs/GUIDE.md#update)。** 六个增量包均含大肥鱼和 Kokoro 两套离线语音，完整版还含铁甲战士和静默猎手的新权重。安卓导入增量包时取消勾选「完整更新」。Steam 订阅版由工坊自动更新。
+**从 v0.5.58 手动升级，只下载[对应的一个增量包](docs/GUIDE.md#update)。** 完整版升级后与新装内容一致。增量包带齐语音资源和铁甲战士、静默猎手的新权重，沿用其余四名角色的权重。安卓导入增量包时取消勾选「完整更新」。Steam 订阅版由工坊自动更新。
 
 **安卓完整版采用内置 ONNX。** 仍在用「领航推理助手」APK 的玩家可换用 ONNX 完整包。六名角色的模型随游戏自动加载，省去每次启动助手的步骤。
 
@@ -29,7 +34,7 @@
 
 **[队伍群聊和私聊](docs/GUIDE.md#chat)**　点大肥鱼打开对话，问「大家还有多少血」，或点名说「@战士 先留着药水」。每位 AI 会根据提问和自己的局面决定是否接话。想换个名字，房主可以自定义，也可以从 3,000 个名字里随机选。
 
-**[离线语音](docs/GUIDE.md#voice)**　增量升级后，在 **F8 → 大肥鱼** 开启语音就能按「录音」提问、听回复。默认大肥鱼音色仅限个人非商业使用，也可切换到开源 Kokoro。首次安装和 Steam 订阅用户可按需选装一套语音包。
+**[离线语音](docs/GUIDE.md#voice)**　完整版在 **设置 → 大肥鱼** 开启语音即可录音提问、听回复。默认大肥鱼音色仅限个人非商业使用，也可切换到开源 Kokoro。轻量版和 Steam 订阅版可按需选装一套语音包。
 
 **[联机海克斯](docs/GUIDE.md#hextech)**　AI 队友各自选符文、锻造并确认领取。想给敌方保留一点挑战，在 **F8 → 策略** 里限制每局移除敌方海克斯的次数。
 
