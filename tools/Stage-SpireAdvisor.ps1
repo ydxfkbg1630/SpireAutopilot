@@ -44,15 +44,22 @@ foreach ($name in $modelDigests.Keys) {
     Copy-Item -LiteralPath (Join-Path $weights $name) -Destination $models
 }
 @'
-SpireAdvisor v1.9.0 and SpireNet v2.2 EMA checkpoints, including Defect S61 and Ironclad D2 by xjdxx123.
+SpireAdvisor v1.9.0 and SpireNet v2.2 EMA checkpoints.
+Ironclad v20261228 by Roushelfy (Spire Spirit), Silent u4484 by autumnfallenwang (homespire).
+SpireAdvisor #45 by jiely22, with strict v5 catalog matching for Ironclad in SpireAutopilot.
 Copyright (c) 2026 YuuLuo. MIT license, see LICENSE.
 https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0
 https://github.com/YuuLuo/spirenet/releases/tag/v2.2
 https://github.com/YuuLuo/spire-advisor/releases/tag/v1.7.0
-https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/tag/ironclad-dread-u5939
+https://github.com/Roushelfy/spire-spirit/releases/tag/v1.0.1
+https://github.com/YuuLuo/spire-advisor/pull/45
+https://github.com/autumnfallenwang/homespire/releases/tag/v0.1
 '@ | Set-Content -LiteralPath (Join-Path $advisor 'NOTICE.txt') -Encoding utf8
 '{"start_visible":false,"highlight_enabled":false,"show_topbar_winrate":false}' |
     Set-Content -LiteralPath (Join-Path $advisor 'SpireAdvisor.config.json') -Encoding ascii
 
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'spirit/homespire-LICENSE.txt'), (Join-Path $PSScriptRoot 'spirit/homespire-NOTICE.txt') -Destination $advisor
+py -3 (Join-Path $PSScriptRoot 'spirit/stage.py') $advisor
+if ($LASTEXITCODE -ne 0) { throw 'Spire Spirit v5 Ironclad support failed to stage.' }
 py -3 (Join-Path $PSScriptRoot 'Build-SpireAdvisorRuntime.py') $runtimeAssets (Join-Path $advisor 'runtime')
 if ($LASTEXITCODE -ne 0) { throw 'The portable SpireAdvisor CPU runtime build failed.' }

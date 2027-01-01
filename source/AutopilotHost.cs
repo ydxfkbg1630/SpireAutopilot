@@ -37,6 +37,7 @@ public partial class AutopilotHost : Node
     private AutopilotConfig config = null!;
     private CancellationTokenSource? pending;
     private bool enabled;
+    internal bool AutomatingNavigation => enabled && !exiting && config is { AdvisorMode: false, LocalBattleOnly: false };
     private bool monitorInitialized;
     private bool busy;
     private bool exiting;
@@ -100,7 +101,7 @@ public partial class AutopilotHost : Node
             AddEntry("模型", "战斗", title, rationale, config.AdvisorMode ? "建议" : "本回合计划");
             RememberChatDecision(snapshot with { Scene = "Combat" }, title, rationale);
         };
-        apiCombat.Executed += action => Record((InParty ? "联机战斗 → " : "模型战斗 → ") + action);
+        apiCombat.Executed += action => { panel.PlayActionCue("play"); Record((InParty ? "联机战斗 → " : "模型战斗 → ") + action); };
 #if !SPIRE_AUTOPILOT_WORKSHOP
         apiCombat.LocalPreference = PreferAdvisorAction;
 #endif
@@ -111,9 +112,12 @@ public partial class AutopilotHost : Node
         panel.CheckGuideConnection = provider.FindConnectionAsync;
         panel.GuideOpened += first =>
         {
+            // The manual blocks polling. In advice mode preserve the current
+            // recommendation and combat plan so reading help costs no new turn.
+            if (panel.ReadingManual && config.AdvisorMode) return;
             resumeAfterGuide = enabled || (first && (config.AutoCombat || config.AdvisorMode));
             CancelConnectionTest();
-            if (enabled) Pause("新手教程 · 已暂停领航");
+            if (enabled) Pause("查看帮助 · 已暂停领航");
         };
         panel.GuideClosed += () =>
         {
@@ -186,6 +190,7 @@ public partial class AutopilotHost : Node
         if (!exiting)
         {
             game.UpdateMapRoute(route, RouteStyle, config.LocalNavigation && (!InParty || CoopNavigation), enabled && !config.LocalBattleOnly);
+            panel.UpdateLobby();
             panel.SetRouteObstacles(game.VisibleRouteAreas());
         }
         UpdateRunExperience();
@@ -202,7 +207,8 @@ public partial class AutopilotHost : Node
         }
         if (enabled && !exiting && clock >= nextCombatControl)
         {
-            nextCombatControl = clock + .1;
+            nextCombatControl = clock + (partySession.Ready && config.AutoCombat && !config.AdvisorMode &&
+                partyProgress.Mode == "search" ? .033 : .1);
             try { UpdateCombatControl(); }
             catch (Exception ex) { Pause("战斗接管需要处理：" + ex.Message); panel.ReportFault("combat", ex); }
         }
@@ -373,7 +379,11 @@ public partial class AutopilotHost : Node
     {
         if (!exiting && GodotObject.IsInstanceValid(panel)) panel.SetStatus(Redact(text), enabled);
     }
-    private string Redact(string text) => string.IsNullOrEmpty(config?.ApiKey) ? text : text.Replace(config.ApiKey, "[密钥已隐藏]", StringComparison.Ordinal);
+    private string Redact(string text)
+    {
+        if (!string.IsNullOrEmpty(config?.ApiKey)) text = text.Replace(config.ApiKey, "[密钥已隐藏]", StringComparison.Ordinal);
+        return text;
+    }
     private void BeginCurrent(string owner, string phase, string key)
     {
         presentationOwner = owner;
@@ -595,6 +605,7 @@ public partial class AutopilotHost : Node
                 if (lastAutoCombatStep != step && observedRun != null)
                 {
                     lastAutoCombatStep = step;
+                    panel.PlayActionCue("play");
                     AddEntry("求解器", "战斗", progress.CurrentAction, "", "执行中");
                 }
             }
@@ -699,7 +710,7 @@ public partial class AutopilotHost : Node
                 panel.SetDecision("由你探索地图 · F8 可连接模型");
                 return;
             }
-            if (!config.AdvisorMode && !config.LocalBattleOnly && !InParty && game.TryRestoreInterruptedRoom())
+            if (AutomatingNavigation && game.TryRestoreInterruptedRoom())
             {
                 SetStatus("已返回本层，继续处理房间选项。");
                 return;
@@ -733,6 +744,7 @@ public partial class AutopilotHost : Node
                 if (InParty && game.WaitingForTeammates)
                 {
                     game.ClearAdviceHighlight();
+                    restorePartyAdvice = config.AdvisorMode && advisedAction != null;
                     BeginCurrent("联机", game.Status, "party-wait:" + game.Status);
                 }
                 else if (!config.AdvisorMode || advisedToken == null) BeginCurrent("领航", "等待场景就绪", "waiting:" + game.Status);

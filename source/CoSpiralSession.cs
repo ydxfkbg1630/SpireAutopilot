@@ -15,7 +15,6 @@ internal sealed partial class CoSpiralSession : IDisposable
     private int serial, current, stamp;
     private long retryAt, startedAt;
     private WeakReference<CombatState>? last;
-    private bool defer;
     private string? chosen;
     private object[][] rows = [];
 
@@ -41,7 +40,7 @@ internal sealed partial class CoSpiralSession : IDisposable
         action = null;
         phase = "CoSpiral · 联机评估";
         if (!Installed || Environment.TickCount64 < retryAt) return false;
-        var me = GameAdapter.LocalCombatPlayer(frame.Battle);
+        var me = frame.Actor;
         if (me == null || frame.Battle.Players.Count is < 2 or > 4 || frame.Options.Count == 1 ||
             CoopTactics.Sandpit(frame,me.Creature) is { Amount: <= 2 }) return false;
         int seat = CoopRun.Seat(frame.Battle.RunState,me);
@@ -64,10 +63,6 @@ internal sealed partial class CoSpiralSession : IDisposable
                     var filtered = CoopPotionSupport.Filter(frame);
                     var pick = Choose(filtered, seat, reply, plan);
                     chosen = pick?.Legal.Id;
-                    defer = (int)rows[reply.row][0] != seat && !config.AdvisorMode &&
-                        config.CoopDecisionCooldownSeconds > 0 && plan?.Saves != true &&
-                        !frame.Battle.Players.Any(p => p.Creature.IsAlive &&
-                            CoopTeam.Incoming(frame,p.Creature) >= p.Creature.CurrentHp + p.Creature.Block);
                     GD.Print($"[CoSpiral] scored seat={seat} strategy={config.PartyStrategy} turn={frame.Turn} rows={rows.Length} firstSeat={rows[reply.row][0]} move={chosen ?? "solver"} ms={reply.ms:F1} elapsed={Environment.TickCount64 - startedAt} nodes={plan?.Nodes ?? 0}");
                     rows = [];
                 }
@@ -75,18 +70,16 @@ internal sealed partial class CoSpiralSession : IDisposable
             if (current != 0)
             {
                 if (chosen == null) return false;
-                if (defer && Environment.TickCount64 - startedAt < Math.Min(450,config.CoopDecisionCooldownSeconds*1000))
-                {
-                    phase = "等待队友先出牌";
-                    return true;
-                }
+                // ApiCombatSession owns the team clock. A high-ranked peer
+                // move must not create a second delay after that clock expired.
                 action = frame.Options.FirstOrDefault(o => o.Legal.Id == chosen && !o.Selected);
                 phase = config.PartyStrategy == CoopStrategy.Hybrid ? "CoSpiral · 联机协同" : "CoSpiral · 模型优先";
                 return action != null;
             }
             startedAt = Environment.TickCount64;
             int id = ++serial;
-            var data = (capture ??= Load())(System.IO.Path.Combine(Root,"advisor","vocab"),id,seat);
+            var directory = System.IO.Path.Combine(Root,"advisor","vocab");
+            var data = frame.Companion != null ? CompanionFrame(directory,id,seat) : (capture ??= Load())(directory,id,seat);
             if (data == null) return false;
             var team = (byte[])data[0];
             var seats = (byte[][])data[1];
@@ -116,7 +109,7 @@ internal sealed partial class CoSpiralSession : IDisposable
 
     private ApiCombatOption? Choose(ApiCombatFrame frame, int seat, Result result, CoopTurnSearch.Plan? plan)
     {
-        var player = GameAdapter.LocalCombatPlayer(frame.Battle)!;
+        var player = frame.Actor!;
         ApiCombatOption? pick = null;
         float best = -1e8f;
         bool missingPlay = false;
@@ -151,5 +144,10 @@ internal sealed partial class CoSpiralSession : IDisposable
         return pick;
     }
 
-    public void Dispose() => worker.Dispose();
+    public void Dispose()
+    {
+        if (job is { } pending)
+            _ = pending.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        if (!shared) worker.Dispose();
+    }
 }

@@ -4,7 +4,7 @@ Requires Python 3.11+, gh, and the matching Windows and Workshop archives.
 The Windows archives supply only managed assemblies, shared data and licenses.
 """
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256 as digest_bytes
 import json
 from pathlib import Path
 import re
@@ -33,7 +33,7 @@ def write_advisor(z, src):
         if not info.filename.startswith(ADVISOR):
             continue
         name = info.filename.removeprefix(ADVISOR)
-        if name in ("SpireAdvisor.config.json", "SpireAdvisor.dll", "LICENSE", "NOTICE.txt") or (
+        if name in ("SpireAdvisor.config.json", "SpireAdvisor.dll", "LICENSE", "NOTICE.txt", "homespire-LICENSE.txt", "homespire-NOTICE.txt") or (
                 name.startswith("vocab/") and name.endswith(".json")) or (
                 name.startswith("server/") and name.endswith(".py") and name != "server/mirror_probe.py"):
             z.writestr(member(info.filename), src.read(info))
@@ -68,6 +68,10 @@ def verify(path, version, full, dll):
             for name in ("SpireAdvisor.dll", "server/advisor_server.py", "server/start_server.sh",
                          "vocab/catalog.json", "vocab/vocab.json"):
                 require(ADVISOR + name in names, name)
+            spirit = json.loads((HERE.parent / "spirit/v0115.json").read_bytes())
+            for name, spec in spirit.items():
+                require(digest_bytes(z.read(ADVISOR + name)).hexdigest() == spec["sha256"],
+                        f"Spire Spirit v5 support missing or outdated in {name}")
             for arch in ARCHS:
                 runtime = ADVISOR + f"runtime-{arch}/"
                 header = {"arm64": "cffaedfe0c000001", "x86_64": "cffaedfe07000001"}[arch]

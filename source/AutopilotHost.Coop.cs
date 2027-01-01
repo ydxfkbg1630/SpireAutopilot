@@ -9,7 +9,7 @@ public partial class AutopilotHost
 {
     private static bool InParty => CoopRun.IsMultiplayer(RunManager.Instance.DebugOnlyGetState());
     private bool CoopNavigation => config.LocalNavigation && CoSpiralWorker.Installed && InParty;
-    private string LocalNavigator => CoopNavigation ? "CoSpiral" : "SpireAdvisor";
+    private string LocalNavigator => InParty && CoopRun.Expanded ? "联机领航" : CoopNavigation ? "CoSpiral" : "SpireAdvisor";
     private (IRunState? Run, Player? Me, INetGameService? Service, object? Queue, bool Ready) partySession;
     private SolverProgressView partyProgress = new("waiting", "等待联机战斗");
 
@@ -29,7 +29,7 @@ public partial class AutopilotHost
             ReferenceEquals(partySession.Service, manager.NetService) && ReferenceEquals(partySession.Queue, manager.ActionQueueSet);
         partySession = next;
         apiCombat.CoSpiral.ResetRooms();
-        if (multiplayer && run!.Players.Count is >= 2 and <= 4 &&
+        if (multiplayer && run!.Players.Count is >= 2 and <= CoopRun.EncoderSeats &&
             (config.EffectivePartyStrategy != CoopStrategy.Follow || config.LocalNavigation) && !manager.IsCleaningUp && !manager.HasRunEnded)
             apiCombat.PreloadCoSpiral();
         generation++;
@@ -101,7 +101,7 @@ public partial class AutopilotHost
     private ApiCombatOption? PreferAdvisorAction(ApiCombatFrame frame)
     {
         apiCombat.WaitForPreference = false;
-        if (config.BattleMethod != CombatMethod.SpireAdvisor) return null;
+        if (config.BattleMethod != CombatMethod.SpireAdvisor || frame.Battle.Players.Count > CoopRun.EncoderSeats) return null;
         int stamp = CoopTeam.Stamp(frame);
         if (advisorStamp != stamp)
         {

@@ -1,4 +1,4 @@
-"""Verify desktop and Android release packages and the Android migration notice."""
+"""Verify release assets, download links, checksums and the Android migration notice."""
 import argparse
 from hashlib import file_digest
 import json
@@ -7,35 +7,61 @@ import re
 import subprocess
 
 EDITIONS = ("Windows-Full", "Windows-Light", "macOS-Full", "macOS-Light", "Android-ONNX-Full")
+CHECKSUMS = "SHA256SUMS.txt"
+VOICE_PACKS = {"SpireAutopilot-Voice-DaFeiYu-ZH-2.zip", "SpireAutopilot-Voice-Open-ZH-2.zip"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def release_files(version, assets, notes, folder):
     prefix = f"SpireAutopilot-{version}-"
+    current = tuple(map(int, version.split(".")))
     required = {f"{prefix}{edition}.zip" for edition in EDITIONS}
-    local = {p.name for p in folder.glob(prefix + "*.zip")}
+    local = {p.name for p in folder.glob(prefix + "*.zip") if p.is_file()}
     light = prefix + "Android-Light.zip"
-    if light in local or light in notes:
+    if current >= (0, 5, 59) or light in local or light in notes:
         required.add(light)
     pattern = re.compile(re.escape(prefix) + r"Android-ONNX-Update-from-(\d+\.\d+\.\d+)\.zip")
-    updates = {name for name in local if pattern.fullmatch(name)}
-    for name in updates:
-        base = pattern.fullmatch(name).group(1)
-        if tuple(map(int, base.split("."))) >= tuple(map(int, version.split("."))):
-            raise SystemExit(f"Invalid upgrade path: {name}")
-    required.update(updates)
+    bases = {match[1] for name in local if (match := pattern.fullmatch(name))}
+    labels = {"Android-ONNX"}
+    if current >= (0, 5, 59):
+        if not bases or (current == (0, 5, 59) and bases != {"0.5.58"}):
+            raise SystemExit(f"Missing or invalid update base for {version}")
+        labels.update(set(EDITIONS) - {"Android-ONNX-Full"}, {"Android-Light"})
+        required.update(VOICE_PACKS | {prefix + "Desktop-Models.zip", CHECKSUMS})
+        local.update(p.name for p in folder.glob("SpireAutopilot-Voice-*.zip") if p.is_file())
+        if (folder / CHECKSUMS).is_file():
+            local.add(CHECKSUMS)
+    for base in bases:
+        if tuple(map(int, base.split("."))) >= current:
+            raise SystemExit(f"Invalid upgrade path from {base} to {version}")
+        required.update(f"{prefix}{label}-Update-from-{base}.zip" for label in labels)
     for location, names in (("local", local), ("GitHub", set(assets))):
         if names != required:
             raise SystemExit(f"Unexpected or missing {location} files: " + ", ".join(sorted(names ^ required)))
     link = f"https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v{version}/"
-    for name in sorted(required):
+    for name in sorted(required - {CHECKSUMS}):
         if link + name not in notes:
             raise SystemExit(f"Missing download link in release notes: {name}")
     if "APK" not in notes.upper() or "ONNX" not in notes.upper():
         raise SystemExit("Include the Android APK to ONNX migration notice")
-    if updates and "完整更新" not in notes:
+    if bases and "完整更新" not in notes:
         raise SystemExit("Explain the launcher's 完整更新 option")
     return required
+
+
+def read_checksums(folder, required):
+    if CHECKSUMS not in required:
+        return {}
+    entries = {}
+    for number, line in enumerate((folder / CHECKSUMS).read_text("utf-8-sig").splitlines(), 1):
+        match = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?([^\s/\\]+\.zip)", line)
+        if not match or match[2] in entries:
+            raise SystemExit(f"Invalid or duplicate entry in {CHECKSUMS} at line {number}")
+        entries[match[2]] = match[1].lower()
+    missing_or_extra = entries.keys() ^ (required - {CHECKSUMS})
+    if missing_or_extra:
+        raise SystemExit(f"Unexpected or missing {CHECKSUMS} entries: " + ", ".join(sorted(missing_or_extra)))
+    return entries
 
 
 def main():
@@ -54,16 +80,19 @@ def main():
         raise SystemExit(f"Expected release title: {title}<topic>")
     assets = {entry["name"]: entry for entry in info["assets"]}
     required = release_files(version, assets, info["body"], args.folder)
+    checksums = read_checksums(args.folder, required)
     for name in sorted(required):
         asset = assets[name]
         path = args.folder / name
         if asset["state"] != "uploaded" or asset["size"] != path.stat().st_size:
             raise SystemExit(f"Size or upload status mismatch: {name}")
         with path.open("rb") as stream:
-            digest = "sha256:" + file_digest(stream, "sha256").hexdigest()
-        if asset.get("digest") != digest:
+            digest = file_digest(stream, "sha256").hexdigest()
+        if name in checksums and checksums[name] != digest:
+            raise SystemExit(f"SHA-256 mismatch in {CHECKSUMS}: {name}")
+        if asset.get("digest") != "sha256:" + digest:
             raise SystemExit(f"SHA-256 mismatch: {name}")
-        print(f"{name}  {asset['size']}  {digest}")
+        print(f"{name}  {asset['size']}  sha256:{digest}")
     print(info["url"])
 
 

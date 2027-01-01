@@ -11,7 +11,7 @@ $env:STS2_GAME_DATA = 'D:/SteamLibrary/steamapps/common/Slay the Spire 2/data_st
 dotnet build source/SpireAutopilot.csproj -c Release -m:1
 ```
 
-上述命令单独编译领航程序集。v0.5.58 对应的 [内置求解器源码和构建说明](../tools/EmbeddedCombatSolver/README.md) 包含海克斯多回合搜索。构建后将两个程序集放在同一个模组目录。
+上述命令单独编译领航程序集。v0.5.59 对应的 [内置求解器源码和构建说明](../tools/EmbeddedCombatSolver/README.md) 包含海克斯多回合搜索。构建后将两个程序集放在同一个模组目录。
 
 ## 测试
 
@@ -113,12 +113,12 @@ $prefix = "./artifacts/release/SpireAutopilot-$version"
 py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows-Full.zip" --cache ./downloads/mac
 ```
 
-发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-Light` 和 `Android-ONNX-Full`。增量包使用 `Android-ONNX-Update-from-<起始版本>`。已发布的旧附件沿用原文件名，保留外部下载链接。
+发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-Light` 和 `Android-ONNX-Full`。增量包使用同平台名称加 `-Update-from-<起始版本>`，安卓 ONNX 版使用 `Android-ONNX-Update-from-<起始版本>`。桌面完整版共用的差异权重单列为 `Desktop-Models`，可选语音包以 `SpireAutopilot-Voice-` 开头。已发布的旧附件沿用原文件名，保留外部下载链接。
 
 将同版本的桌面版和安卓安装包放到发行目录。`$notes` 指向本次更新说明，包含完整包和适用的增量包链接。下方命令将安卓迁移提示合入发布正文。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
 
 ```powershell
-$packages = (Get-ChildItem "$prefix-*.zip" -File).FullName
+$packages = (Get-ChildItem -Path "$prefix-*.zip", "./artifacts/release/SpireAutopilot-Voice-*.zip" -File).FullName
 $notice = (Get-Content -Raw -Encoding UTF8 ./docs/releases/ANDROID.md).Trim()
 $body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notes
 if (-not $body.Contains($notice)) { $body = "$notice`n`n$body" }

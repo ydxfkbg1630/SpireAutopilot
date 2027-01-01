@@ -91,6 +91,8 @@ public sealed partial class GameAdapter
         WaitingForTeammates = false;
         CurrentShop = null;
         SelectedShopCard = null;
+        SelectionScope = null;
+        RemovingShopCard = false;
         CurrentUpgrade = null;
         SelectionReadyToConfirm = false;
         picker = null;
@@ -147,6 +149,8 @@ public sealed partial class GameAdapter
         }
         else if (scene is NMapScreen mapScreen)
         {
+            // Also applies when revalidating a queued travel action just before voting.
+            if (PendingRestChoice(run)) { Status = "等待本机完成休息点操作。"; return null; }
             extra = CaptureMap(mapScreen, run, out capturedMap);
             // Browsing the map and the travel animation expose side controls, never a route decision.
             if (actions.Count == 0) { Status = "等待地图开放移动。"; return null; }
@@ -425,6 +429,8 @@ public sealed partial class GameAdapter
     }
 
     internal bool SelectionReadyToConfirm { get; private set; }
+    internal string? SelectionScope { get; private set; }
+    internal bool RemovingShopCard { get; private set; }
 
     private object CaptureCards(Node scene, Player? player = null, bool localCombatChoice = false)
     {
@@ -439,6 +445,11 @@ public sealed partial class GameAdapter
         if (scene is NDeckCardSelectScreen && selected.Length == 1)
             SelectedShopCard = ShopObjectKey(selected[0]);
         var prefs = Member(scene, "_prefs");
+        // The game reuses the picker, including its card models, on a second visit.
+        // Its completion source identifies a single invocation even after cancelling.
+        SelectionScope = ShopObjectKey(completion ?? scene);
+        RemovingShopCard = scene is NDeckCardSelectScreen && ShopVisit != null &&
+            Member(Member(prefs, "Prompt"), "LocEntryKey") as string == "TO_REMOVE";
         Node selectionScope = CardSelectionScope(scene);
         bool preview = !ReferenceEquals(selectionScope, scene);
         bool deckOperation = !localCombatChoice && scene is NDeckTransformSelectScreen or NDeckEnchantSelectScreen;

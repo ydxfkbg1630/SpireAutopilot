@@ -162,7 +162,7 @@ internal static partial class HotRootBuilder
         ArgumentNullException.ThrowIfNull(state);
         VanillaRootGate.ValidateVanillaOnly(state);
 
-        Player player = LocalContext.GetMe(state)
+        Player player = CombatSeat.Get(state)
             ?? throw new InvalidOperationException("找不到本地玩家。");
         PlayerCombatState pcs = player.PlayerCombatState
             ?? throw new InvalidOperationException("玩家没有战斗状态。");
@@ -632,6 +632,7 @@ internal static partial class HotRootBuilder
             isElite,
             isWeak,
             HotImportSupport.IsTheftEncounter(state),
+            state.Players.Count > 1,
             player.Character.Id.Entry,
             state.Encounter?.Id.Entry ?? string.Empty,
             state.Encounter?.Slots.ToArray() ?? [],
@@ -674,6 +675,7 @@ internal static partial class HotRootBuilder
         bool isElite,
         bool isWeak,
         bool isTheft,
+        bool partyProjection,
         string characterEntry,
         string encounterEntry,
         string[] encounterSlots,
@@ -815,6 +817,7 @@ internal static partial class HotRootBuilder
 
         HotRules rules = new()
         {
+            PartyProjection = partyProjection,
             Cards = ctx.Cards.ToArray(),
             Powers = ctx.Powers.ToArray(),
             Relics = ctx.Relics.ToArray(),

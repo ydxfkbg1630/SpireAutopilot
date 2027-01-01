@@ -99,6 +99,12 @@ internal sealed partial class SpireAdvisorBridge
         string models = Path.Combine(BundleDirectory, "models");
         Retire("IRONCLAD-s49r4-h18-v97070-ema.pt", "c79ee4cafc1fa5939378eabb4855670184c4fb885fea640bbd6e367475a60222",
             "IRONCLAD-dread-D2-u5939-ema.pt", "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008");
+        const string tower = "IRONCLAD-dread-v20261228.pt";
+        const string towerDigest = "61e1abc99ce426b8b2bb7d6b7f2c1362de176fea1dc651da5e7ae697dbb706e8";
+        Retire("IRONCLAD-s49r4-h18-v97070-ema.pt", "c79ee4cafc1fa5939378eabb4855670184c4fb885fea640bbd6e367475a60222", tower, towerDigest);
+        Retire("IRONCLAD-dread-D2-u5939-ema.pt", "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008", tower, towerDigest);
+        Retire("SILENT-s59r4-h18-v244774-ema.pt", "a9637cc156e593df3516bb838cb0419f587d638efc31b201f68efeeb9175c96c",
+            "SILENT-dread-u4484-ema.pt", "c0cfccdd889e1b6baa26edf21ef4cbdb8162f894da02dad6840af88eb311961f");
         Retire("DEFECT-s48d12-h15-v104813-ema.pt", "7ccd0b179b1835032d69410c169a5781e6501cc06481e1cb747172b28cf1225f",
             "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt", "521d1fea4de05f7aa11b772c41573315b589684e33007386f96b0dddf5c6604e");
 
@@ -262,6 +268,7 @@ internal sealed partial class SpireAdvisorBridge
             Patcher.Patch(scan, postfix: Hook(nameof(OnlyCombat)));
             if (ReferenceEquals(assembly, embedded))
             {
+                InstallPlayableCardCost(assembly);
                 InstallPartyScanner(assembly);
                 InstallMapProjection(assembly);
             }

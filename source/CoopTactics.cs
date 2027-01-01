@@ -74,7 +74,7 @@ internal sealed class CoopTactics
 
     internal static CoopTactics? Capture(ApiCombatFrame frame)
     {
-        if (frame.ChoiceKey != null || GameAdapter.LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: { } pcs } me)
+        if (frame.ChoiceKey != null || frame.Actor is not { PlayerCombatState: { } pcs } me)
             return null;
         var team = frame.Battle.Players.Where(p => p.Creature.IsAlive && p.PlayerCombatState != null)
             .OrderBy(p => p == me ? 0 : 1).ToArray();
