@@ -219,6 +219,7 @@ internal sealed partial class SpireAdvisorBridge
             Patcher.Patch(scan, postfix: Hook(nameof(OnlyCombat)));
             if (ReferenceEquals(assembly, embedded))
             {
+                InstallPlayableCardCost(assembly);
                 InstallPartyScanner(assembly);
                 InstallMapProjection(assembly);
             }

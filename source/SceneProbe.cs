@@ -145,6 +145,12 @@ public static class SceneProbe
                 map.Open(isOpenedFromTopBar: true);
                 Assert("respect_manual_map", !game.TryRestoreInterruptedRoom() && map.IsOpen && game.Capture() == null, game.Status);
                 map.Close(animateOut: false);
+                // A second delayed callback can run after the arrival listener detached.
+                // Exercise the already-open map path independently of the Proceed prefix.
+                map.SetTravelEnabled(true);
+                map.Open();
+                Assert("no_campfire_vote_after_arrival", !game.TravelReady && game.Capture() == null, game.Status);
+                Assert("recover_late_campfire", game.TryRestoreInterruptedRoom() && !map.IsOpen && !map.IsTravelEnabled, game.Status);
                 var atFire = await Frame(f => f.Scene == "NRestSiteRoom" && f.Actions.Any(a => a.Kind == "rest"));
                 Assert("campfire_spend_before_proceed", atFire.Actions.All(a => a.Kind == "rest") &&
                     game.CurrentUpgrade?.RestOptions.All(o => o.OptionId != "PROCEED") == true, atFire.Actions);

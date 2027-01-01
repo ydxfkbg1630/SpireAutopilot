@@ -24,6 +24,16 @@ dependencies = {
 }
 
 
+models = {
+    "DEFECT": "3cd81bfec438f0bdded9f25dbe6ff1268945db3362bad6a77d5dea38428f90bc",
+    "FOOL": "ed8985f119d39d439395f066f4bcb474c9f6c8b12e75c58512129679ddb33df6",
+    "IRONCLAD": "3be75b6d0ad1530263857aefedea91b38888bc112f74b501dce735ba125bab30",
+    "NECROBINDER": "24d8383d1aac7ac99d796f544f45f985728bd186a86a95df0b3d4c20b1ab2149",
+    "REGENT": "0be8ee02422c1422a95445e9fbb276720728fe84a982c64ce1526c7a524a6ab8",
+    "SILENT": "ef9daa06dbde917d653e51680f70bb4da7f9aab657baa4ad635c84375d74c414"
+}
+
+
 def require(ok, name):
     if not ok:
         raise ValueError(name)
@@ -44,8 +54,14 @@ def prepare(args):
     payload = {}
     reuse = not args.library
     if reuse:
-        require(digest(args.base) == "741df6e0d433c1592e60c1caaef92ba65d7e9fd9f2cb9a9d4f7355aee950a569",
-                "expected 0.5.57 Android ONNX archive")
+        with ZipFile(args.base) as archive:
+            base_version = json.loads(archive.read(mod + "SpireAutopilot.json"))["version"]
+        if base_version != version:
+            previous = {"0.5.57": "741df6e0d433c1592e60c1caaef92ba65d7e9fd9f2cb9a9d4f7355aee950a569",
+                        "0.5.58": "023184d06133ca0b4e8a6b2f853cd3be4485239f6b65a04006c7b1e2b5ab1e5a"}
+            require(base_version in previous and digest(args.base) == previous[base_version],
+                    "expected 0.5.57, 0.5.58 or current Android ONNX archive")
+            require(args.models, "older base requires updated IRONCLAD and SILENT exports via --models")
     prefix = onnx if reuse else lib
     with ZipFile(args.base) as z:
         # The 0.5.55 full mod is also distributed alone as an upgrade archive.
@@ -56,7 +72,7 @@ def prepare(args):
             base_files(z, payload)
     payload[mod + "SpireAutopilot.CombatSolver.dll"] = args.solver.read_bytes()
     require(hashlib.sha256(payload[mod + "SpireAutopilot.CombatSolver.dll"]).hexdigest()
-            == "702117b84fb4fb5ac98ae93bf57874fc92c8d84b1317f557810193686421c620", "Hex Arena solver")
+            == "c6ed05cbe87b2eced976e67d1c3be97b36d38530ed10a8f9cca33a76c3be049d", "Hex Arena solver")
     with ZipFile(args.library or args.base) as z:
         for name, sha in dependencies.items():
             data = read_pinned(z, prefix + name, sha)
@@ -102,15 +118,11 @@ def prepare(args):
 
 def base_files(z, payload):
     previous = json.loads(z.read(mod + "SpireAutopilot.json"))["version"]
-    require(previous in ("0.5.55", "0.5.57"), "base")
+    require(previous in ("0.5.55", "0.5.57", "0.5.58", version), "base")
     for name in ("CombatSolver.LICENSE", "CombatSolver.NOTICE.md", "advisor/LICENSE", "advisor/NOTICE.txt"):
         payload[mod + name] = z.read(mod + name)
-    note = mod + "advisor/NOTICE.txt"
-    if previous == "0.5.55":
-        payload[note] = payload[note].replace(b"Android companion:", b"Android in-process ONNX:") + (
-            b"\nAndroid adapter adapted from SpireAdvisorONNX 0.4.2 (YuuLuo).\n"
-            b"Android ARM64 loader: OnnxLib 0.1.1 (Snowline), Microsoft ONNX Runtime 1.32.0.\n"
-            b"Original weights are listed above. See onnx/licenses and onnx/models for licenses and converted hashes.\n")
+    for name in ("NOTICE.txt", "homespire-LICENSE.txt", "homespire-NOTICE.txt"):
+        payload[mod + "advisor/" + name] = (repo / "tools/onnx" / name).read_bytes()
     # The previous Android release embeds the scanner and vocabulary as a complete ZIP resource.
     scanner = repo / "source/AndroidAdvisor.zip"
     if not scanner.exists():
@@ -134,10 +146,11 @@ def package(args):
     reports = {}
     for source in weights:
         role = source["file"].split("-")[0]
-        if not args.models:
+        if not args.models or not (args.models / (role + ".onnx")).is_file():
             name = onnx + "models/" + role + ".onnx"
             with ZipFile(args.base) as base:
                 reports[role] = base.read(name + ".sha256").decode("ascii").strip()
+            require(reports[role] == models[role], f"Update {role} via --models")
             payload[name] = None
             payload[name + ".sha256"] = (reports[role] + "\n").encode("ascii")
             continue
@@ -147,12 +160,16 @@ def package(args):
         require(report["source"] == source and sha == report["sha256"] and
                 sha == f.with_suffix(".onnx.sha256").read_text().strip(), role)
         require(len(report["tests"]) >= 3 and all(max(t["errors"].values()) < 0.0001 for t in report["tests"]), role)
+        if role == "IRONCLAD":
+            require(sha in (repo / "native/LocalPolicy.cs").read_text(encoding="utf-8"),
+                    "Check the MAP_AHEAD model hash in native/LocalPolicy.cs before rebuilding")
         reports[role] = sha
         payload[onnx + "models/" + f.name] = f
         payload[onnx + "models/" + f.name + ".sha256"] = (sha + "\n").encode("ascii")
     require(len(reports) == 6, "six character models")
     args.output.mkdir(exist_ok=True, parents=True)
     dest = args.output / f"SpireAutopilot-{version}-Android-ONNX-Full.zip"
+    require(args.base.resolve() != dest.resolve(), "Use a separate output directory")
     tmp = dest.with_suffix(".tmp")
     try:
         with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=2) as z:

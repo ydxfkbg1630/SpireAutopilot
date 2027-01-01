@@ -115,6 +115,9 @@ public partial class AutopilotPanel
     public override void _Notification(int what)
     {
         if (what == NotificationWMWindowFocusOut || what == NotificationApplicationFocusOut || what == NotificationApplicationPaused)
+        {
             EndWindowDrag();
+            if (recording != null || recognizing) StopVoice();
+        }
     }
 }

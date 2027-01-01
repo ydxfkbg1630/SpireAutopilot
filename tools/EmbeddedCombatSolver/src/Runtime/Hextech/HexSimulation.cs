@@ -81,7 +81,7 @@ internal static class HexSimulation
         internal Route? Plan;
         internal int Cursor;
     }
-    private static readonly ConditionalWeakTable<CombatState, Progress> Routes = new();
+    private static readonly ConditionalWeakTable<CombatState, ConditionalWeakTable<MegaCrit.Sts2.Core.Entities.Players.Player, Progress>> Routes = new();
     internal static void Invalidate(CombatState state) => Routes.Remove(state);
     internal static Func<CancellationToken, HexMove> Capture(CombatState state) => Prepare(state, out _);
 
@@ -89,7 +89,7 @@ internal static class HexSimulation
         CancellationToken liveSearch = default)
     {
         var hex = FindRules(state) ?? throw new InvalidOperationException("没有海克斯战斗对象");
-        var me = LocalContext.GetMe(state) ?? throw new InvalidOperationException("本地玩家尚未就位");
+        var me = CombatSeat.Get(state) ?? throw new InvalidOperationException("本地玩家尚未就位");
         ulong id = me.NetId;
         var settings = SolverSettings.Capture();
         bool clearFirst = ActEndingBossPolicy.ResolveStrategicHpRelief(
@@ -102,16 +102,18 @@ internal static class HexSimulation
         var policySnapshot = new PotionStrategySnapshot(strategy.DefaultPolicy, directives)
             { Thresholds = strategy.Thresholds };
         var resolve = PotionResolver(policySnapshot);
+        var bloodTargets = CombatSeat.BloodTargets;
         var costs = me.PotionSlots.Select((p,i) => p == null ? int.MaxValue : resolve(i,p.Id.Entry)).ToArray();
         bool require = settings.PotionPolicy == SolverPotionPolicy.RequireAtLeastOne &&
             !CombatManager.Instance.History.Entries.OfType<MegaCrit.Sts2.Core.Combat.History.Entries.PotionUsedEntry>()
                 .Any(p => p.Potion.Owner == me);
         reused = null;
-        var progress = Routes.GetValue(state, static _ => new Progress());
+        var progress = Routes.GetOrCreateValue(state).GetValue(me, static _ => new Progress());
         var key = HexPosition.Key(state);
         string policy = $"{id}/{clearFirst}/{strategy.DefaultPolicy}/{settings.StopAtAcceptableBattleHpLoss}/{settings.AcceptableBattleHpLoss}/" +
             string.Join(',', directives.Select(d => $"{d.Slot}:{d.PotionId}:{d.Directive}")) + "/" +
             string.Join(',', strategy.Thresholds.Overrides.Select(p => $"{p.Key}:{p.Value}"));
+        if (bloodTargets != null) policy += "/blood/" + string.Join(",", bloodTargets);
         long version;
         lock (progress)
         {
@@ -174,7 +176,7 @@ internal static class HexSimulation
                 if (gameRules != hex || sponsorRules != sponsor) throw new InvalidOperationException("海克斯规则已更新，请重启游戏");
                 using var isolated = AssemblyLoadContext.EnterContextualReflection(search.Method.Module.Assembly);
                 object[] r = search([.. frozen, hex, localization, costs, require, clearFirst, sponsor!, resolve, expected,
-                    stopAtHpTarget, hpTarget.RemainingLoss, hpTarget.Floor!], id, token);
+                    stopAtHpTarget, hpTarget.RemainingLoss, hpTarget.Floor!, bloodTargets!], id, token);
                 if (r.Length > 11 && (int)r[11] > 0)
                     Entry.Logger.Info($"[CombatSolver/Hex] ADVISOR_HP_TARGET floor={r[11]} remaining={r[10]}");
                 var result = new Route((object[][])r[7], (bool)r[8], (int)r[9], (int)r[10], policy, (bool)r[12]);

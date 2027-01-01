@@ -1,0 +1,37 @@
+SpireAdvisor v1.9.0 · code and vocabulary
+Copyright (c) 2026 YuuLuo. MIT License.
+https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0
+
+Android in-process ONNX: SpireNet and Dread checkpoints.
+https://github.com/YuuLuo/spirenet/releases/tag/v2.2
+Ironclad v20261228 by Roushelfy (Spire Spirit). v0.115.0 catalog 0x19EDFBF9 and vocabulary 0xD47C2735.
+MAP_AHEAD support adapted from jiely22, https://github.com/YuuLuo/spire-advisor/pull/45
+Silent u4484 by autumnfallenwang (homespire).
+
+DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt
+https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.0/DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt
+521d1fea4de05f7aa11b772c41573315b589684e33007386f96b0dddf5c6604e
+
+FOOL-s44fr4-h15-v255133-ema.pt
+https://github.com/YuuLuo/spirenet/releases/download/v2.2/FOOL-s44fr4-h15-v255133-ema.pt
+579f2cad5bc2076ba39a35d7050fe924ad33d67e2e74370f56037322ac9d52c0
+
+IRONCLAD-dread-v20261228.pt
+https://github.com/Roushelfy/spire-spirit/releases/download/v1.0.1/IRONCLAD-dread-v20261228.pt
+61e1abc99ce426b8b2bb7d6b7f2c1362de176fea1dc651da5e7ae697dbb706e8
+
+NECROBINDER-s50r4-h12-v107696-ema.pt
+https://github.com/YuuLuo/spirenet/releases/download/v2.2/NECROBINDER-s50r4-h12-v107696-ema.pt
+db5b4ef330d0ef63f8ec53ec2eb7ad482ee8f5698b85a9b84c4bf5827fd02b6b
+
+REGENT-s58r4-h15-v64618-ema.pt
+https://github.com/YuuLuo/spirenet/releases/download/v2.2/REGENT-s58r4-h15-v64618-ema.pt
+d8a02d6ed8370731739ac248924414367459fa8af1c27417aafcd4839eafd2b7
+
+SILENT-dread-u4484-ema.pt
+https://github.com/autumnfallenwang/homespire/releases/download/v0.1/SILENT-dread-u4484-ema.pt
+c0cfccdd889e1b6baa26edf21ef4cbdb8162f894da02dad6840af88eb311961f
+
+Android adapter adapted from SpireAdvisorONNX 0.4.2 (YuuLuo).
+Android ARM64 loader: OnnxLib 0.1.1 (Snowline), Microsoft ONNX Runtime 1.32.0.
+Original weights are listed above. See onnx/licenses and onnx/models for licenses and converted hashes.

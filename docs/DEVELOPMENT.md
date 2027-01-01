@@ -11,7 +11,7 @@ $env:STS2_GAME_DATA = 'D:/SteamLibrary/steamapps/common/Slay the Spire 2/data_st
 dotnet build source/SpireAutopilot.csproj -c Release -m:1
 ```
 
-上述命令单独编译领航程序集。包含战斗求解器的可运行版本使用下方的工坊打包命令构建。
+上述命令单独编译领航程序集。v0.5.59 对应的 [内置求解器源码和构建说明](../tools/EmbeddedCombatSolver/README.md) 包含海克斯多回合搜索。构建后将两个程序集放在同一个模组目录。
 
 ## 测试
 
@@ -69,11 +69,11 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 
 ## 发行
 
-从 0.5.56 之后的版本起，安卓只维护内置 ONNX 版，源码分支为 `android/native-onnx-<版本>`。外置助手 APK 版和安卓轻量版保留在历史发行页。Windows 与 macOS 各自继续提供完整版和轻量版。
+安卓完整版从 0.5.56 之后统一使用内置 ONNX，源码分支为 `android/native-onnx-<版本>`。外置助手 APK 版保留在历史发行页。安卓轻量版来自 `android-workshop/<版本>`，使用 CombatSolver 和触屏界面。Windows 与 macOS 各自继续提供完整版和轻量版。
 
 每次发布在更新说明中邀请外置 APK 用户改用 ONNX 完整包，并附本版下载链接。安卓公告也要写明迁移方式。完整包可直接覆盖，增量包仅适用于标注的旧 ONNX 版本，提示玩家先取消勾选「完整更新」。用新旧完整包生成增量包，确认合并后的文件与全新安装一致。涉及删除旧文件时改发完整包。
 
-两个分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
+各平台分支升级时，同步修改 `source/SpireAutopilot.csproj` 的 `Version` 与 `SpireAutopilot.json` 的 `version`。在 `CHANGELOG.md` 顶部按 0.5.41 的格式新增 `## 版本 · YYYY-MM-DD`、`### 公告标题` 和至少三条 `- **小标题** 说明`。标题最多 24 字，小标题最多 12 字，说明最多 64 字，均用单行纯文本。优先写玩家最关心的功能、使用条件和入口。连续的加粗条目会全部展示，普通段落留给维护说明。
 
 构建时 `CheckReleaseNews` 核对清单、程序集与最新公告的版本。游戏读取 DLL 内的标题与全部重点，按版本和公告内容记录已读状态。可单独运行 `dotnet msbuild source/SpireAutopilot.csproj -t:CheckReleaseNews` 检查公告。
 
@@ -101,7 +101,35 @@ $gameRoot = 'E:/Steam/steamapps/common/Slay the Spire 2'
 py -3 tools/Package-Release.py --full ./artifacts/full/content --workshop ./artifacts/workshop/content --output ./artifacts/release
 ```
 
-安卓构建与增量打包见 [ONNX 打包指南](../tools/onnx/README.md)。将产物放入主仓发行目录，按照 [主仓发版流程](https://github.com/ydxfkbg1630/SpireAutopilot/blob/main/docs/DEVELOPMENT.md#发行) 统一生成含安卓迁移提示的 GitHub 更新说明，并校验上传结果。
+Windows 完整版来自 `main`，轻量版来自 `workshop/<版本>`。macOS 保留 `macos/<版本>` 和 `macos-workshop/<版本>` 两个分支。安卓从上一版 ONNX 分支继续维护，按该分支的 `tools/onnx/README.md` 构建完整包及适用的增量包。
+
+在对应的完整和轻量源码目录分别构建 macOS DLL。两个构建目录分开，轻量版额外传入 `-p:SpireWorkshopBuild=true`。打包脚本使用 Python 3.11 及以上版本，根据锁定的 SHA-256 复用两种架构的运行时和六角色权重。
+
+```powershell
+dotnet build source/SpireAutopilot.csproj -c Release -p:SpireMacOS=true -o ./artifacts/mac-full
+dotnet build ../workshop/source/SpireAutopilot.csproj -c Release -p:SpireMacOS=true -p:SpireWorkshopBuild=true -o ./artifacts/mac-light
+$version = (Get-Content -Raw SpireAutopilot.json | ConvertFrom-Json).version
+$prefix = "./artifacts/release/SpireAutopilot-$version"
+py -3 tools/macOS/package.py --full ./artifacts/mac-full/SpireAutopilot.dll --light ./artifacts/mac-light/SpireAutopilot.dll --windows "$prefix-Windows-Full.zip" --cache ./downloads/mac
+```
+
+发行标题统一为 `尖塔全程领航 v<版本> · <本次主题>`，标签为 `v<版本>`。安装包统一为 `SpireAutopilot-<版本>-<平台>-<类型>.zip`。Windows 和 macOS 的类型为 `Full` 或 `Light`，安卓使用 `Android-Light` 和 `Android-ONNX-Full`。增量包使用同平台名称加 `-Update-from-<起始版本>`，安卓 ONNX 版使用 `Android-ONNX-Update-from-<起始版本>`。桌面完整版共用的差异权重单列为 `Desktop-Models`，可选语音包以 `SpireAutopilot-Voice-` 开头。已发布的旧附件沿用原文件名，保留外部下载链接。
+
+将同版本的桌面版和安卓安装包放到发行目录。`$notes` 指向本次更新说明，包含完整包和适用的增量包链接。下方命令将安卓迁移提示合入发布正文。校验脚本读取 GitHub 返回的文件大小与 SHA-256，逐项对照本地包。Mac 工作流在两种 CPU 上实际启动随包服务，验证普通与恐惧模式的战斗和奖励选牌、凭据保存与设置迁移。检查通过后发布草稿。
+
+```powershell
+$packages = (Get-ChildItem -Path "$prefix-*.zip", "./artifacts/release/SpireAutopilot-Voice-*.zip" -File).FullName
+$notice = (Get-Content -Raw -Encoding UTF8 ./docs/releases/ANDROID.md).Trim()
+$body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notes
+if (-not $body.Contains($notice)) { $body = "$notice`n`n$body" }
+$releaseNotes = "./artifacts/release/notes-$version.md"
+Set-Content -LiteralPath $releaseNotes -Value $body -Encoding UTF8
+$topic = ((Get-Content -Encoding UTF8 CHANGELOG.md | Select-String "^### " | Select-Object -First 1).Line -replace "^### ", "").Trim()
+gh release create "v$version" --draft --target (git rev-parse HEAD) --title "尖塔全程领航 v$version · $topic" --notes-file $releaseNotes
+gh release upload "v$version" @packages
+py -3 tools/Verify-Release.py ./artifacts/release --draft
+gh workflow run mac-release.yml -f "tag=v$version"
+```
 
 ## 诊断构建
 

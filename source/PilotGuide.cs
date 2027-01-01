@@ -8,7 +8,7 @@ public partial class AutopilotPanel
     internal event Action<bool>? GuideOpened;
     internal event Action? GuideClosed;
     private PilotGuide? guide;
-    internal bool Guiding => guide != null;
+    internal bool Guiding => guide != null || manual != null;
     private CanvasLayer helpLayer = null!;
 
     private void OpenGuide(bool first)
@@ -150,7 +150,7 @@ internal sealed partial class PilotGuide : ColorRect
         finish = complete;
         check = test;
         advisor = config.AdvisorMode;
-        local = config.LocalBattleOnly;
+        local = !first && config.LocalBattleOnly;
         Color = new("050c15a6");
         Theme = AutopilotTheme.Create();
         MouseFilter = MouseFilterEnum.Stop;
@@ -185,7 +185,7 @@ internal sealed partial class PilotGuide : ColorRect
         online = Choice(options, "GuideCloud", "全程领航", "", () => SelectService(false), label => runScope = label);
         onboard = Into(service, new CheckBox
         {
-            Name = "GuideOnDevice", Text = "使用内置 SpireAdvisor 走图、选牌和购物（零 API）",
+            Name = "GuideOnDevice", Text = "仅用本地模型（零 API 费用）",
             CustomMinimumSize = new(0, 44),
             ButtonPressed = config.Navigation == NavigationEngine.AdvisorOnly ||
                 (config.ApiKey.Length == 0 && !(Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var savedUrl) && savedUrl.IsLoopback))
@@ -388,8 +388,9 @@ internal sealed partial class PilotGuide : ColorRect
         }
         else if (OnDevice)
         {
-            lead.Text = "角色模型随对局自动加载。\n想让外部模型解释选择理由，取消下方勾选即可配置。";
-            Note("进入游戏后，点大肥鱼可调整策略和战斗方式。");
+            lead.Text = "内置模型会随角色自动加载。\n想接入自己的 API，取消下方勾选即可。";
+            localNote.Text = original.AutoCombat ? $"局外使用本地模型，战斗使用 {Engine()}。" : "局外使用本地模型，战斗由你操作。";
+            Note("点大肥鱼 → 设置 → 策略，更换局外决策方式。");
             next.Text = "下一步";
         }
         else if (verified != null) Passed();

@@ -116,7 +116,7 @@ internal sealed class SolverDisplayNames
 
     public static SolverDisplayNames Capture(CombatState state)
     {
-        Player player = LocalContext.GetMe(state)
+        Player player = CombatSeat.Get(state)
             ?? throw new InvalidOperationException("找不到本地玩家。");
         PlayerCombatState combat = player.PlayerCombatState
             ?? throw new InvalidOperationException("找不到玩家战斗状态。");

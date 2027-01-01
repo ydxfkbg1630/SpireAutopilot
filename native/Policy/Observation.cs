@@ -41,7 +41,8 @@ internal sealed class Observation
         // OBS v1, public Calc6r4 vocabulary and catalog. A terminal, overflow or elided frame
         // has no complete action set. The unrelated TEAM_VIEW flag is valid for co-op.
         if (words[0] != 1112494163 || words[1] != 1 || words[2] != 1 ||
-            (uint)words[3] != 0x82D83FD5u || (uint)words[4] != 0x94BE17D6u ||
+            !(((uint)words[3] == 0x82D83FD5u && (uint)words[4] == 0x94BE17D6u) ||
+              ((uint)words[3] == 0xD47C2735u && (uint)words[4] is 0x19EDFBF9u or 0x94BE17D6u)) ||
             words[7] != bytes.Length || words[8] != TableCount || words[9] != GlobalCount || (words[10] & 7) != 0)
             throw new InvalidDataException("Expected a complete public Calc6r4 OBS frame");
 
@@ -78,6 +79,16 @@ internal sealed class Observation
         start[Ahead] = length;
         rows[Ahead] = 1;
         SummarizeRoute(words.AsSpan(length));
+    }
+
+    internal bool MapAhead { get; private set; }
+
+    internal void PrepareMap(bool ahead)
+    {
+        MapAhead = ahead;
+        if (ahead) return;
+        if ((uint)words[3] != 0x82D83FD5u)
+            throw new InvalidDataException("This role requires the SpireAdvisor 1.9 OBS vocabulary");
         if (Global(19) == 1 && Global(0) != 1)
             rows[10] = rows[11] = rows[19] = rows[26] = 0;
     }

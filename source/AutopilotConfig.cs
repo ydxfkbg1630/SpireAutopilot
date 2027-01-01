@@ -167,6 +167,12 @@ public sealed class AutopilotConfig
     public bool UseStrategyGuide { get; set; } = true;
     public bool SearchStrategy { get; set; } = true;
     public bool MischiefMode { get; set; }
+    private int enemyHexRemovalLimit = -1;
+    public int EnemyHexRemovalLimit
+    {
+        get => enemyHexRemovalLimit;
+        set => enemyHexRemovalLimit = Math.Max(-1, value);
+    }
     public bool UseRunExperience { get; set; } = true;
     public int SolverWorkerLimit { get; set; }
     public bool SolverMaxSpeed { get; set; } = true;
@@ -220,6 +226,15 @@ public sealed class AutopilotConfig
         get => petSizePercent;
         set => petSizePercent = Math.Clamp(value, MinPetPercent, MaxPetPercent);
     }
+    private int bubbleWidthPercent = 100, bubbleFontPercent = 100, petSoundVolume = 28, voiceVolume = 80;
+    public int BubbleWidthPercent { get => bubbleWidthPercent; set => bubbleWidthPercent = Math.Clamp(value, 70, 180); }
+    public int BubbleFontPercent { get => bubbleFontPercent; set => bubbleFontPercent = Math.Clamp(value, 75, 150); }
+    public bool PetWander { get; set; } = true;
+    public int PetSoundVolume { get => petSoundVolume; set => petSoundVolume = Math.Clamp(value, 0, 100); }
+    public bool VoiceEnabled { get; set; }
+    public int VoiceVolume { get => voiceVolume; set => voiceVolume = Math.Clamp(value, 0, 100); }
+    public string VoiceName { get; set; } = "";
+    public bool VoiceUseChatModel { get; set; }
     public bool ShowDecisionReasons { get; set; } = true;
     public bool LightweightSolverDiagnostics { get; set; } = true;
     public bool AllowNativeUiFallback { get; set; } = true;

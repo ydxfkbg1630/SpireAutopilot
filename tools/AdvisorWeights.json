@@ -1,7 +1,7 @@
 {
   "advisor": "https://github.com/YuuLuo/spire-advisor/releases/tag/v1.9.0",
   "spirenet": "https://github.com/YuuLuo/spirenet/releases/tag/v2.2",
-  "checked": "2026-12-27",
+  "checked": "2027-01-01",
   "models": [
     {
       "file": "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt",
@@ -16,10 +16,10 @@
       "bytes": 81809003
     },
     {
-      "file": "IRONCLAD-dread-D2-u5939-ema.pt",
-      "url": "https://github.com/xjdxx123/sts2-ironclad-dread-model/releases/download/ironclad-dread-u5939/IRONCLAD-dread-D2-u5939-ema.pt",
-      "sha256": "c4a179549487f1af48685323cdfc97846e37b574712838d2f19ba27d648ad008",
-      "bytes": 81829723
+      "file": "IRONCLAD-dread-v20261228.pt",
+      "url": "https://github.com/Roushelfy/spire-spirit/releases/download/v1.0.1/IRONCLAD-dread-v20261228.pt",
+      "sha256": "61e1abc99ce426b8b2bb7d6b7f2c1362de176fea1dc651da5e7ae697dbb706e8",
+      "bytes": 81829667
     },
     {
       "file": "NECROBINDER-s50r4-h12-v107696-ema.pt",
@@ -34,10 +34,10 @@
       "bytes": 81504409
     },
     {
-      "file": "SILENT-s59r4-h18-v244774-ema.pt",
-      "url": "https://github.com/YuuLuo/spirenet/releases/download/v2.2/SILENT-s59r4-h18-v244774-ema.pt",
-      "sha256": "a9637cc156e593df3516bb838cb0419f587d638efc31b201f68efeeb9175c96c",
-      "bytes": 81661535
+      "file": "SILENT-dread-u4484-ema.pt",
+      "url": "https://github.com/autumnfallenwang/homespire/releases/download/v0.1/SILENT-dread-u4484-ema.pt",
+      "sha256": "c0cfccdd889e1b6baa26edf21ef4cbdb8162f894da02dad6840af88eb311961f",
+      "bytes": 81662277
     }
   ]
 }

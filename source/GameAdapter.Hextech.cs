@@ -3,6 +3,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
@@ -32,7 +33,7 @@ public sealed partial class GameAdapter
 
     // An act can grant several runes. Between overlays the previous room is clickable
     // while RelicCmd.Obtain is still resolving rewards and may open another picker.
-    private static bool HexStagePending(RunState run)
+    internal static bool HexStagePending(RunState run)
     {
         var mod = run.Modifiers.FirstOrDefault(m => m.GetType().FullName == "HextechRunes.HextechMayhemModifier");
         var coordinator = mod?.GetType().Assembly.GetType("HextechRunes.HextechRuneSelectionCoordinator");
@@ -43,6 +44,22 @@ public sealed partial class GameAdapter
     // The native counter advances only if the candidate changed. Block a no-op at
     // that counter value, not subsequent legal rerolls of the same slot.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Node, HashSet<(string Kind, int Slot, int Used)>> hexAttempts = new();
+
+    private static readonly Lazy<HexRemovalBudget> HexRemovals = new(() => new HexRemovalBudget(
+        Path.Combine(OS.GetUserDataDir(), "spire_autopilot_hex"), issue =>
+            GD.PrintErr("[SpireAutopilot] Enemy hex counter: " + issue)));
+    private static int HexRemovalLimit =>
+        NGame.Instance?.GetNodeOrNull<AutopilotHost>("SpireAutopilotHost")?.PartySettings?.EnemyHexRemovalLimit ?? -1;
+
+    private static bool? EnemyRemoved(Node screen, int slot)
+    {
+        if (!GodotObject.IsInstanceValid(screen)) return null;
+        // The synchronizer can clear the old rune ID after a successful removal.
+        // In that case the presenter no longer has an information card for this slot.
+        if (Member(screen, "CurrentMonsterHexSlots") is System.Collections.IList slots &&
+            (uint)slot < (uint)slots.Count) return slots[slot] == null;
+        return Member(HexCall(screen, "PresenterEnemyHex", slot), "Removed") as bool?;
+    }
 
     private static int HexRerollsLeft(int limit, int used) =>
         Math.Max(0, (limit == -1 ? 3 : limit) - used); // Bound automatic calls on unlimited presets.
@@ -101,9 +118,24 @@ public sealed partial class GameAdapter
         });
     }
 
+    internal static string PartyHexLabel(RelicModel relic)
+    {
+        try
+        {
+            string effect = Text(Member(relic, "DynamicDescription") ?? Member(relic, "Description"));
+            return ModelTitle(relic) + " · " + effect;
+        }
+        catch { return relic.Id.Entry; }
+    }
+
     private object? CaptureHex(Node screen)
     {
-        if (!HexReady(screen)) { Status = "等待海克斯选项就绪或队友确认"; return null; }
+        if (!HexReady(screen))
+        {
+            WaitingForTeammates = Member(screen, "PresenterLocked") is true;
+            Status = WaitingForTeammates ? "已选好海克斯，等待队友确认" : "等待海克斯选项就绪";
+            return null;
+        }
         var session = Member(screen, "_presenterSession");
         var attempts = hexAttempts.GetOrCreateValue(screen);
         bool self = Member(screen, "SelfPickMode") is true;
@@ -131,11 +163,21 @@ public sealed partial class GameAdapter
                 description = Text(Member(entry, "Description")), removed = Member(entry, "Removed") is true,
                 rarity = Text(Member(entry, "Rarity")), rerolls = enemyRefresh?.ElementAtOrDefault(i) ?? 0 });
         }
+        // Only the native authority gets enemy controls. Bot seats select their own
+        // runes without granting extra removal actions or charging the host twice.
+        string? owner = removable.Count != 0 ? RunIdentity : null;
+        int left = owner == null ? 0 : HexRemovals.Value.Remaining(owner, HexRemovalLimit);
+        string enemyRule = left switch
+        {
+            0 => "本轮只按列表中的合法选项决策，可以刷新时再考虑刷新。",
+            -1 => "先评估敌方效果，可移除或刷新高威胁项，保留有利项。",
+            _ => $"本局还可移除 {left} 个敌方海克斯，优先留给高威胁项。刷新另算。"
+        };
         object Context(string stage) => new
         {
             stage, title = Text(Member(screen, "_titleOverride")), enemies, selfPick = self, golden,
             instruction = forge ? "选择最适合当前牌组和血量的锻造。" :
-                "先评估敌方效果，可移除或刷新高威胁项，保留有利项。再按牌组、已有符文与血量比较候选，计入新增卡牌的费用与配合。" +
+                enemyRule + "再按牌组、已有符文与血量比较候选，计入新增卡牌的费用与配合。" +
                 "金色刷新能提高稀有度且有多格可选时，保留最适配的一格，先刷新最弱的一格争取更好效果。普通刷新用于候选与构筑不合时。每次只换该格，拿到新选项后重新比较。remaining 为该格可用次数，选定或确认会结束选择。"
         };
 
@@ -233,10 +275,11 @@ public sealed partial class GameAdapter
             {
                 int slot = index;
                 if (!removable.TryGetValue(slot, out string? title)) continue;
-                if (!attempts.Contains(("hex_enemy_remove", slot, 0)))
+                int used = enemyRefresh?.ElementAtOrDefault(slot) ?? 0;
+                if (left != 0 && !attempts.Contains(("hex_enemy_remove", slot, used)))
                 {
                     string remove = $"移除敌方海克斯 · {title}";
-                    var target = new { slot = slot + 1 };
+                    var target = new { slot = slot + 1, used, removalsLeft = left };
                     if (session != null)
                     {
                         string id = "hex_enemy_remove:" + screen.GetInstanceId() + ":" + slot;
@@ -246,7 +289,6 @@ public sealed partial class GameAdapter
                     else if (removeButtons?.ElementAtOrDefault(slot) is Button removeButton && HexButtonReady(removeButton))
                         AddHexButton(screen, removeButton, remove, "hex_enemy_remove", target);
                 }
-                int used = enemyRefresh?.ElementAtOrDefault(slot) ?? 0;
                 int remaining = HexRerollsLeft(enemyLimit, used);
                 if (remaining == 0 || attempts.Contains(("hex_enemy_refresh", slot, used)) ||
                     HexCall(screen, "PresenterCanRerollEnemyHex", slot) is not true) continue;
@@ -269,8 +311,18 @@ public sealed partial class GameAdapter
             var submit = dispatch[action.Id];
             dispatch[action.Id] = () =>
             {
-                submit();
-                attempts.Add((action.Kind, number - 1, used));
+                if (action.Kind != "hex_enemy_remove")
+                {
+                    submit();
+                    attempts.Add((action.Kind, number - 1, used));
+                    return;
+                }
+
+                int slot = number - 1;
+                if (owner == null || RunIdentity != owner || !HexReady(screen) ||
+                    Member(screen, "PresenterEnemyControls") is not true ||
+                    !attempts.Add((action.Kind, slot, used))) return;
+                HexRemovals.Value.TryRemove(owner, HexRemovalLimit, () => EnemyRemoved(screen, slot), submit);
             };
         }
         return Context(enemyOnly ? "敌方海克斯" : forge ? "锻造" : self ? "符文自选" : "选择海克斯");

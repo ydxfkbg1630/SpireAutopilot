@@ -228,6 +228,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             return;
         }
         if (coop && frame.ChoiceKey == null && submittedActions.Count > 0) return;
+        if (coop && frame.ChoiceKey == null) frame = CoopPotionSupport.Filter(frame);
         if (coop && WaitingForChoice(frame)) return;
         if (monitorTeam)
         {
@@ -329,6 +330,13 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (plan != null || pending != null) Replan("队伍局面已变化，重新评估出牌。");
         }
         if (config.AdvisorMode) return false;
+        if (MechanicalAction(frame) is { Legal.Kind: "end_turn" })
+        {
+            // With no legal card or potion the end-turn receipt can go out
+            // immediately. A later gift still uses the native undo path.
+            partyPacing.BeforeSearch(now, config, peersActive: false, urgent: true);
+            return false;
+        }
         bool active = false, urgent = false;
         foreach (var player in frame.Battle.Players)
         {
@@ -532,7 +540,11 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         foreach (var choice in expected) choices.Enqueue(choice);
     }
 
-    private ApiCombatOption? MatchStep(ApiCombatFrame frame, ApiCombatStep step)
+    private ApiCombatOption? MatchStep(ApiCombatFrame frame, ApiCombatStep step) =>
+        MatchPlanStep(frame, step, startingHand, requestCombat, coop);
+
+    internal static ApiCombatOption? MatchPlanStep(ApiCombatFrame frame, ApiCombatStep step, IReadOnlySet<string> startingHand,
+        ApiCombatFrame? requestCombat, bool coop)
     {
         if (step.DrawRule is { } rule)
         {
@@ -541,7 +553,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
                 && !startingHand.Contains(option.CardId) && option.Cost <= rule.MaxCost
                 && string.Equals(option.CardType, rule.CardType, StringComparison.OrdinalIgnoreCase)
                 && (rule.Target == "lowest_hp_enemy" ? option.IsEnemy
-                    : rule.Target == "self" ? option.Hint?.Target != null && option.Hint.Target == GameAdapter.LocalCombatPlayer(frame.Battle)?.Creature
+                    : rule.Target == "self" ? option.Hint?.Target != null && option.Hint.Target == frame.Actor?.Creature
                     : option.TargetHealth == null))
                 .OrderBy(option => rule.Target == "lowest_hp_enemy" ? option.TargetHealth : option.Cost)
                 .ThenBy(option => option.Cost).FirstOrDefault();
@@ -723,7 +735,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             if (coop && frame?.ChoiceKey is { } key)
                 choiceSubmitted = (key, frame.ChoiceStamp(), option.Legal.Id, Environment.TickCount64);
             game.ExecuteApiCombatOption(option.Legal.Id);
-            if (coop && frame?.ChoiceKey == null) partyPacing.OwnAction();
+            if (coop && frame?.ChoiceKey == null) partyPacing.OwnAction(Environment.TickCount64);
             endSubmitted |= option.Legal.Kind == "end_turn";
             if (coop && option.Legal.Kind == "play_card") localPlays++;
             Progress = new("deployment", incomingPotion != null ? "处理队友药水" : endSubmitted ? "回合结算" : "执行回合计划",
@@ -836,7 +848,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         {
             partySolver.Submitted(suggested.Move, advisor: true);
             ClearSolverAdvice();
-            partyPacing.OwnAction();
+            partyPacing.OwnAction(Environment.TickCount64);
             if (action is PlayCardAction) localPlays++;
             submittedActions.Add(action);
             Progress = new("waiting", "等待当前动作结算");
@@ -849,7 +861,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
             // matching native receipt unlocks this step's nested choice preferences.
             advisedPlay = null;
             Hint = null;
-            if (coop) partyPacing.OwnAction();
+            if (coop) partyPacing.OwnAction(Environment.TickCount64);
             AcceptStep(plan.Steps[cursor], true);
             submittedActions.Add(action);
             Progress = new("waiting", "等待当前动作结算");
@@ -889,7 +901,7 @@ internal sealed class ApiCombatSession(GameAdapter game, ProviderClient provider
         }
         if (coop && action.OwnerId != ownerId && action is PlayCardAction or UsePotionAction)
         {
-            partyPacing.PeerActed();
+            partyPacing.PeerActed(settled: action.Exception == null);
             ClearSolverAdvice();
             partySolver.Invalidate();
         }

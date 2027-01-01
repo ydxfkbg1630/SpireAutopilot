@@ -236,7 +236,112 @@ internal sealed class Tokenizer
         }
     }
 
-    internal IReadOnlyDictionary<string, Tensor> Inputs() => new Dictionary<string, Tensor>(11)
+    // Tower Spirit uses MAP_AHEAD (SpireAdvisor PR 45). Trim only after the
+    // route summary and all token references have been computed on the full map.
+    private IReadOnlyDictionary<string, Tensor>? AheadInputs()
+    {
+        int count = frame.Count(10), map = first[10], nk = first[4], nv = first[2], na = first[15];
+        if (count == 0 || count > 256) return null;
+        var keep = new bool[count];
+        var neighbour = new bool[count];
+        var outgoing = new List<int>?[count];
+        var queue = new Queue<int>(count);
+        bool current = false;
+        for (int i = 0; i < count; i++)
+        {
+            int state = frame.Get(10, i, 3);
+            current |= state == 3;
+            if (state is 1 or 3) { keep[i] = true; queue.Enqueue(i); }
+        }
+        if (queue.Count == 0) return null;
+        for (int i = 0; i < frame.Count(11); i++)
+        {
+            int x = frame.Get(11, i, 0), y = frame.Get(11, i, 1);
+            if ((uint)x >= (uint)count || (uint)y >= (uint)count) return null;
+            (outgoing[x] ??= []).Add(y);
+            if (frame.Get(10, x, 3) == 3) neighbour[y] = true;
+        }
+        // Non-adjacent legal destinations indicate free travel.
+        if (current && frame.Count(11) > 0)
+            for (int i = 0; i < count; i++)
+                if (frame.Get(10, i, 3) == 1 && !neighbour[i]) return null;
+        while (queue.TryDequeue(out int next))
+        {
+            if (outgoing[next] is not { } links) continue;
+            foreach (int y in links)
+                if (!keep[y]) { keep[y] = true; queue.Enqueue(y); }
+        }
+        for (int i = 0; i < count; i++)
+            if ((frame.Get(10, i, 5) & 6) != 0) keep[i] = true;
+        for (int r = 0; r < types.Length; r++)
+            for (int k = r >= na ? 0 : 1; k < 3; k++)
+            {
+                int node = (int)rel[3 * r + k] - map;
+                if ((uint)node < (uint)count) keep[node] = true;
+            }
+        if (Array.IndexOf(keep, false) < 0) return null;
+
+        // Children and variables follow their owning node. Rebuild each padded
+        // segment and remap references, including both directions of every edge.
+        var drop = new bool[types.Length];
+        int t = nk, c = nv - nk, v = na - nv;
+        for (int i = 0; i < count; i++)
+            if (!keep[i]) { drop[map + i] = true; t--; }
+        for (int i = nk; i < na; i++)
+        {
+            int owner = (int)rel[3 * i] - map;
+            if ((uint)owner >= (uint)count || keep[owner]) continue;
+            drop[i] = true;
+            if (i < nv) c--; else v--;
+        }
+        var tm = Mask(t, 64, Array.Find(Layout.Buckets, b => b >= t));
+        var cm = Mask(c, 64);
+        var vm = Mask(v, 64);
+        int end = tm.Length + cm.Length + vm.Length + actions.Length;
+        int size = t + c + v + frame.Actions;
+        var index = new int[sentinel + 1];
+        Array.Fill(index, end);
+        var ty = new long[size];
+        var rw = new short[size * 32];
+        var de = new long[size];
+        var rl = new long[size * 3];
+        int row = 0;
+        for (int i = 0; i < types.Length; i++)
+        {
+            if (drop[i]) continue;
+            int slot = row < t ? row : row < t + c ? tm.Length + row - t :
+                row < t + c + v ? tm.Length + cm.Length + row - t - c :
+                end - actions.Length + row - t - c - v;
+            de[row] = index[dest[i]] = slot;
+            ty[row] = types[i];
+            Array.Copy(raw, 32 * i, rw, 32 * row, 32);
+            row++;
+        }
+        row = 0;
+        for (int i = 0; i < types.Length; i++)
+            if (!drop[i])
+                for (int k = 0; k < 3; k++) rl[row++] = index[rel[3 * i + k]];
+
+        var ed = new long[edges.Length];
+        int used = 0;
+        for (int i = 0; i < 6 * frame.Count(11); i += 3)
+        {
+            int x = index[edges[i]], y = index[edges[i + 1]];
+            if (x == end || y == end) continue;
+            ed[used++] = x;
+            ed[used++] = y;
+            ed[used++] = edges[i + 2];
+        }
+        Array.Resize(ref ed, 3 * Align(used / 3, 64));
+        for (int i = used; i < ed.Length; i += 3) ed[i] = ed[i + 1] = end;
+        return Pack(ty, rw, rl, de, ed, tm, cm, vm);
+    }
+
+    internal IReadOnlyDictionary<string, Tensor> Inputs() =>
+        (frame.MapAhead ? AheadInputs() : null) ?? Pack(types, raw, rel, dest, edges, tokens, children, variables);
+
+    private IReadOnlyDictionary<string, Tensor> Pack(long[] types, short[] raw, long[] rel,
+        long[] dest, long[] edges, bool[] tokens, bool[] children, bool[] variables) => new Dictionary<string, Tensor>(11)
     {
         ["types"] = Tensor.From(types, types.Length),
         ["raw"] = Tensor.From(raw, types.Length, 32),

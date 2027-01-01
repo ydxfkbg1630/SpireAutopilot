@@ -9,7 +9,7 @@ public partial class AutopilotPanel
     private static readonly Vector2 ChatDefaultSize = new(480, 370);
     private int chatFinger = -1;
 #else
-    private static readonly Vector2 ChatDefaultSize = new(360, 300);
+    private static readonly Vector2 ChatDefaultSize = new(386, 366);
 #endif
     private static readonly Vector2 ChatMinimumSize = new(260, 210);
     private enum ChatPointerMode { None, Move, ResizeLeft, ResizeRight }
@@ -26,8 +26,8 @@ public partial class AutopilotPanel
     private Vector2 chatResizeStart;
     private Rect2 chatResizeRect;
     private ChatPointerMode chatPointerMode;
-    internal event Func<string, Task<ChatReply>>? ChatAsked;
-    internal event Action? ChatCleared;
+    internal event Func<PartyChatThread, string, bool, Task<ChatReply>>? ChatAsked;
+    internal event Action<PartyChatThread>? ChatCleared;
 
     private void InitializeChat()
     {
@@ -49,14 +49,16 @@ public partial class AutopilotPanel
         AutopilotTheme.GhostButton(clear);
         clear.Pressed += () =>
         {
-            ClearChat();
-            ChatCleared?.Invoke();
+            ChatCleared?.Invoke(chatThread);
+            chatThreads.Remove(chatThread.Target);
+            ShowChatThread(chatThread.Target);
         };
         heading.AddChild(clear);
         var close = new Button { Text = "收起" };
         AutopilotTheme.GhostButton(close);
         close.Pressed += chatPanel.Hide;
         heading.AddChild(close);
+        AddChatRoster(content);
         chatScroll = new ScrollContainer
         {
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
@@ -84,6 +86,7 @@ public partial class AutopilotPanel
         };
         chatInput.AddThemeStyleboxOverride("normal", AutopilotTheme.Panel(6));
         chatInput.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
+        AddVoiceButtons(composer);
         composer.AddChild(chatInput);
         chatSend = new Button { Text = "发送" };
         AutopilotTheme.Primary(chatSend);
@@ -106,7 +109,12 @@ public partial class AutopilotPanel
         };
         FitComposer();
         GetViewport().SizeChanged += FitChat;
-        chatPanel.VisibilityChanged += () => { if (!chatPanel.IsVisibleInTree()) EndChatPointer(); };
+        chatPanel.VisibilityChanged += () => { if (!chatPanel.IsVisibleInTree()) { EndChatPointer(); StopVoice(); } };
+        chatPanel.VisibilityChanged += () =>
+        {
+            RefreshChatRoster(true);
+            if (chatPanel.IsVisibleInTree() && initial.VoiceEnabled) _ = PetVoice.Shared.PrepareChat();
+        };
         chatPanel.Hide();
     }
 
@@ -260,7 +268,7 @@ public partial class AutopilotPanel
         chatStatus.Text = "";
     }
 
-    private void AppendChat(string speaker, string text, Color color)
+    private void RenderChatLine(string speaker, string text, Color color)
     {
         var message = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         message.AddThemeConstantOverride("separation", 3);
@@ -301,22 +309,56 @@ public partial class AutopilotPanel
         unreadChat = null;
     }
 
-    private async Task SendChatAsync()
+    private async Task ReadChatLines(PartyLine[] lines,PartyChatThread thread)
+    {
+        foreach(var line in lines)
+        {
+            int before=voiceGeneration;
+            await SpeakAsync(line.Text,target:line.Seat);
+            if (!IsInstanceValid(this) || !IsInsideTree() || chatThread!=thread || !chatPanel.IsVisibleInTree() ||
+                voiceGeneration!=before+1 || !initial.VoiceEnabled) break;
+        }
+    }
+    private async Task SendChatAsync(bool spoken = false)
     {
         string question = chatInput.Text.Trim();
-        if (chatSend.Disabled || question.Length == 0 || ChatAsked is not { } ask) return;
+        if (recording != null || recognizing || chatSend.Disabled || question.Length == 0 || ChatAsked is not { } ask) return;
         if (question.Length > 1200) { chatStatus.Text = $"请将问题缩短至 1200 字（当前 {question.Length} 字）"; return; }
+        if (initial.VoiceEnabled && dictatingTo == chatThread) spoken = true;
+        StopVoice();
+        int turn = voiceGeneration;
+        var thread = chatThread;
         chatInput.Clear();
         chatSend.Disabled = true;
-        chatStatus.Text = "模型正在回答…";
-        AppendChat("你", question, AutopilotTheme.Gold);
+        RefreshVoiceControls();
+        chatStatus.Text = spoken && !initial.VoiceUseChatModel ? "正在查看局面…" : "模型正在回答…";
+        AppendChat(thread, "你", question, AutopilotTheme.Gold);
         try
         {
-            var reply = await ask(question);
-            if (!IsInsideTree() || reply.Text.Length == 0) return;
-            AppendChat(reply.IsError ? "对话提示" : "领航", reply.Text, reply.IsError ? AutopilotTheme.Amber : AutopilotTheme.Model);
-            chatStatus.Text = "";
+            var reply = await ask(thread, question, spoken);
+            if (!IsInstanceValid(this) || !IsInsideTree() || !HasChatThread(thread)) return;
+            if (thread == chatThread) chatStatus.Text = "";
+            if (reply.Text.Length == 0) return;
+            var lines = reply.Lines ?? [new PartyLine(thread.Target,reply.Text)];
+            foreach(var line in lines)
+            {
+                AppendChat(thread, reply.IsError ? "对话提示" : line.Seat.Label, line.Text,
+                    reply.IsError ? AutopilotTheme.Amber : AutopilotTheme.Model);
+                if(thread.Target.IsGroup && !reply.IsError) PartyLink.Share(line.Text,line.Seat);
+            }
+            if (thread != chatThread) return;
+            if (!reply.IsError && chatPanel.IsVisibleInTree()) monitor.ReactToChat();
+            if (!reply.IsError && turn == voiceGeneration && chatPanel.IsVisibleInTree() &&
+                initial.VoiceEnabled && (spoken || readReplies.ButtonPressed))
+                _ = ReadChatLines(lines,thread);
         }
-        finally { if (IsInsideTree()) chatSend.Disabled = false; }
+        finally
+        {
+            if (IsInstanceValid(this) && IsInsideTree() && thread == chatThread)
+            {
+                chatSend.Disabled = false;
+                RefreshVoiceControls();
+            }
+        }
     }
 }

@@ -99,7 +99,7 @@ public sealed partial class GameAdapter
         return fragments.Any(f => name.Contains(f, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static object MapInfo(MapPoint p) => new
+    internal static object MapInfo(MapPoint p) => new
     {
         row = p.coord.row, column = p.coord.col, type = p.PointType.ToString(),
         children = p.Children.OrderBy(c => c.coord.row).ThenBy(c => c.coord.col).Select(c => new { row = c.coord.row, column = c.coord.col }).ToArray(),
@@ -220,6 +220,6 @@ public sealed partial class GameAdapter
         return result;
     }
 
-    private static object[] SnapshotActMap(MegaCrit.Sts2.Core.Runs.IRunState run, IEnumerable<MapPoint>? displayed = null)
+    internal static object[] SnapshotActMap(MegaCrit.Sts2.Core.Runs.IRunState run, IEnumerable<MapPoint>? displayed = null)
         => ActPoints(run, displayed).Values.OrderBy(p => p.coord.row).ThenBy(p => p.coord.col).Select(MapInfo).ToArray();
 }

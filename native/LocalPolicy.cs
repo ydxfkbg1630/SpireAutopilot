@@ -14,6 +14,7 @@ public sealed class LocalPolicy(string root, Func<byte[], ulong> contentHash, Ac
     private readonly object gate = new();
     private Model? session;
     private string? role;
+    private bool ironAhead;
     private bool disposed;
     private readonly MenuMemory menus = new();
     private readonly HashSet<string> checkedWeights = new();
@@ -30,6 +31,9 @@ public sealed class LocalPolicy(string root, Func<byte[], ulong> contentHash, Ac
             using var stream = File.OpenRead(path);
             if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expected, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(character + " 权重校验失败，请重新导入完整版");
+            // Only this checkpoint was trained with the MAP_AHEAD encoder.
+            if (character == "IRONCLAD")
+                ironAhead = expected.Equals("3be75b6d0ad1530263857aefedea91b38888bc112f74b501dce735ba125bab30", StringComparison.OrdinalIgnoreCase);
             checkedWeights.Add(character);
         }
         session?.Dispose();
@@ -93,6 +97,7 @@ public sealed class LocalPolicy(string root, Func<byte[], ulong> contentHash, Ac
             bool probe = header["game"]?.GetValue<string>() == "spireautopilot-hp-preview";
             if (probe && role != observation.Character) throw new OperationCanceledException();
             Select(observation.Character);
+            observation.PrepareMap(ironAhead && observation.Character == "IRONCLAD");
             var timer = Stopwatch.StartNew();
             var bans = probe ? [] : menus.Read(header, observation, contentHash(frame));
             var result = session!.Run(new Tokenizer(observation, bans).Inputs());
