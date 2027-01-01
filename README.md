@@ -53,10 +53,10 @@
 <details>
 <summary><strong>已经订阅 Steam，怎么换 Windows 完整版？</strong></summary>
 
-1. 从上表下载 **Windows 完整版**。停用工坊版或取消订阅，退出游戏。
+1. **保留 Steam 订阅。** 在游戏「设置 → 模组设置 → 已下载的模组」里找到「尖塔全程领航」，取消勾选带 **Steam 图标** 的工坊版。退出游戏，从上表下载 **Windows 完整版**。
 2. 在 Steam 库右键游戏，选「管理 → 浏览本地文件」。把旧的手动安装目录移到游戏外备份。
 3. 解压 ZIP，将其中的 `SpireAutopilot` 文件夹放入游戏的 `mods`。打开 `mods/SpireAutopilot/`，可以直接看到 `SpireAutopilot.dll`、`SpireAutopilot.json` 和 `advisor` 文件夹。
-4. 启用本地这一份领航，按游戏提示重启。按 **F8 → 直播 → 单人战斗方式**，能选到 **SpireAdvisor** 就装对了。两版的连接设置分开保存，首次切换请在「模型」页确认。
+4. 启动游戏，回到「模组设置」，只勾选带 **文件夹图标** 的本地领航。返回主菜单并重启游戏。按 **F8 → 直播 → 单人战斗方式**，能选到 **SpireAdvisor** 就装对了。两版的连接设置分开保存，首次切换请在「模型」页确认。
 
 [查看目录树和首次设置](docs/GUIDE.md#windows)
 
