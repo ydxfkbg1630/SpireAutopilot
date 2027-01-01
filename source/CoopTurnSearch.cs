@@ -6,7 +6,8 @@ namespace SpireAutopilot;
 // seat's resources. A teammate's possible attack or block never counts as a save.
 internal static class CoopTurnSearch
 {
-    internal const int MaxSeats = 4, MaxFoes = 16;
+    // Multiplayer Limit Break uses four-bit seat IDs, including the acting player.
+    internal const int MaxSeats = 16, MaxFoes = 16;
     internal readonly record struct Seat(int Hp, int MaxHp, int Block, int Absorb = 0,
         int Buffers = 0, bool Intangible = false, bool Protected = false, int Regen = 0,
         int Sandpit = 0, int SandpitSource = -1, int Osty = 0,
@@ -247,6 +248,22 @@ internal static class CoopTurnSearch
             - Math.Min(100, residual) * 8;
         return new(deaths, loss, ally, kills, damage, p.Price, win && deaths == 0, critical, score,
             System.Numerics.BitOperations.PopCount((uint)stunned), p.Support, residual);
+    }
+
+    // Preflight a blood potion without running a second beam search. A partial
+    // heal is worth spending only against lethal damage. Otherwise, reserve it
+    // until the recipient would fall into the searcher's critical HP range.
+    internal static bool BloodWorthUsing(Seat seat, Hit[] hits, int foes, int heal)
+    {
+        if (heal <= 0 || seat.Hp <= 0 || seat.Hp >= seat.MaxHp || foes is < 1 or > MaxFoes) return false;
+        Position p = new();
+        p.Team[0] = seat;
+        var enemies = new int[foes];
+        for (int i = 0; i < foes; i++) enemies[i] = p.Hp[i] = 1;
+        var board = new Board([seat], [hits], enemies, 0, 0, []);
+        var before = Assess(in p, board);
+        if (before.Deaths != 0) return true;
+        return before.Loss > 0 && before.Critical > 0 && seat.MaxHp - seat.Hp >= heal;
     }
 
     // Slippery spends one stack on each hit that reaches HP, including potion

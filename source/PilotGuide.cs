@@ -8,7 +8,7 @@ public partial class AutopilotPanel
     internal event Action<bool>? GuideOpened;
     internal event Action? GuideClosed;
     private PilotGuide? guide;
-    internal bool Guiding => guide != null;
+    internal bool Guiding => guide != null || manual != null;
     private CanvasLayer helpLayer = null!;
 
     private void OpenGuide(bool first)
@@ -58,6 +58,9 @@ internal sealed partial class PilotGuide : ColorRect
     private CancellationTokenSource? checking;
     private AutopilotConfig? verified, proposed;
     private bool advisor, local, usingSavedConnection;
+    private CheckBox? onboard = null;
+    private bool OnDevice => !local && onboard?.ButtonPressed == true;
+    private bool UsesConnection => !local && !OnDevice;
     private HBoxContainer practice = null!;
     private Button tryMode = null!;
     private CheckBox? useClaude = null;
@@ -175,12 +178,26 @@ internal sealed partial class PilotGuide : ColorRect
         lead = Copy(welcome, "", 20, Fog);
         play = Into(pages, new VBoxContainer(), 8);
         var pair = Into(play, new HBoxContainer(), 14);
-        automatic = Choice(pair, "GuideAuto", "全自动领航", "我来出牌和用药。接入模型后，走地图、逛商店也交给我。", () => SelectMode(false));
+        automatic = Choice(pair, "GuideAuto", "全自动领航", "我来出牌和用药。选「全程领航」还可以自动走图、选牌和购物。", () => SelectMode(false));
         manual = Choice(pair, "GuideAdvisor", "手动顾问", "我会标出推荐的牌和目标。每一步都由你亲手操作。", () => SelectMode(true));
         service = Into(pages, new VBoxContainer(), 14);
         var options = Into(service, new HBoxContainer(), 14);
         offline = Choice(options, "GuideLocal", Local, "", () => SelectService(true), label => battleScope = label);
         online = Choice(options, "GuideCloud", "全程领航", "", () => SelectService(false), label => runScope = label);
+#if !SPIRE_AUTOPILOT_WORKSHOP
+        // Starting the full tour opts into local navigation. Skipping still keeps the host's safe battle-only setting.
+        if (first) local = false;
+        onboard = Into(service, new CheckBox
+        {
+            Name = "GuideOnDevice",
+            Text = "仅用本地模型（零 API 费用）",
+            CustomMinimumSize = new(0, 44),
+            ButtonPressed = config.Navigation == NavigationEngine.AdvisorOnly ||
+                (config.ApiKey.Length == 0 && !config.UseClaudeCode &&
+                    !(Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var savedUrl) && savedUrl.IsLoopback))
+        });
+        onboard.Toggled += _ => { CancelTest(); SelectService(false); };
+#endif
         localNote = Copy(service, "", 17, Fog);
         cloud = Into(service, new VBoxContainer(), 8);
         address = Entry("GuideUrl", "接口地址", config.BaseUrl, "服务商提供的 Base URL");
@@ -229,7 +246,7 @@ internal sealed partial class PilotGuide : ColorRect
             Note("已切换玩法，点击「保存并完成」后生效。");
         });
         ActionButton(practice, "GuideTryHistory", "本局记录", () => Note("进游戏后，点「本局记录」就能回看之前的选择和理由。"));
-        ActionButton(practice, "GuideTryChat", "对话", () => Note(local
+        ActionButton(practice, "GuideTryChat", "对话", () => Note(!UsesConnection
             ? "连接模型后，可以问我哪张牌最适合当前牌组。" : "局内点「对话」，试着问我下一层该选精英还是火堆。"));
         hint = Copy(layout, "", 18, Sea);
         hint.Name = "GuideHint";
@@ -309,15 +326,15 @@ internal sealed partial class PilotGuide : ColorRect
                 (false, true) => "从规划路线到战斗出牌，我给建议，每一步都由你操作。",
                 (false, false) => "路线、选牌、购物和战斗都交给我。按 F9 随时接手。"
             };
-            summary.Text = (advisor ? "手动顾问" : "全自动领航") + "   /   " +
-                (local ? Local : verified!.Model) + "   /   " + Engine();
+            string source = local ? Local : OnDevice ? "仅用本地模型" : verified!.Model;
+            summary.Text = (advisor ? "手动顾问" : "全自动领航") + "   /   " + source + "   /   " + Engine();
             if (!original.AutoCombat) lead.Text = "沿用你在 F8 里设置的手动战斗。想开启出牌辅助，可在「直播」页勾选战斗选项。";
             next.Text = "保存并完成";
             Note("回到游戏后，选择角色开始爬塔，或继续已有对局。");
         }
     }
 
-    private string Engine() => (local && original.BattleMethod == CombatMethod.ApiModel
+    private string Engine() => (!UsesConnection && original.BattleMethod == CombatMethod.ApiModel
         ? CombatMethod.CombatSolver : original.BattleMethod) switch
     {
         CombatMethod.SpireAdvisor => "SpireAdvisor",
@@ -335,7 +352,7 @@ internal sealed partial class PilotGuide : ColorRect
         }
         else if (step == 0)
             Note("想边玩边学，试试手动顾问。金色箭头指向手牌，红色箭头指向目标。");
-        else if (checking == null && !local && verified == null && proposed == null)
+        else if (checking == null && UsesConnection && verified == null && proposed == null)
             Note("在模型服务商的控制台创建 API Key，再复制接口地址和模型名称。");
     }
 
@@ -353,8 +370,9 @@ internal sealed partial class PilotGuide : ColorRect
         local = offlineOnly;
         offline.ButtonPressed = local;
         online.ButtonPressed = !local;
-        cloud.Visible = !local;
-        localNote.Visible = local;
+        if (onboard != null) onboard.Visible = !local;
+        cloud.Visible = UsesConnection;
+        localNote.Visible = !UsesConnection;
         battleScope.Text = advisor
             ? "只在战斗时推荐手牌和目标。\n你亲自操作，零 API 费用。"
             : "我来出牌、用药，战斗外你操作。\n本机计算，零 API 费用。";
@@ -370,9 +388,19 @@ internal sealed partial class PilotGuide : ColorRect
             runScope.Text = advisor ? "为路线、事件和奖励提供建议。\n需连接模型，战斗由你操作。" :
                 "自动走图、选牌和购物。\n需连接模型，战斗由你操作。";
         }
+        if (onboard != null)
+            runScope.Text = advisor ? "为走图、选牌和购物提供建议。\n你亲自操作，可用本地模型。"
+                : "我来走图、选牌和购物。\n可用本地模型或连接 API。";
         if (local)
         {
-            Note("随时可按 F8 → 新手教程，选择「全程领航」并连接模型。");
+            Note("随时可按 F8 → 新手教程，切换到「全程领航」。");
+            next.Text = "下一步";
+        }
+        else if (OnDevice)
+        {
+            lead.Text = "内置模型会随角色自动加载。\n想接入自己的 API，取消下方勾选即可。";
+            localNote.Text = original.AutoCombat ? $"局外使用本地模型，战斗使用 {Engine()}。" : "局外使用本地模型，战斗由你操作。";
+            Note("可随时按 F8 → 策略，更换局外决策方式。");
             next.Text = "下一步";
         }
         else if (verified != null) Passed();
@@ -503,7 +531,7 @@ internal sealed partial class PilotGuide : ColorRect
         if (step == 0) { Page(1); return; }
         if (step == 1)
         {
-            if (!local && proposed != null)
+            if (UsesConnection && proposed != null)
             {
                 var adopted = proposed;
                 modelId.Text = adopted.Model;
@@ -511,14 +539,17 @@ internal sealed partial class PilotGuide : ColorRect
                 verified = adopted;
                 proposed = null;
             }
-            if (local || verified != null) Page(2);
+            if (!UsesConnection || verified != null) Page(2);
             else _ = Test();
             return;
         }
-        var saved = local ? original.ForConnectionProbe(original.Model, original.ApiMode) : verified!;
+        var saved = UsesConnection ? verified! : original.ForConnectionProbe(original.Model, original.ApiMode);
         saved.AdvisorMode = advisor;
         saved.LocalBattleOnly = local;
-        if (local && saved.BattleMethod == CombatMethod.ApiModel) saved.BattleMethod = CombatMethod.CombatSolver;
+        if (!UsesConnection && saved.BattleMethod == CombatMethod.ApiModel) saved.BattleMethod = CombatMethod.CombatSolver;
+        if (OnDevice) saved.Navigation = NavigationEngine.AdvisorOnly;
+        else if (UsesConnection && saved.Navigation == NavigationEngine.AdvisorOnly)
+            saved.Navigation = NavigationEngine.AdvisorExplained;
         if (finish(saved) is { } message) Note(message, true);
     }
 

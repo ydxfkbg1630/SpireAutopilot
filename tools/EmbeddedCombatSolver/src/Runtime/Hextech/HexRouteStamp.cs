@@ -162,7 +162,7 @@ internal static class HexRouteStamp
 
     internal static string Capture(CombatState state)
     {
-        var player = LocalContext.GetMe(state);
+        var player = CombatSeat.Get(state);
         var pcs = player?.PlayerCombatState;
         var b = new StringBuilder(1024);
         b.Append("hex=").Append(Id(state)).Append('/').Append(state.RoundNumber)

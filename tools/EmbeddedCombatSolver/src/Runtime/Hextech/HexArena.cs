@@ -62,7 +62,8 @@ internal static partial class HexArena
             resolvePotion = source.Length > 9 ? (Func<int, string, int>)source[9] : null;
             return Search(root, id, token, (int[])source[5], (bool)source[6], (bool)source[7],
                 source.Length <= 11 || (bool)source[11], source.Length > 12 ? (int)source[12] : 0,
-                source.Length > 13 ? (Task<int>?)source[13] : null);
+                source.Length > 13 ? (Task<int>?)source[13] : null,
+                source.Length > 14 ? ((int, ulong)[]?)source[14] : null);
         }
         finally
         {

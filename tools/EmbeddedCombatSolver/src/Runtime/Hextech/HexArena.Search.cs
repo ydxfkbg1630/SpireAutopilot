@@ -18,7 +18,7 @@ internal static partial class HexArena
     private static Func<int, string, int>? resolvePotion;
     private static Func<Creature, IReadOnlyList<AttackIntent>, int> attackDamage = null!;
 
-    private static IEnumerable<Step> Moves(CombatState state, Player player, int[] costs)
+    private static IEnumerable<Step> Moves(CombatState state, Player player, int[] costs, (int, ulong)[]? bloodTargets)
     {
         var cards = player.PlayerCombatState!.Hand.Cards;
         var targets = new List<(Creature? Creature, int Slot)> { (null, -1), (player.Creature, -2) };
@@ -32,6 +32,8 @@ internal static partial class HexArena
         for (int i = 0; i < cards.Count; i++)
         {
             var card = cards[i];
+            // Check each branch: an earlier copy can apply NoDraw this very turn.
+            if (team && card.Id.Entry == "BATTLE_TRANCE" && player.Creature.HasPower<NoDrawPower>()) continue;
             // The native wrapper normalizes both legal self targets to null.
             if (card.TargetType == TargetType.Self && card.CanPlayTargeting(null))
             {
@@ -52,8 +54,12 @@ internal static partial class HexArena
             int cost = resolvePotion?.Invoke(i,p.Id.Entry) ?? (i < costs.Length ? costs[i] : int.MaxValue);
             if (cost == int.MaxValue) continue;
             foreach (var (target,index) in targets)
+            {
+                if (team && p.Id.Entry == "BLOOD_POTION" && bloodTargets != null &&
+                    (target?.Player is not { } recipient || !bloodTargets.Contains((i, recipient.NetId)))) continue;
                 if (!(target == null && p.IsValidTarget(player.Creature)) && p.IsValidTarget(target) && (index > -3 || p.TargetType != TargetType.AnyPlayer || p.CanThrowAtAlly()))
                     yield return new(-1,i,index,cost);
+            }
         }
     }
 
@@ -84,7 +90,7 @@ internal static partial class HexArena
     }
 
     private static object[] Search(object[] root, ulong id, CancellationToken token, int[] costs, bool requirePotion,
-        bool clearFirst, bool stopAtHpTarget, int remainingLoss, Task<int>? advisorHpFloor)
+        bool clearFirst, bool stopAtHpTarget, int remainingLoss, Task<int>? advisorHpFloor, (int, ulong)[]? bloodTargets)
     {
         var watch = Stopwatch.StartNew();
         var original = (CombatState)root[0];
@@ -157,7 +163,7 @@ internal static partial class HexArena
                         if (!expanded.Add((parent.Key, parent.Used, parent.Forced, parent.Cost))) continue;
                         var state = (CombatState)parent.Board[0];
                         var player = Bind(parent.Board, id);
-                        var options = Moves(state, player, costs).ToList();
+                        var options = Moves(state, player, costs, bloodTargets).ToList();
                         int baseCount = options.Count;
                         int alternateLimit = party ? 0 : width == 1 ? (ReferenceEquals(parent, phaseRoot) ? 4 : 0) : width * 2;
                         if (parent.Path == null)

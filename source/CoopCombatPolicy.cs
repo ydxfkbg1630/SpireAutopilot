@@ -10,7 +10,7 @@ internal static class CoopCombatPolicy
     internal static ApiCombatOption? Pick(ApiCombatFrame frame, int plays)
     {
         if (frame.ChoiceKey != null) return PickChoice(frame);
-        if (GameAdapter.LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: { } state } player) return null;
+        if (frame.Actor is not { PlayerCombatState: { } state } player) return null;
         var end = frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn");
         // Stop non-progressing generated-card loops without limiting model plans.
         if (plays >= 64) return end;
@@ -43,7 +43,7 @@ internal static class CoopCombatPolicy
                 return lethal && (target == null || target == player.Creature)
                     && (Value(potion.DynamicVars, "Block") > 0 || Value(potion.DynamicVars, "Heal") > 0) ? 85 : -1;
             }
-            if (option.Hint?.Card is not { } card) return -1;
+            if (option.Hint?.Card is not { } card || CoopPotionSupport.BlockedDraw(card)) return -1;
             var vars = card.DynamicVars.Clone(card);
             card.UpdateDynamicVarPreview(CardPreviewMode.Normal, target, vars);
             int cost = Math.Max(0, option.Cost ?? 0);

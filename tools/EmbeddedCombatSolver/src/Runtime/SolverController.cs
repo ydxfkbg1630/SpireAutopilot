@@ -1902,7 +1902,7 @@ internal static partial class SolverController
         PotionHpThresholds? thresholds = null)
     {
         AssertMainThread();
-        Player player = LocalContext.GetMe(state)
+        Player player = CombatSeat.Get(state)
             ?? throw new InvalidOperationException("当前战斗找不到本地玩家。");
         List<PotionSlotDirective> directives = [];
         foreach (PersistedPotionDirective persisted in SolverSettings.Current.PotionDirectives)
@@ -1915,6 +1915,17 @@ internal static partial class SolverController
                     persisted.Slot,
                     persisted.PotionId,
                     persisted.Directive));
+            }
+        }
+        // Vanilla beam search projects the active player only. Keep a bottle
+        // reserved for an injured teammate out of the self-healing projection.
+        if (CombatSeat.BloodTargets is { } targets)
+        {
+            for (int slot = 0; slot < player.PotionSlots.Count; slot++)
+            {
+                if (player.PotionSlots[slot]?.Id.Entry != "BLOOD_POTION" || targets.Contains((slot, player.NetId))) continue;
+                directives.RemoveAll(d => d.Slot == slot);
+                directives.Add(new PotionSlotDirective(slot, "BLOOD_POTION", SolverPotionDirective.Disabled));
             }
         }
         return new PotionStrategySnapshot(defaultPolicy, directives)

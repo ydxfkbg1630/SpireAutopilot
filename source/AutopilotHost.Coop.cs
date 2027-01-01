@@ -95,7 +95,7 @@ public partial class AutopilotHost
     private ApiCombatOption? PreferAdvisorAction(ApiCombatFrame frame)
     {
         apiCombat.WaitForPreference = false;
-        if (config.BattleMethod != CombatMethod.SpireAdvisor) return null;
+        if (config.BattleMethod != CombatMethod.SpireAdvisor || frame.Battle.Players.Count > CoopRun.EncoderSeats) return null;
         int stamp = CoopTeam.Stamp(frame);
         if (advisorStamp != stamp)
         {

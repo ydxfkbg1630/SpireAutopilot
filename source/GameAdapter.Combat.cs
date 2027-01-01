@@ -35,8 +35,12 @@ internal sealed record ApiCombatOption(LegalAction Legal, string? CardId = null,
 internal sealed record ApiCombatFrame(CombatState Battle, int Turn, string? ChoiceKey, object? Choice,
     int Selected, int MinSelect, int MaxSelect, IReadOnlyList<ApiCombatOption> Options)
 {
+    [System.Text.Json.Serialization.JsonIgnore] internal Player? Companion { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal Player? Actor => Companion ?? GameAdapter.LocalCombatPlayer(Battle);
     // A frame is captured anew on the game thread. Discard estimates with it.
     internal readonly Dictionary<Creature, int> IncomingByTarget = new();
+    internal Dictionary<(Player, int), bool>? BloodDecisions;
+    internal bool PartyFiltered { get; init; }
     internal string? PromptKey { get; init; }
     internal ForcedChoicePolicy.PotionEffect PotionChoice { get; init; }
     internal IReadOnlyCollection<CardModel> SelectedCards { get; init; } = [];
@@ -76,7 +80,7 @@ public sealed partial class GameAdapter
     }
 
     internal IEnumerable<string> ApiCombatHandIds(ApiCombatFrame frame) =>
-        LocalCombatPlayer(frame.Battle)!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
+        frame.Actor!.PlayerCombatState!.Hand.Cards.Select(ApiCombatId);
 
     // Native prompts can suspend the enemy move and turn setup just as they can suspend a played card.
     internal ApiCombatFrame? CaptureForcedChoice() => CaptureCombatFrame(null, choiceOnly: true);
@@ -271,7 +275,7 @@ public sealed partial class GameAdapter
 
     internal DecisionFrame BuildApiCombatRequest(ApiCombatFrame frame, string? divergence)
     {
-        var player = LocalCombatPlayer(frame.Battle)!;
+        var player = frame.Actor!;
         var snapshot = ApiCombatSnapshot(frame.Battle, player);
         var hand = player.PlayerCombatState!.Hand.Cards.ToDictionary(ApiCombatId, StringComparer.Ordinal);
         var state = new
@@ -551,6 +555,6 @@ public sealed partial class GameAdapter
                     repeats = intent is AttackIntent multiple ? (int?)multiple.Repeats : null
                 }).ToArray()
             }).ToArray(), combat.Allies.Where(a => a != player.Creature).Select(SnapshotCreature).ToArray())
-            { Team = CoopRun.IsMultiplayer(combat.RunState) ? CoopRun.Team(combat.RunState) : null };
+            { Team = CoopRun.IsMultiplayer(combat.RunState) ? CoopRun.Team(combat.RunState, player) : null };
     }
 }

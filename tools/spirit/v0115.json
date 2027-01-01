@@ -1,0 +1,1792 @@
+{
+  "server/infer.py": {
+    "from": "server/infer.py",
+    "sha256": "eb502860f1abb4c6ceb05b8ed62425fec90d270a7963ffa5d3b3e4da48f04ce8",
+    "base_sha256": "2994a2810798cdbe1e3db776e53e05dd82a6e5eff3198c10d3efdcd948a2a372",
+    "edits": [
+      {
+        "start": 60,
+        "stop": 60,
+        "lines": [
+          "VOCAB_HASH_V01150 = -730061003  # 0xD47C2735, Spire Spirit Ironclad v5\n"
+        ]
+      },
+      {
+        "start": 695,
+        "stop": 695,
+        "lines": [
+          "    if extra.get(\"vocab_hash\") == VOCAB_HASH_V01150:\n",
+          "        dirs = [d / \"v0115\" for d in dirs] + dirs\n"
+        ]
+      },
+      {
+        "start": 704,
+        "stop": 704,
+        "lines": [
+          "    VOCAB_HASH_V01150: \"STS2 v0.115.0 (vocab/v0115/vocab.json)\",\n"
+        ]
+      },
+      {
+        "start": 813,
+        "stop": 813,
+        "lines": [
+          "    if vocab.hash == VOCAB_HASH_V01150:\n",
+          "        candidates = [p.parent / \"v0115\" / p.name for p in candidates] + candidates\n"
+        ]
+      },
+      {
+        "start": 1337,
+        "stop": 1337,
+        "lines": [
+          "\n",
+          "    # The v5 vocab appends IDs to the shipped client schema. Only that model\n",
+          "    # may consume both v5 frames and the older SpireAdvisor v1.9.0 frames.\n",
+          "    if vocab.hash == VOCAB_HASH_V01150:\n",
+          "        accepted = COMPATIBLE_VOCAB_HASHES | {VOCAB_HASH_V01150}\n"
+        ]
+      },
+      {
+        "start": 2212,
+        "stop": 2214,
+        "lines": [
+          "            # A v5 Ironclad frame may arrive while a legacy model is loaded.\n",
+          "            # The character IDs are append-only. Check the target model's full\n",
+          "            # hash set again immediately after the switch, before tokenization.\n",
+          "            if frame.vocab_hash not in m.accepted_vocab_hashes and not (\n",
+          "                frame.vocab_hash == VOCAB_HASH_V01150\n",
+          "                and self._extract_frame_character(frame, m.vocab) == \"IRONCLAD\"\n",
+          "            ):\n"
+        ]
+      }
+    ]
+  },
+  "server/spire/model.py": {
+    "from": "server/spire/model.py",
+    "sha256": "c162520690f71a8d65c3d5a318b172c48fed863129feb807ceab25c00a06ddfc",
+    "base_sha256": "e1721c14388f191184f0ab2a2e5cbd9ada2d56e04e83e6c295253d2199230233",
+    "edits": [
+      {
+        "start": 524,
+        "stop": 524,
+        "lines": [
+          "    cut: tuple[str, ...] = ()\n",
+          "    \"\"\"Training-silenced input modules (checkpoint ``model_config.cut``): their tensors stay in the file, but\n",
+          "    their forward contribution is skipped. ``\"macro_fights\"`` skips macro_obs_v1 on combat_fast (plain fight)\n",
+          "    frames; ``\"ic1\"`` / ``\"ic2\"`` / ``\"oc1\"`` / ``\"dd1\"`` / ``\"rc1\"`` skip the matching control module.\"\"\"\n"
+        ]
+      },
+      {
+        "start": 599,
+        "stop": 599,
+        "lines": [
+          "        cut = tuple(self.cut or ())\n",
+          "        allowed_cut = (\"macro_fights\", \"ic1\", \"ic2\", \"rc1\", \"oc1\", \"dd1\")\n",
+          "        bad = [c for c in cut if not isinstance(c, str) or c not in allowed_cut]\n",
+          "        assert not bad, f\"cut {bad!r}: allowed {allowed_cut}\"\n",
+          "        object.__setattr__(self, \"cut\", cut)\n"
+        ]
+      },
+      {
+        "start": 657,
+        "stop": 657,
+        "lines": [
+          "    if not config.cut:\n",
+          "        del d[\"cut\"]\n"
+        ]
+      },
+      {
+        "start": 1579,
+        "stop": 1580,
+        "lines": [
+          "            if self.macro_obs_v1 is not None and not (combat_fast and \"macro_fights\" in self.config.cut):\n"
+        ]
+      },
+      {
+        "start": 1736,
+        "stop": 1737,
+        "lines": [
+          "        if self.orb_control_v1 is not None and \"oc1\" not in self.config.cut:\n"
+        ]
+      },
+      {
+        "start": 1748,
+        "stop": 1749,
+        "lines": [
+          "        if self.defect_detail_v1 is not None and \"dd1\" not in self.config.cut:\n"
+        ]
+      },
+      {
+        "start": 1753,
+        "stop": 1754,
+        "lines": [
+          "        if self.ironclad_control_v1 is not None and \"ic1\" not in self.config.cut:\n"
+        ]
+      },
+      {
+        "start": 1760,
+        "stop": 1761,
+        "lines": [
+          "        if self.ironclad_control_v2 is not None and \"ic2\" not in self.config.cut:\n"
+        ]
+      },
+      {
+        "start": 1780,
+        "stop": 1781,
+        "lines": [
+          "        if self.regent_control_v1 is not None and \"rc1\" not in self.config.cut:\n"
+        ]
+      }
+    ]
+  },
+  "server/spire/tokenize.py": {
+    "from": "server/spire/tokenize.py",
+    "sha256": "3eb3de3cfa80a0125f7cc9fe8bb5d6e32a90abe7d5a7a4d4412bff9e7a4ec249",
+    "base_sha256": "a8343b73f26386cd963884ec8d159526bb846e7cabb11a2b8218be5012cec73a",
+    "edits": [
+      {
+        "start": 875,
+        "stop": 876,
+        "lines": [
+          "    RESET bit 1 (MAP_IN_COMBAT). ``\"ahead\"``: MAP_AHEAD - keep only the MAP_NODE tokens still reachable from the\n",
+          "    CURRENT / REACHABLE nodes (or a boss / named by an action, option or reference), dropping the rest and their\n",
+          "    ROUTE / map-node kids and vars. notes/inputs2/contract.md 1; ``\"decision\"`` is not built (notes/inputs2/v2a.md 1).\"\"\"\n"
+        ]
+      },
+      {
+        "start": 878,
+        "stop": 880,
+        "lines": [
+          "    nodes (notes/inputs2/contract.md 2, v2a.md 2). Needs ``calc``, ``pool_children``, ``map_tokens`` in\n",
+          "    ``(\"no_combat\", \"ahead\")`` and frames with the map in fights (RESET bit 1: ``schema.reset_flags_for(...,\n",
+          "    map_in_combat=True)``).\"\"\"\n"
+        ]
+      },
+      {
+        "start": 933,
+        "stop": 937,
+        "lines": [
+          "        assert self.map_tokens in (\"frame\", \"no_combat\", \"ahead\"), \\\n",
+          "            f\"tokenizer.map_tokens {self.map_tokens!r}: 'frame', 'no_combat' or 'ahead' (notes/inputs2/v2a.md 1)\"\n",
+          "        assert not self.route_summary or (self.calc and self.pool_children and self.map_tokens != \"frame\"), \\\n",
+          "            \"tokenizer.route_summary needs calc, pool_children and map_tokens = 'no_combat' / 'ahead'\"\n"
+        ]
+      },
+      {
+        "start": 1681,
+        "stop": 1681,
+        "lines": [
+          "        self._ahead = config.map_tokens == \"ahead\"  # MAP_AHEAD post-pass: prune unreachable map nodes\n"
+        ]
+      },
+      {
+        "start": 1805,
+        "stop": 1809,
+        "lines": [
+          "            enc = self._encode_native(W, fb, lens, sort)\n",
+          "        elif not sort:\n",
+          "            enc = self._encode(W, fb, lens, None)\n",
+          "        elif self._pooled:\n"
+        ]
+      },
+      {
+        "start": 1814,
+        "stop": 1818,
+        "lines": [
+          "            enc = self._encode(W, fb[order], lens[order], order) if order is not None else self._encode(W, fb, lens, None)\n",
+          "        else:\n",
+          "            enc = self._encode(W, fb, lens, None)\n",
+          "            order = self._bucket_order(enc.counts[:, 0])\n",
+          "            if order is not None:\n",
+          "                enc = self._encode(W, fb[order], lens[order], order)\n",
+          "        return self._map_ahead(enc) if self._ahead else enc\n",
+          "\n",
+          "    def _map_ahead(self, enc: \"EncodedBatch\") -> \"EncodedBatch\":\n",
+          "        \"\"\"MAP_AHEAD (``map_tokens = \"ahead\"``; port of spire/tokenize.py ``map_ahead``): per sample, drop the\n",
+          "        MAP_NODE tokens the player can no longer reach - keep the CURRENT / REACHABLE nodes, everything reachable\n",
+          "        from them along out-edges, bosses, and any token named by an action, option, reference or pool owner; drop\n",
+          "        their ROUTE kids and vars too. The whole sample stays when it has no CURRENT / REACHABLE node, too many\n",
+          "        nodes, a malformed edge, or a REACHABLE node that is not a neighbour of CURRENT (free travel).\"\"\"\n",
+          "        L = self.layout\n",
+          "        node_cols = L.slot_cols[Ent.MAP_NODE]\n",
+          "        state_col = int(np.flatnonzero(node_cols == int(MapNodeCol.STATE))[0])\n",
+          "        flags_col = int(np.flatnonzero(node_cols == int(MapNodeCol.FLAGS))[0])\n",
+          "        boss_mask = int(MapNodeFlag.BOSS) | int(MapNodeFlag.SECOND_BOSS)\n",
+          "        r0, e0, cnt = enc.row0, enc.edge0, enc.counts\n",
+          "        types, raw, rel, edges = enc.types, enc.raw, enc.rel, enc.edges\n",
+          "        out_parts: list[tuple[Any, ...]] = []\n",
+          "        new_counts = cnt.copy()\n",
+          "        changed_all = False\n",
+          "        for i in range(len(cnt)):\n",
+          "            a, b = int(r0[i]), int(r0[i + 1])\n",
+          "            ea, eb = int(e0[i]), int(e0[i + 1])\n",
+          "            ty, rw, rl, ed = types[a:b], raw[a:b], rel[a:b], edges[ea:eb]\n",
+          "            t, k, v, na = (int(x) for x in cnt[i])\n",
+          "            n = b - a\n",
+          "            node = ty[:t] == Ent.MAP_NODE\n",
+          "            n_nodes = int(node.sum())\n",
+          "            if n_nodes == 0 or n_nodes > 256:\n",
+          "                out_parts.append((ty, rw, rl, ed)); continue\n",
+          "            state = rw[:t, state_col]\n",
+          "            is_cur = node & (state == 3)  # MapNodeState.CURRENT\n",
+          "            is_next = node & (state == 1)  # MapNodeState.REACHABLE\n",
+          "            any_cur, any_next = bool(is_cur.any()), bool(is_next.any())\n",
+          "            if not (any_cur or any_next):\n",
+          "                out_parts.append((ty, rw, rl, ed)); continue\n",
+          "            keep = np.zeros(n, bool)\n",
+          "            keep[:t] = is_cur | is_next\n",
+          "            ok = True\n",
+          "            if len(ed):\n",
+          "                fr = ed[:, 0].astype(np.int64)\n",
+          "                to = ed[:, 1].astype(np.int64)\n",
+          "                direction = ed[:, 2]\n",
+          "                if (fr < 0).any() or (to < 0).any() or (fr >= t).any() or (to >= t).any() \\\n",
+          "                        or not node[fr].all() or not node[to].all():\n",
+          "                    ok = False\n",
+          "                if ok:\n",
+          "                    fwd = direction == 0\n",
+          "                    beside = np.zeros(t, bool)\n",
+          "                    cur_out = fwd & is_cur[np.clip(fr, 0, t - 1)]\n",
+          "                    beside[to[cur_out]] = True\n",
+          "                    if any_cur and bool((is_next[:t] & ~beside).any()):\n",
+          "                        ok = False\n",
+          "                if ok:\n",
+          "                    fo, tof = fr[fwd], to[fwd]\n",
+          "                    grown = True\n",
+          "                    while grown:\n",
+          "                        grown = False\n",
+          "                        add = keep[fo] & ~keep[tof]\n",
+          "                        if add.any():\n",
+          "                            keep[tof[add]] = True\n",
+          "                            grown = True\n",
+          "            if not ok:\n",
+          "                out_parts.append((ty, rw, rl, ed)); continue\n",
+          "            keep[:t] |= node & ((rw[:t, flags_col].astype(np.int32) & boss_mask) != 0)\n",
+          "            for c in (1, 2):\n",
+          "                x = rl[:, c].astype(np.int64)\n",
+          "                good = (x >= 0) & (x < n)\n",
+          "                keep[x[good]] = True\n",
+          "            x = rl[t + k + v:, 0].astype(np.int64)\n",
+          "            good = (x >= 0) & (x < n)\n",
+          "            keep[x[good]] = True\n",
+          "            gone = np.zeros(n, bool)\n",
+          "            gone[:t] = node & ~keep[:t]\n",
+          "            own = rl[t:t + k + v, 0].astype(np.int64)\n",
+          "            own_tok = (own >= 0) & (own < t)\n",
+          "            gone[t:t + k + v] = own_tok & node[np.clip(own, 0, t - 1)] & ~keep[np.clip(own, 0, t - 1)]\n",
+          "            kept = ~gone\n",
+          "            if kept.all():\n",
+          "                out_parts.append((ty, rw, rl, ed)); continue\n",
+          "            changed_all = True\n",
+          "            num = np.full(n, -1, np.int64)\n",
+          "            num[kept] = np.arange(int(kept.sum()))\n",
+          "            new_ty = ty[kept]\n",
+          "            new_rw = rw[kept]\n",
+          "            new_rl = rl[kept].astype(np.int64)\n",
+          "            valid = (new_rl >= 0) & (new_rl < n)\n",
+          "            new_rl[valid] = num[new_rl[valid]]\n",
+          "            new_rl = new_rl.astype(rl.dtype)\n",
+          "            if len(ed):\n",
+          "                nf, nt = num[fr], num[to]\n",
+          "                eok = (nf >= 0) & (nt >= 0)\n",
+          "                new_ed = np.stack([nf[eok], nt[eok], direction[eok]], axis=1).astype(ed.dtype)\n",
+          "            else:\n",
+          "                new_ed = ed\n",
+          "            new_counts[i] = (int((~gone[:t]).sum()), int((~gone[t:t + k]).sum()),\n",
+          "                             int((~gone[t + k:t + k + v]).sum()), na)\n",
+          "            out_parts.append((new_ty, new_rw, new_rl, new_ed))\n",
+          "        if not changed_all:\n",
+          "            return enc\n",
+          "        r0n = np.zeros(len(cnt) + 1, np.int64)\n",
+          "        e0n = np.zeros(len(cnt) + 1, np.int64)\n",
+          "        np.cumsum([len(p[0]) for p in out_parts], out=r0n[1:])\n",
+          "        np.cumsum([len(p[3]) for p in out_parts], out=e0n[1:])\n",
+          "        out = EncodedBatch(np.concatenate([p[0] for p in out_parts]), np.concatenate([p[1] for p in out_parts]),\n",
+          "                           np.concatenate([p[2] for p in out_parts]), np.concatenate([p[3] for p in out_parts]),\n",
+          "                           enc.cond, new_counts, r0n, e0n, enc.order, enc.words, enc.act0, enc.card_base)\n",
+          "        out.history, out.ban_cards = enc.history, enc.ban_cards\n",
+          "        return out\n"
+        ]
+      }
+    ]
+  },
+  "vocab/v0115/catalog.json": {
+    "from": "vocab/catalog.json",
+    "sha256": "89bf57b502c8ef9b9612a5572ed5f774cbf76a37e436a582f35679a6bd3767dc",
+    "edits": [
+      {
+        "path": [
+          "categories",
+          "card",
+          "109",
+          0,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "109",
+          0,
+          "vars",
+          "Block",
+          "base"
+        ],
+        "value": 10
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "109",
+          1,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "109",
+          1,
+          "vars",
+          "Block",
+          "base"
+        ],
+        "value": 14
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "112",
+          0,
+          "text"
+        ],
+        "value": "Gain {Block:diff()} [gold]Block[/gold] twice.\nCosts 2 less {energyPrefix:energyIcons(1)} if you have a “Wah” or “Ki” [gold]Melody[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "121",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 45
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "121",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 60
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "128",
+          0,
+          "text"
+        ],
+        "value": "Whenever ANYONE dies, ALL players gain {Energy:energyIcons()}."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          0,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          0,
+          "vars",
+          "CalculatedDamage",
+          "base"
+        ],
+        "value": 4
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          0,
+          "vars",
+          "CalculationBase",
+          "base"
+        ],
+        "value": 4
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          1,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          1,
+          "vars",
+          "CalculatedDamage",
+          "base"
+        ],
+        "value": 6
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "162",
+          1,
+          "vars",
+          "CalculationBase",
+          "base"
+        ],
+        "value": 6
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "18",
+          1,
+          "vars",
+          "CalculatedDamage",
+          "base"
+        ],
+        "value": 8
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "18",
+          1,
+          "vars",
+          "CalculationBase",
+          "base"
+        ],
+        "value": 8
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "18",
+          1,
+          "vars",
+          "ExtraDamage",
+          "base"
+        ],
+        "value": 8
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "190",
+          0,
+          "text"
+        ],
+        "value": "Deal {Damage:diff()} damage.\nThe enemy takes {DislikeYouPower:diff()}% additional damage from the next [gold]Shot[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "222",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 16
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "222",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 21
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          0,
+          "printed_vars"
+        ],
+        "value": [
+          "VulnerablePower"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          0,
+          "text"
+        ],
+        "value": "Apply {VulnerablePower:diff()} [gold]Vulnerable[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          0,
+          "type"
+        ],
+        "value": "Skill"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          0,
+          "vars"
+        ],
+        "value": {
+          "VulnerablePower": {
+            "base": 2,
+            "printed": true,
+            "var_class": "PowerVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          1,
+          "printed_vars"
+        ],
+        "value": [
+          "VulnerablePower"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          1,
+          "type"
+        ],
+        "value": "Skill"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "237",
+          1,
+          "vars"
+        ],
+        "value": {
+          "VulnerablePower": {
+            "base": 3,
+            "printed": true,
+            "var_class": "PowerVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "25",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 14
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "25",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 17
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "289",
+          0,
+          "vars",
+          "Block",
+          "base"
+        ],
+        "value": 9
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "289",
+          1,
+          "vars",
+          "Block",
+          "base"
+        ],
+        "value": 12
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          0,
+          "printed_vars",
+          0
+        ],
+        "value": "Block"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          0,
+          "printed_vars",
+          1
+        ],
+        "value": "CalculatedBlockGains"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          0,
+          "text"
+        ],
+        "value": "Gain {Block:diff()} [gold]Block[/gold].\nGain [gold]Block[/gold] an additional time for each [gold]Melody[/gold] you have.{InCombat:\n(Gain [gold]Block[/gold] {CalculatedBlockGains:diff()} {CalculatedBlockGains:plural:time|times})|}"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          0,
+          "vars"
+        ],
+        "value": {
+          "Block": {
+            "base": 5,
+            "printed": true,
+            "var_class": "BlockVar"
+          },
+          "CalculatedBlockGains": {
+            "base": 1,
+            "printed": true,
+            "var_class": "CalculatedVar"
+          },
+          "CalculationBase": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationBaseVar"
+          },
+          "CalculationExtra": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationExtraVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          1,
+          "printed_vars",
+          0
+        ],
+        "value": "Block"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          1,
+          "printed_vars",
+          1
+        ],
+        "value": "CalculatedBlockGains"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "299",
+          1,
+          "vars"
+        ],
+        "value": {
+          "Block": {
+            "base": 7,
+            "printed": true,
+            "var_class": "BlockVar"
+          },
+          "CalculatedBlockGains": {
+            "base": 1,
+            "printed": true,
+            "var_class": "CalculatedVar"
+          },
+          "CalculationBase": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationBaseVar"
+          },
+          "CalculationExtra": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationExtraVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "318",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 12
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "353",
+          0,
+          "text"
+        ],
+        "value": "Next turn, gain {Energy:energyIcons()}.\nIf you have a “Wah” or “Cho” [gold]Melody[/gold], [gold]Retain[/gold] your [gold]Hand[/gold] this turn."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "354",
+          0,
+          "text"
+        ],
+        "value": "The next{KiVersePower:plural:| {:diff()}} “Wah” or “Cho” {KiVersePower:plural:card|cards} you play {KiVersePower:plural:is|are} played an additional time."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "369",
+          0,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "369",
+          0,
+          "keywords"
+        ],
+        "append": [
+          "Exhaust"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "372",
+          0,
+          "vars",
+          "LullabyPower",
+          "base"
+        ],
+        "value": 16
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "372",
+          1,
+          "vars",
+          "LullabyPower",
+          "base"
+        ],
+        "value": 20
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "413",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 25
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "413",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 30
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "524",
+          0,
+          "printed_vars"
+        ],
+        "append": [
+          "Cards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "524",
+          0,
+          "text"
+        ],
+        "value": "Deal {Damage:diff()} damage.\nAdd [gold]Ethereal[/gold] to {Cards:diff()} {Cards:plural:card|cards} in your [gold]Hand[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "524",
+          0,
+          "vars",
+          "Cards"
+        ],
+        "value": {
+          "base": 1,
+          "printed": true,
+          "var_class": "CardsVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "524",
+          1,
+          "printed_vars"
+        ],
+        "append": [
+          "Cards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "524",
+          1,
+          "vars",
+          "Cards"
+        ],
+        "value": {
+          "base": 2,
+          "printed": true,
+          "var_class": "CardsVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "547",
+          0,
+          "text"
+        ],
+        "value": "Gain {AimPower:diff()} [gold]Aim[/gold].\nIf your next [gold]Shot[/gold] kills an enemy, permanently increase this card's [gold]Aim[/gold] by {ShowOffPower:diff()}."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "547",
+          0,
+          "vars",
+          "ShowOffPower",
+          "base"
+        ],
+        "value": 3
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "547",
+          1,
+          "vars",
+          "ShowOffPower",
+          "base"
+        ],
+        "value": 4
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "55",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 9
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "55",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 11
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "553",
+          0,
+          "energy_cost"
+        ],
+        "value": 1
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "553",
+          1,
+          "energy_cost"
+        ],
+        "value": 1
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "566",
+          0,
+          "text"
+        ],
+        "value": "Whenever you gain a “Cho” [gold]Melody[/gold], gain {SongPathPower:diff()} [gold]Block[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "573",
+          0,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "573",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 12
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "573",
+          1,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "573",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 16
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "58",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 14
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "58",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 18
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "keywords"
+        ],
+        "append": [
+          "Exhaust"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "printed_vars"
+        ],
+        "value": [
+          "CalculatedCards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "target_type"
+        ],
+        "value": "Self"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "text"
+        ],
+        "value": "Draw 1 card for each [gold]Melody[/gold] you have.\nLose all [gold]Melodies[/gold].{InCombat:\n(Draw {CalculatedCards:diff()} {CalculatedCards:plural:card|cards})|}"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "type"
+        ],
+        "value": "Skill"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          0,
+          "vars"
+        ],
+        "value": {
+          "CalculatedCards": {
+            "base": 0,
+            "printed": true,
+            "var_class": "CalculatedVar"
+          },
+          "CalculationBase": {
+            "base": 0,
+            "printed": false,
+            "var_class": "CalculationBaseVar"
+          },
+          "CalculationExtra": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationExtraVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          1,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          1,
+          "printed_vars"
+        ],
+        "value": [
+          "CalculatedCards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          1,
+          "target_type"
+        ],
+        "value": "Self"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          1,
+          "type"
+        ],
+        "value": "Skill"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "589",
+          1,
+          "vars"
+        ],
+        "value": {
+          "CalculatedCards": {
+            "base": 0,
+            "printed": true,
+            "var_class": "CalculatedVar"
+          },
+          "CalculationBase": {
+            "base": 0,
+            "printed": false,
+            "var_class": "CalculationBaseVar"
+          },
+          "CalculationExtra": {
+            "base": 1,
+            "printed": false,
+            "var_class": "CalculationExtraVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "656",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 22
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "656",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 27
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "665",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 13
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "665",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 15
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          0,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          0,
+          "printed_vars",
+          0
+        ],
+        "value": "TunePower"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          0,
+          "text"
+        ],
+        "value": "Whenever you gain a “Ki” [gold]Melody[/gold], gain {TunePower:diff()} [gold]Aim[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          0,
+          "vars"
+        ],
+        "value": {
+          "TunePower": {
+            "base": 8,
+            "printed": true,
+            "var_class": "PowerVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          1,
+          "energy_cost"
+        ],
+        "value": 2
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          1,
+          "printed_vars",
+          0
+        ],
+        "value": "TunePower"
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "667",
+          1,
+          "vars"
+        ],
+        "value": {
+          "TunePower": {
+            "base": 11,
+            "printed": true,
+            "var_class": "PowerVar"
+          }
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "687",
+          0,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "687",
+          0,
+          "text"
+        ],
+        "value": "Whenever you gain a “Wah” [gold]Melody[/gold], deal {ViolentChordPower:diff()} damage to a random enemy."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "687",
+          1,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "693",
+          0,
+          "text"
+        ],
+        "value": "Deal {Damage:diff()} damage to ALL enemies.\nIf you have a “Cho” or “Ki” [gold]Melody[/gold], hits twice."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "699",
+          0,
+          "text"
+        ],
+        "value": "Deal {CalculatedDamage:diff()} damage to ALL enemies.\nDeals {ExtraDamage:diff()} additional damage for ALL your “Cho” or “Ki” cards."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "716",
+          0,
+          "text"
+        ],
+        "value": "Whenever you [gold]Dislodge[/gold] an [gold]Arrow[/gold], gain {Energy:energyIcons()}."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "716",
+          1,
+          "energy_cost"
+        ],
+        "value": 0
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "716",
+          1,
+          "vars",
+          "Energy",
+          "base"
+        ],
+        "value": 1
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          0,
+          "keywords"
+        ],
+        "value": []
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          0,
+          "printed_vars"
+        ],
+        "append": [
+          "Cards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          0,
+          "text"
+        ],
+        "value": "[gold]Exhaust[/gold] ALL [gold]Sadness[/gold] in your [gold]Hand[/gold].\nDraw {Cards:diff()} {Cards:plural:card|cards} for each card [gold]Exhausted[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          0,
+          "vars",
+          "Cards"
+        ],
+        "value": {
+          "base": 1,
+          "printed": true,
+          "var_class": "CardsVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          1,
+          "printed_vars"
+        ],
+        "append": [
+          "Cards"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "719",
+          1,
+          "vars",
+          "Cards"
+        ],
+        "value": {
+          "base": 2,
+          "printed": true,
+          "var_class": "CardsVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "720",
+          0,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 8
+      },
+      {
+        "path": [
+          "categories",
+          "card",
+          "720",
+          1,
+          "vars",
+          "Damage",
+          "base"
+        ],
+        "value": 11
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "151",
+          "text"
+        ],
+        "value": "The next{Amount:plural:| [blue]{}[/blue]} “Wah” or “Cho” {Amount:plural:card|cards} you play {Amount:plural:is|are} played an additional time."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "229",
+          "text"
+        ],
+        "value": "If your next [gold]Shot[/gold] kills an enemy, permanently increase the [gold]Aim[/gold] of this [gold]Show Off[/gold] by [blue]{Amount}[/blue]."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "246",
+          "text"
+        ],
+        "value": "Whenever you gain a “Cho” [gold]Melody[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "263",
+          "text"
+        ],
+        "value": "Whenever [gold]{OwnerName}[/gold] deals unblocked attack damage to a player, it gains [blue]{Amount}[/blue] [gold]Strength[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "287",
+          "text"
+        ],
+        "value": "Whenever you gain a “Ki” [gold]Melody[/gold], gain [blue]{Amount}[/blue] [gold]Aim[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "294",
+          "text"
+        ],
+        "value": "Whenever you gain a “Wah” [gold]Melody[/gold], deal [blue]{Amount}[/blue] damage to a random enemy."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "304",
+          "text"
+        ],
+        "value": "Whenever you [gold]Dislodge[/gold] an [gold]Arrow[/gold], gain {Amount:energyIcons()}."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "39",
+          "text"
+        ],
+        "value": "Whenever ANYONE dies, ALL players gain {Amount:energyIcons()}."
+      },
+      {
+        "path": [
+          "categories",
+          "power",
+          "72",
+          "text"
+        ],
+        "value": "This enemy takes [blue]{Amount}%[/blue] additional damage from the next [gold]Shot[/gold]."
+      },
+      {
+        "path": [
+          "categories",
+          "var_name",
+          "358"
+        ],
+        "value": {
+          "var_class": "CalculatedVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "var_name",
+          "359"
+        ],
+        "value": {
+          "power": "TUNE_POWER",
+          "var_class": "PowerVar"
+        }
+      },
+      {
+        "path": [
+          "game_version"
+        ],
+        "value": "v0.115.0"
+      },
+      {
+        "path": [
+          "vocab_hash"
+        ],
+        "value": -730061003
+      },
+      {
+        "path": [
+          "vocab_version"
+        ],
+        "value": 5
+      }
+    ]
+  },
+  "vocab/v0115/removal-ratings.json": {
+    "from": "vocab/removal-ratings.json",
+    "sha256": "d0f34f073a672a3144ad50ea53095004660105ace1e0d5ad82e13860540c59bc",
+    "edits": [
+      {
+        "path": [
+          "game_version"
+        ],
+        "value": "v0.115.0"
+      },
+      {
+        "path": [
+          "vocab_hash"
+        ],
+        "value": -730061003
+      }
+    ]
+  },
+  "vocab/v0115/vocab.json": {
+    "from": "vocab/vocab.json",
+    "sha256": "7d4576e4fa4c76862d5d07bceec4a38bad18d8955beb120185e01d0d194e2da5",
+    "edits": [
+      {
+        "path": [
+          "categories",
+          "enum:StaticHoverTip",
+          "entries"
+        ],
+        "append": [
+          "Melody"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "var_name",
+          "entries"
+        ],
+        "append": [
+          "CalculatedBlockGains",
+          "TunePower"
+        ]
+      },
+      {
+        "path": [
+          "categories",
+          "var_name",
+          "meta",
+          "CalculatedBlockGains"
+        ],
+        "value": {
+          "var_class": "CalculatedVar"
+        }
+      },
+      {
+        "path": [
+          "categories",
+          "var_name",
+          "meta",
+          "TunePower"
+        ],
+        "value": {
+          "power": "TUNE_POWER",
+          "var_class": "PowerVar"
+        }
+      },
+      {
+        "path": [
+          "game_version"
+        ],
+        "value": "v0.115.0"
+      },
+      {
+        "path": [
+          "sts2_sha256"
+        ],
+        "value": "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
+      },
+      {
+        "path": [
+          "vocab_version"
+        ],
+        "value": 5
+      }
+    ]
+  }
+}

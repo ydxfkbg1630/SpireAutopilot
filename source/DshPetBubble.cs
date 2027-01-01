@@ -2,7 +2,7 @@ using Godot;
 
 namespace SpireAutopilot;
 
-public partial class DshPetBubble : HBoxContainer
+public partial class DshPetBubble : BoxContainer
 {
     internal const int BaseSide = 88, Gap = 10;
 
@@ -12,13 +12,16 @@ public partial class DshPetBubble : HBoxContainer
     private static readonly Color ForecastInk = new("#fae2ae"), TextShadow = new("#040b1496");
 
     private DshPetPortrait portrait = null!;
+    private Control portraitSlot = null!;
+    internal DshPetPortrait Portrait => portrait;
+    private int widthPercent = 100, fontPercent = 100;
     private MarginContainer bubble = null!;
     private VBoxContainer body = null!;
     private ScrollContainer reader = null!;
     private VBoxContainer lines = null!;
     private BoxContainer heading = null!;
     private Label forecastLabel = null!, phaseLabel = null!, decisionLabel = null!, reasonLabel = null!, statusLabel = null!;
-    private Label extendedStatus = null!, extendedDecision = null!;
+    private Label extendedStatus = null!;
     private StyleBoxFlat shape = null!;
     private Control indicator = null!;
     private Color accent = AutopilotTheme.Model;
@@ -28,26 +31,95 @@ public partial class DshPetBubble : HBoxContainer
 
     internal event Action? LayoutChanged;
 
-    internal static float FullWidth(float viewportWidth) => Mathf.Clamp(viewportWidth * .255f, 372, 448);
+    internal float PreferredWidth(float viewportWidth) =>
+        Mathf.Round(Mathf.Clamp(viewportWidth * .255f, 372, 448) * widthPercent / 100f);
 
-    internal float PreferredWidth(float viewportWidth) => FullWidth(viewportWidth);
+    internal void SetPortraitSide(float side)
+    {
+        portraitSlot.CustomMinimumSize = portrait.CustomMinimumSize = new(side, side);
+        portrait.Size = portrait.CustomMinimumSize;
+    }
+
+    internal Rect2 SpeechBounds => bubble.GetGlobalRect();
+
+    internal void SwimTo(Vector2 offset, float tilt)
+    {
+        bool wasAway = portrait.Position.LengthSquared() > 144;
+        portrait.Position = offset;
+        portrait.SwimTilt = tilt;
+        if (wasAway != (offset.LengthSquared() > 144)) bubble.QueueRedraw();
+    }
+
+    internal void SetTextOptions(int width, int font)
+    {
+        EnsureBuilt();
+        widthPercent = Math.Clamp(width, 70, 180);
+        font = Math.Clamp(font, 75, 150);
+        if (fontPercent == font) return;
+        fontPercent = font;
+        void ScaleLine(Label label, int basis) =>
+            label.AddThemeFontSizeOverride("font_size", Mathf.RoundToInt(basis * font / 100f));
+        ScaleLine(phaseLabel, 15);
+        ScaleLine(forecastLabel, 16);
+        ScaleLine(decisionLabel, 20);
+        ScaleLine(reasonLabel, 17);
+        ScaleLine(extendedStatus, 15);
+        ScaleLine(statusLabel, 14);
+    }
+
+    private static float TextWidth(Label label, string text) => Mathf.Ceil(label.GetThemeFont("font")
+        .GetStringSize(text, HorizontalAlignment.Left, -1, label.GetThemeFontSize("font_size")).X);
 
     internal void FitSpeech(float height, float width)
     {
-        // Only put the prediction alongside the heading if both fit at their natural width.
-        bool stacked = forecastLabel.Visible && (width < 336 || phaseLabel.Text.Length + forecastLabel.Text.Length > 27);
+        // Reserve the scroll bar before wrapping so it cannot make the heading oscillate
+        // between two layouts. Use the actual system font including CJK fallbacks.
+        float usable = width - 30;
+        float inline = usable - reader.GetVScrollBar().GetCombinedMinimumSize().X - 27;
+        bool stacked = forecastLabel.Visible && (phaseLabel.Text.Contains('\n') || forecastLabel.Text.Contains('\n')
+            || TextWidth(phaseLabel, phaseLabel.Text) + TextWidth(forecastLabel, forecastLabel.Text) > inline);
         heading.Vertical = stacked;
         forecastLabel.SizeFlagsHorizontal = stacked ? SizeFlags.ExpandFill : SizeFlags.ShrinkEnd;
         forecastLabel.AutowrapMode = stacked ? TextServer.AutowrapMode.WordSmart : TextServer.AutowrapMode.Off;
-        float content = lines.GetCombinedMinimumSize().Y;
+        forecastLabel.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        string status = statusLabel.Visible ? statusLabel.Text : extendedStatus.Text;
+        bool extended = status.Contains('\n') || TextWidth(statusLabel, status) > usable - 4;
+        SetLine(statusLabel, extended ? "" : status);
+        SetLine(extendedStatus, extended ? status : "");
+        float content = Mathf.Ceil(lines.GetCombinedMinimumSize().Y);
         float footer = statusLabel.Visible ? statusLabel.GetCombinedMinimumSize().Y + 5 : 0;
-        float title = decisionLabel.Visible ? decisionLabel.GetCombinedMinimumSize().Y + 5 : 0;
-        float limit = Mathf.Clamp(height * .225f - heading.GetCombinedMinimumSize().Y - title - footer - 30, 54, 224);
-        // Keep the last visible line whole above the countdown. Very long explanations scroll in place.
-        if (content > limit && reasonLabel.Visible && !extendedDecision.Visible)
+        float ideal = Mathf.Max(height * .225f, 180f * fontPercent / 100);
+        float limit = Mathf.Max(1, Mathf.Min(ideal, height - 16) - 20 - footer);
+        // Keep the decision visible below a stacked heading on short phone screens.
+        limit = Mathf.Max(limit, Mathf.Min(height - footer - 36,
+            heading.GetCombinedMinimumSize().Y + 5 + decisionLabel.GetLineHeight() * 2 + 3));
+        // A little extra height is preferable to a scroll bar hiding just one line.
+        if (content <= height - footer - 36 && content <= limit + reasonLabel.GetLineHeight() + 4)
+            limit = content;
+        if (content > limit)
         {
-            int line = reasonLabel.GetLineHeight() + reasonLabel.GetThemeConstant("line_spacing");
-            if (line > 0 && limit >= line) limit = Mathf.Floor(limit / line) * line - 3;
+            float top = heading.GetCombinedMinimumSize().Y;
+            FitLines(decisionLabel);
+            FitLines(reasonLabel);
+            FitLines(extendedStatus);
+            void FitLines(Label label)
+            {
+                if (!label.Visible || top >= limit) return;
+                float bottom = top + 5 + label.GetCombinedMinimumSize().Y;
+                if (bottom > limit)
+                {
+                    int spacing = label.GetThemeConstant("line_spacing");
+                    float whole = top;
+                    for (int i = 0; i < label.GetLineCount(); i++)
+                    {
+                        float next = whole + (i == 0 ? 5 : spacing) + label.GetLineHeight(i);
+                        if (next > limit) break;
+                        whole = next;
+                    }
+                    if (whole > 0) limit = whole;
+                }
+                top = bottom;
+            }
         }
         var target = new Vector2(0, Mathf.Min(content, limit));
         if (reader.CustomMinimumSize != target) reader.CustomMinimumSize = target;
@@ -108,20 +180,19 @@ public partial class DshPetBubble : HBoxContainer
             bubble.QueueRedraw();
             phaseLabel.AddThemeColorOverride("font_color", pulsing ? accent : StatusInk);
         }
-        bool extended = status.Length > 38 || status.Contains('\n');
-        bool longAction = decision.Length > 32 || decision.Contains('\n');
-        bool sameAction = phaseLabel.Text == phase && decisionLabel.Text == (longAction ? "" : decision) &&
-            extendedDecision.Text == (longAction ? decision : "");
-        if (sameAction && reasonLabel.Text == reason &&
-            statusLabel.Text == (extended ? "" : status) && extendedStatus.Text == (extended ? status : "")) return;
+        bool sameAction = phaseLabel.Text == phase && decisionLabel.Text == decision;
+        bool statusChanged = (statusLabel.Visible ? statusLabel.Text : extendedStatus.Text) != status;
+        if (sameAction && reasonLabel.Text == reason && !statusChanged) return;
         if (!sameAction) reader.ScrollVertical = 0;
         SetLine(phaseLabel, phase);
-        SetLine(decisionLabel, longAction ? "" : decision);
-        SetLine(extendedDecision, longAction ? decision : "");
+        SetLine(decisionLabel, decision);
         SetLine(reasonLabel, reason);
-        SetLine(statusLabel, extended ? "" : status);
-        SetLine(extendedStatus, extended ? status : "");
-        reader.Visible = extendedDecision.Visible || reasonLabel.Visible || extendedStatus.Visible;
+        if (statusChanged)
+        {
+            bool extended = status.Contains('\n') || TextWidth(statusLabel, status) > bubble.Size.X - 34;
+            SetLine(statusLabel, extended ? "" : status);
+            SetLine(extendedStatus, extended ? status : "");
+        }
         bubble.QueueRedraw();
         LayoutChanged?.Invoke();
     }
@@ -135,15 +206,25 @@ public partial class DshPetBubble : HBoxContainer
         AddThemeConstantOverride("separation", Gap);
         SetProcess(false);
 
+        portraitSlot = new Control
+        {
+            Name = "PetAnchor",
+            CustomMinimumSize = new(BaseSide, BaseSide),
+            SizeFlagsHorizontal = SizeFlags.ShrinkBegin,
+            SizeFlagsVertical = SizeFlags.ShrinkBegin,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        AddChild(portraitSlot);
         portrait = new DshPetPortrait
         {
             Name = "PetPortrait",
+            Size = new Vector2(BaseSide, BaseSide),
             CustomMinimumSize = new Vector2(BaseSide, BaseSide),
             SizeFlagsVertical = SizeFlags.ShrinkBegin,
             MouseFilter = MouseFilterEnum.Ignore,
             TextureFilter = TextureFilterEnum.Linear
         };
-        AddChild(portrait);
+        portraitSlot.AddChild(portrait);
 
         bubble = new MarginContainer
         {
@@ -181,10 +262,29 @@ public partial class DshPetBubble : HBoxContainer
         body.Resized += bubble.QueueRedraw;
         bubble.AddChild(body);
 
+        reader = new ScrollContainer
+        {
+            Name = "PetReader",
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        body.AddChild(reader);
+
+        lines = new VBoxContainer
+        {
+            Name = "PetSpeechLines",
+            MouseFilter = MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        lines.AddThemeConstantOverride("separation", 5);
+        reader.AddChild(lines);
+        lines.MinimumSizeChanged += () => LayoutChanged?.Invoke();
+
         heading = new BoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         heading.AddThemeConstantOverride("separation", 8);
         heading.Resized += bubble.QueueRedraw;
-        body.AddChild(heading);
+        lines.AddChild(heading);
 
         var stage = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         stage.AddThemeConstantOverride("separation", 7);
@@ -206,29 +306,7 @@ public partial class DshPetBubble : HBoxContainer
         forecastLabel.HorizontalAlignment = HorizontalAlignment.Center;
         heading.MinimumSizeChanged += () => LayoutChanged?.Invoke();
 
-        decisionLabel = Line(body, "PetDecision", 20, TitleInk, bold: true);
-        decisionLabel.MinimumSizeChanged += () => LayoutChanged?.Invoke();
-
-        reader = new ScrollContainer
-        {
-            Name = "PetReader",
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
-            MouseFilter = MouseFilterEnum.Ignore
-        };
-        body.AddChild(reader);
-
-        lines = new VBoxContainer
-        {
-            Name = "PetSpeechLines",
-            MouseFilter = MouseFilterEnum.Ignore,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        lines.AddThemeConstantOverride("separation", 5);
-        reader.AddChild(lines);
-        lines.MinimumSizeChanged += () => LayoutChanged?.Invoke();
-
-        extendedDecision = Line(lines, "PetActionDetails", 19, TitleInk, bold: true);
+        decisionLabel = Line(lines, "PetDecision", 20, TitleInk, bold: true);
         reasonLabel = Line(lines, "PetReason", 17, BodyInk);
         extendedStatus = Line(lines, "PetMessage", 15, StatusInk);
 
@@ -249,6 +327,15 @@ public partial class DshPetBubble : HBoxContainer
         if (size.X < 28f || size.Y < 24f) return;
 
         bubble.DrawStyleBox(shape, new Rect2(Vector2.Zero, size));
+        if (portrait.Position.LengthSquared() > 144) return;
+
+        if (Vertical)
+        {
+            float x = Mathf.Clamp(portrait.Size.X * .5f, 19, size.X - 19);
+            bubble.DrawColoredPolygon([new(x - 7, 1), new(x, -7), new(x + 7, 1)], Fill);
+            bubble.DrawPolyline([new(x - 7, 0), new(x, -7), new(x + 7, 0)], shape.BorderColor, 1f, true);
+            return;
+        }
 
         // 无缝指向左侧大肥鱼的简洁尖尾（距圆角留足安全余量，零多余装饰）
         float maxY = Mathf.Max(19f, size.Y - 19f);

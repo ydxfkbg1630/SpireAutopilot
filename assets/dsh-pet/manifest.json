@@ -42,6 +42,126 @@
       "id": "paused",
       "source": "睡觉-循环.webm",
       "frames": 121
+    },
+    {
+      "id": "run",
+      "source": "侧身急躁跑.webm",
+      "frames": 30
+    },
+    {
+      "id": "jog",
+      "source": "开心小跑.webm",
+      "frames": 24
+    },
+    {
+      "id": "crab",
+      "source": "螃蟹走路.webm",
+      "frames": 20
+    },
+    {
+      "id": "float",
+      "source": "原地漂浮踏步.webm",
+      "frames": 20
+    },
+    {
+      "id": "drag",
+      "source": "被鼠标拖拽悬空反馈.webm",
+      "frames": 36
+    },
+    {
+      "id": "wave",
+      "source": "点击回应-元气挥手.webm",
+      "frames": 72
+    },
+    {
+      "id": "giggle",
+      "source": "点击回应-挠痒咯咯笑.webm",
+      "frames": 48
+    },
+    {
+      "id": "shy",
+      "source": "点击回应-害羞惊讶.webm",
+      "frames": 60
+    },
+    {
+      "id": "bounce",
+      "source": "点击回应-开心跃动.webm",
+      "frames": 48
+    },
+    {
+      "id": "pout",
+      "source": "点击回应-傲娇生气.webm",
+      "frames": 84
+    },
+    {
+      "id": "notes",
+      "source": "轻快记录.webm",
+      "frames": 72
+    },
+    {
+      "id": "cards",
+      "source": "扑克魔术.webm",
+      "frames": 60
+    },
+    {
+      "id": "cube",
+      "source": "原地专心玩魔方.webm",
+      "frames": 72
+    },
+    {
+      "id": "juggle",
+      "source": "三球抛接.webm",
+      "frames": 72
+    },
+    {
+      "id": "dance",
+      "source": "轻快摇摆舞.webm",
+      "frames": 84
+    },
+    {
+      "id": "cat",
+      "source": "撸猫.webm",
+      "frames": 84
+    },
+    {
+      "id": "stretch",
+      "source": "超大伸懒腰.webm",
+      "frames": 72
+    },
+    {
+      "id": "look",
+      "source": "东张西望.webm",
+      "frames": 108
+    },
+    {
+      "id": "snack",
+      "source": "大口吃零食.webm",
+      "frames": 60
+    },
+    {
+      "id": "tail",
+      "source": "用鲸鱼尾巴拍打地面.webm",
+      "frames": 60
+    },
+    {
+      "id": "yawn",
+      "source": "哈欠连天.webm",
+      "frames": 60
+    },
+    {
+      "id": "chat",
+      "source": "碎碎念-对屏碎碎念.webm",
+      "frames": 60
+    },
+    {
+      "id": "nap",
+      "source": "睡觉-开始.webm",
+      "frames": 72
+    },
+    {
+      "id": "wake",
+      "source": "睡觉-起来.webm",
+      "frames": 84
     }
   ]
 }

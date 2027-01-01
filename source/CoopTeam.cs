@@ -16,12 +16,9 @@ internal static class CoopTeam
     internal static ApiCombatOption? Select(ApiCombatFrame frame, ApiCombatOption? planned, bool advisor)
     {
         if (frame.ChoiceKey != null || frame.Battle.Players.Count < 2) return planned;
-        if (planned?.Legal.Kind == "use_potion" && !CoopPotionSupport.Allowed(frame, planned))
-        {
-            frame = frame with { Options = frame.Options.Where(o => o.Legal.Kind != "use_potion" ||
-                CoopPotionSupport.Allowed(frame, o)).ToArray() };
+        frame = CoopPotionSupport.Filter(frame);
+        if (planned != null && !frame.Options.Any(o => o.Legal.Id == planned.Legal.Id))
             planned = CoopCombatPolicy.Pick(frame, 0);
-        }
         var focus = Focus(frame, planned);
         if (focus != null) return focus;
         bool allyPotion = planned != null && CoopPotionSupport.IsAllyPotion(frame, planned);
@@ -45,7 +42,7 @@ internal static class CoopTeam
     private static ApiCombatOption? PressurePotion(ApiCombatFrame frame, ApiCombatOption? planned, bool finishing)
     {
         if (planned?.Legal.Kind == "use_potion" ||
-            GameAdapter.LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: { } state } me ||
+            frame.Actor is not { PlayerCombatState: { } state } me ||
             me.PotionSlots.All(p => p == null) || SandpitUrgent(frame, me.Creature)) return null;
         bool hard = frame.Battle.RunState.CurrentRoom?.RoomType is RoomType.Elite or RoomType.Boss;
         int hp = me.Creature.CurrentHp;
@@ -82,7 +79,7 @@ internal static class CoopTeam
         bool finishing = planned == null || planned.Legal.Kind == "end_turn";
         if (!finishing && planned?.Hint?.Card is not { Type: CardType.Attack, TargetType: TargetType.AnyEnemy })
             return null;
-        if (GameAdapter.LocalCombatPlayer(frame.Battle) is not { } me) return null;
+        if (frame.Actor is not { } me) return null;
         bool Marked(Creature enemy) => enemy.Powers.Any(p => p.Applier != me.Creature &&
             p.Amount > 0 && p is FlankingPower or KnockdownPower or TagTeamPower);
         if (!frame.Battle.Enemies.Any(e => e.IsAlive && e.IsHittable && Marked(e))) return null;
@@ -182,6 +179,7 @@ internal static class CoopTeam
         {
             hash.Add(actor.CombatId);
             hash.Add(actor.CurrentHp);
+            hash.Add(actor.MaxHp);
             hash.Add(actor.Block);
             hash.Add(actor.Monster?.NextMove);
             foreach (var power in actor.Powers)

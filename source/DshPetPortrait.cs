@@ -6,17 +6,23 @@ namespace SpireAutopilot;
 
 public partial class DshPetPortrait : Control
 {
-    // The three search strips also fit this cache for an entire long solve.
+    // Bound GPU memory even as the animation catalog grows.
     private const int CacheLimit = 3;
     private const int SettleFrames = 6;
-    private static readonly string[] SearchClips = ["thinking", "result", "waiting"];
+    private static readonly string[] SearchClips = ["thinking", "cube", "notes", "cards", "juggle", "waiting"];
+    private static readonly string[] IdleClips = ["look", "stretch", "cat", "dance", "cards", "snack", "tail", "juggle", "yawn", "cube"];
+    private static readonly string[] TapClips = ["wave", "giggle", "shy", "bounce", "pout"];
     private static readonly Lazy<MotionCatalog> Catalog = new(ReadCatalog);
     private static readonly Assembly Resources = typeof(DshPetPortrait).Assembly;
     private readonly List<(string Id, ImageTexture Texture)> textures = [];
     private readonly HashSet<string> failed = [];
     private Godot.Timer? clock;
     private ImageTexture? atlas;
-    private string requested = "idle", target = "idle", loaded = "";
+    private string requested = "idle", status = "idle", loaded = "";
+    private string? travel, reaction;
+    private string target => travel ?? reaction ?? status;
+    private bool facingRight;
+    private int tapIndex, idleIndex;
     private int searchClip = -1, settleTicks;
     private int columns, tileSize, frameCount, frame;
     private Task<Image>? decoding;
@@ -26,6 +32,16 @@ public partial class DshPetPortrait : Control
     public int Frame => frame;
     public string DisplayedMotion => loaded;
     public bool HasAtlas => atlas != null;
+    private float swimTilt;
+    internal float SwimTilt
+    {
+        set
+        {
+            if (swimTilt == value) return;
+            swimTilt = value;
+            QueueRedraw();
+        }
+    }
 
     public override void _Ready()
     {
@@ -37,11 +53,17 @@ public partial class DshPetPortrait : Control
         SyncVisibility();
     }
 
+    // Status, a single reaction, and locomotion have distinct lifetimes. Progress
+    // updates may change the status while the avatar is still on its way home.
     public void SelectMotion(string motion)
     {
         if (requested == motion) return;
+        var previous = requested;
         requested = motion;
-        // Short gaps between solver updates should continue the same gesture.
+        if (motion == "error") reaction = null;
+        else if (motion == "paused") React("nap");
+        else if (previous == "paused" && motion != "solving") React("wake");
+        else if (reaction is "wake" or "nap") reaction = null;
         if (motion == "idle" && searchClip >= 0 && IsVisibleInTree() && frameCount > 1)
         {
             settleTicks = SettleFrames;
@@ -50,15 +72,35 @@ public partial class DshPetPortrait : Control
         settleTicks = 0;
         if (motion == "solving")
         {
-            if (searchClip >= 0) return;
-            NextSearchClip();
+            if (searchClip < 0) NextSearchClip();
         }
         else
         {
             searchClip = -1;
-            target = motion;
+            status = motion;
         }
         SyncVisibility();
+    }
+
+    internal void Tap() => React(TapClips[tapIndex++ % TapClips.Length]);
+    internal void AfterRun() => React(IdleClips[idleIndex++ % IdleClips.Length]);
+
+    internal void React(string clip)
+    {
+        if (failed.Contains(clip) || !IsVisibleInTree()) return;
+        reaction = clip;
+        if (target == loaded) frame = 0;
+        SyncVisibility();
+    }
+
+    internal void Travel(string? clip, bool right = false)
+    {
+        if (travel == clip && facingRight == right) return;
+        if (clip != null) reaction = null;
+        travel = clip != null && !failed.Contains(clip) ? clip : null;
+        facingRight = right;
+        SyncVisibility();
+        QueueRedraw();
     }
 
     private void NextSearchClip()
@@ -66,14 +108,15 @@ public partial class DshPetPortrait : Control
         for (int i = 0; i < SearchClips.Length; i++)
         {
             searchClip = (searchClip + 1) % SearchClips.Length;
-            target = SearchClips[searchClip];
-            if (!failed.Contains(target)) return;
+            status = SearchClips[searchClip];
+            if (!failed.Contains(status)) return;
         }
         searchClip = -1;
-        target = "idle";
+        status = "idle";
     }
 
-    private double FrameSeconds => 1d / (Catalog.Value.Fps * (searchClip >= 0 ? 1.5 : 1));
+    private bool Searching => searchClip >= 0 && reaction == null && travel == null;
+    private double FrameSeconds => 1d / (Catalog.Value.Fps * (Searching ? 1.35 : 1));
 
     private void SyncVisibility()
     {
@@ -97,13 +140,22 @@ public partial class DshPetPortrait : Control
         if (settleTicks > 0 && --settleTicks == 0)
         {
             searchClip = -1;
-            target = "idle";
+            status = "idle";
             SyncVisibility();
-            return;
         }
-        else if (searchClip >= 0 && settleTicks == 0 && loaded == target && frame == frameCount - 1)
+        if (loaded == target && frame == frameCount - 1 && travel == null)
         {
-            NextSearchClip();
+            if (reaction != null)
+                reaction = null;
+            else if (Searching && settleTicks == 0)
+                NextSearchClip();
+            else if (requested is "idle" or "waiting" or "result")
+            {
+                status = status == requested ? IdleClips[idleIndex++ % IdleClips.Length] : requested;
+                if (failed.Contains(status)) status = requested;
+            }
+            else if (requested is "working" or "thinking")
+                status = status == requested && !failed.Contains("notes") ? "notes" : requested;
             if (loaded != target)
             {
                 SyncVisibility();
@@ -121,7 +173,12 @@ public partial class DshPetPortrait : Control
         float side = Math.Min(Size.X, Size.Y);
         // Transform only the draw commands. Menu hit testing and bubble layout stay fixed.
         Vector2 center = Size * .5f;
-        if (searchClip >= 0 && loaded == target)
+        if (facingRight && loaded is "run" or "crab")
+        {
+            DrawSetTransform(center, swimTilt, new Vector2(-1, 1));
+            center = Vector2.Zero;
+        }
+        else if (Searching && loaded == target)
         {
             float t = frame / (float)(frameCount - 1);
             float wave = MathF.Sin(t * MathF.Tau * 2);
@@ -133,7 +190,12 @@ public partial class DshPetPortrait : Control
                 "result" => (.008f * wave, -.019f * lift * lift, .032f * lift),
                 _ => (.043f * wave, -.012f * lift * lift, .034f * wave)
             };
-            DrawSetTransform(center + new Vector2(x, y) * (side * gain), tilt * gain);
+            DrawSetTransform(center + new Vector2(x, y) * (side * gain), tilt * gain + swimTilt);
+            center = Vector2.Zero;
+        }
+        else if (swimTilt != 0)
+        {
+            DrawSetTransform(center, swimTilt);
             center = Vector2.Zero;
         }
         var dest = new Rect2(center - Vector2.One * (side * .5f), Vector2.One * side);
@@ -181,7 +243,13 @@ public partial class DshPetPortrait : Control
         catch (Exception e)
         {
             failed.Add(decodingId);
-            if (searchClip >= 0 && decodingId == target) NextSearchClip();
+            if (travel == decodingId) travel = null;
+            if (reaction == decodingId) reaction = null;
+            if (status == decodingId)
+            {
+                if (searchClip >= 0) NextSearchClip();
+                else status = "idle";
+            }
             GD.PushWarning($"SpireAutopilot pet '{decodingId}': {e.Message}");
         }
         SyncVisibility();

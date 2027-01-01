@@ -13,37 +13,70 @@ public partial class AutopilotHost
     private string? suggestedPicker;
     private string? suggestedPotionReward;
     private int adviceFloor;
-    private readonly HashSet<string> handledChoices = new(StringComparer.Ordinal);
+    private (string Key, double Until, LegalAction? Suggestion)? handledChoice;
+    private string? removalVisit;
+    private string? removalSuggestion;
+    private string? declinedRemoval;
+    private string? lastShelf;
+    private bool restorePartyAdvice;
+
+    private void MarkChoice(DecisionFrame frame, string key)
+    {
+        // A release can precede a native transition or be rejected. Debounce
+        // only this interaction, never the next visit to an identical choice.
+        handledChoice = (HandledKey(frame, key), clock + 1, advisedAction);
+    }
+
+    private static string ShelfKey(ShopSnapshot shelf) => $"{shelf.visit}:{shelf.gold}:{shelf.emptyPotionSlots}:" +
+        string.Join(",", shelf.stock.Where(s => s.isStocked).Select(s => $"{s.offerId}/{s.cost}")) + ":" +
+        string.Join(",", shelf.discardablePotions.Select(s => $"{s.slot}/{s.potionKey}")) + ":" +
+        string.Join(",", shelf.removalCandidates.Select(c => c.cardKey));
 
     private string AdviceKey(DecisionFrame frame)
     {
         if (game.ReturningFromShop) return "leave-shop:" + game.ShopVisit;
         if (config.Navigation == NavigationEngine.AdvisorOnly && frame.Actions.Any(a => a.Details is GameAdapter.AdvisorPotion))
             return frame.Token;
-        if (frame.Scene == GameAdapter.HexScreen || config.LocalNavigation && game.CurrentUpgrade != null)
-            return frame.Token;
+        if (frame.Scene == GameAdapter.HexScreen) return frame.Token;
         // A player can buy while the first recommendation is still pending. The
         // remaining offers are a fresh decision even within the same visit.
         if (game.CurrentShop is { } shop) return "shop:" + shop.visit + ":" + frame.Token;
         if (frame.Actions.FirstOrDefault()?.Details is GameAdapter.MerchantThrow offer)
             return $"merchant:{game.ShopVisit}:{offer.slot}:{offer.heldCount}";
-        if (game.CurrentUpgrade is { } upgrade) return "upgrade:" + upgrade.Scope;
+        if (game.CurrentUpgrade is { AtRestSite: false } upgrade)
+            return $"upgrade:{upgrade.Scope}:{upgrade.Preview}:{string.Join(",", upgrade.SelectedCardKeys)}:" +
+                string.Join(",", frame.Actions.Select(a => a.Details is ShopCardChoice card ? card.cardKey : a.Id).Order(StringComparer.Ordinal));
+        if (game.CurrentUpgrade != null) return frame.Token;
         if (frame.Scene == "NMapScreen") return frame.Actions.Any(a => a.Kind == "travel" && a.Details is GravityDestination)
             ? "gravity:" + frame.Token : "map:" + CurrentFloor;
         if (frame.Scene == "NDeckCardSelectScreen" && game.SelectedShopCard is { } cardKey)
-            return $"card-preview:{CurrentFloor}:{cardKey}";
+            return $"card-preview:{CurrentFloor}:{game.SelectionScope}:{cardKey}:" +
+                string.Join(",", frame.Actions.Where(a => a.Kind != "select_card").Select(a => a.Kind));
         var choices = frame.Actions.Select(action => new
         {
             action.Kind, action.Label,
-            card = action.Details is ShopCardChoice choice ? choice.cardKey : null
+            card = action.Details is ShopCardChoice choice ? choice.cardKey : null,
+            // Identical titles can offer different costs or cards on the next page.
+            eventDetails = action.Kind == "event" ? action.Details : null
         }).OrderBy(item => item.Kind).ThenBy(item => item.Label).ThenBy(item => item.card);
-        return frame.Scene + ":" + CurrentFloor + ":" + JsonSerializer.Serialize(choices);
+        return frame.Scene + ":" + CurrentFloor + ":" + game.SelectionScope + ":" + JsonSerializer.Serialize(choices);
     }
 
-    private static bool SameAdviceTarget(LegalAction previous, LegalAction current) =>
-        previous.Kind == current.Kind && previous.Label == current.Label &&
-        (previous.Details is ShopCardChoice card ? current.Details is ShopCardChoice now &&
-            now.cardKey == card.cardKey && now.selected == card.selected : current.Details is not ShopCardChoice);
+    // HOLD_ON_LOOP can roll the exact same card again. A click consumes only the
+    // old buttons, while an unchosen offer can follow a UI rebuild without another request.
+    private static string HandledKey(DecisionFrame frame, string key) =>
+        frame.Actions.Any(a => a.Kind == "event")
+            ? key + ":" + string.Join(",", frame.Actions.Where(a => a.Kind == "event").Select(a => a.Id))
+            : key;
+
+    private static bool SameAdviceTarget(LegalAction previous, LegalAction current)
+    {
+        if (previous.Kind != current.Kind || previous.Label != current.Label) return false;
+        if (previous.Kind == "event")
+            return JsonSerializer.Serialize(previous.Details) == JsonSerializer.Serialize(current.Details);
+        return previous.Details is ShopCardChoice card ? current.Details is ShopCardChoice now &&
+            now.cardKey == card.cardKey && now.selected == card.selected : current.Details is not ShopCardChoice;
+    }
 
     private bool SameAdviceFrame(DecisionFrame requested, DecisionFrame fresh) => requested.Token == fresh.Token ||
         GameAdapter.SamePicker(requested, fresh) || requested.PickerKey == null &&
@@ -59,7 +92,9 @@ public partial class AutopilotHost
         suggestedUpgrade = null;
         suggestedRest = suggestedPicker = null;
         suggestedPotionReward = null;
-        handledChoices.Clear();
+        handledChoice = null;
+        removalVisit = removalSuggestion = declinedRemoval = lastShelf = null;
+        restorePartyAdvice = false;
         game.StopObservingPlayerChoice();
         game.ClearAdviceHighlight();
     }
@@ -70,7 +105,7 @@ public partial class AutopilotHost
         game.ObservePlayerChoice(frame, actual =>
         {
             if (watchingRequest != request || request.IsCancellationRequested) return;
-            handledChoices.Add(key);
+            MarkChoice(frame, key);
             request.Cancel();
             modelThinking = false;
             SetStatus("顾问模式 · 已按你的选择更新");
@@ -88,6 +123,8 @@ public partial class AutopilotHost
         advisedToken = frame.Token;
         advisedKey = AdviceKey(frame);
         advisedAction = recommendation;
+        if (game.RemovingShopCard && recommendation.Details is ShopCardChoice { selected: false } removal)
+            removalSuggestion = removal.cardKey;
         game.ShowAdviceHighlight(recommendation);
         if (recommendation.Details is GameAdapter.PotionSwap swap)
             panel.SetDecision($"先丢第 {swap.slot + 1} 格，再领{swap.IncomingName}");
@@ -96,7 +133,7 @@ public partial class AutopilotHost
         game.ObservePlayerChoice(frame, actual =>
         {
             if (advisedKey != key) return;
-            handledChoices.Add(key);
+            MarkChoice(frame, key);
             advisedAction = null;
             retained = null;
             retainedDecision = null;
@@ -129,11 +166,38 @@ public partial class AutopilotHost
             ResetAdvice();
             adviceFloor = CurrentFloor;
         }
-        if (advisedToken == frame.Token && advisedKey == key) return true;
+        if (handledChoice is { } handled)
+        {
+            if (handled.Key == HandledKey(frame, key))
+            {
+                if (clock < handled.Until) return true;
+                if (advisedToken == frame.Token && handled.Suggestion is { } same)
+                {
+                    handledChoice = null;
+                    PresentStep(frame, same);
+                    return true;
+                }
+            }
+            handledChoice = null;
+        }
+        if (advisedToken == frame.Token && advisedKey == key && advisedAction is { } unchanged)
+        {
+            if (restorePartyAdvice)
+            {
+                BeginCurrent("顾问", SceneTitle(frame.Scene), frame.Token);
+                panel.SetDecision(Redact(unchanged.Label));
+                SetStatus("顾问模式 · 等你操作");
+            }
+            restorePartyAdvice = false;
+            if (!game.IsObservingChoice(frame.Token)) WaitForPlayer(frame, unchanged);
+            else if (frame.Scene != "NMapScreen" && game.AdviceMarkerMissing) game.ShowAdviceHighlight(unchanged);
+            return true;
+        }
+        restorePartyAdvice = false;
         // A native tutorial floats over the current choice. Keep its highlight and
         // explanation attached to the underlying recommendation until the player acts.
         if (advisedAction != null && frame.Actions is [{ Kind: "tutorial" }]) return true;
-        if (advisedKey == key && advisedAction is { } previous && game.CurrentShop == null && game.CurrentUpgrade == null)
+        if (advisedKey == key && advisedAction is { } previous && game.CurrentShop == null)
         {
             // Grid holders are recycled when scrolling. Their native ids and card titles
             // may both match another copy, while the deck instance key stays stable.
@@ -172,10 +236,43 @@ public partial class AutopilotHost
                 PresentStep(frame, proceed with { Label = "购物结束，点击前进" });
             return true;
         }
-        if (game.CurrentShop is { blocked: false } current && (!current.HasPurchasableOffers || handledChoices.Contains(key)))
+        if (game.CurrentShop is { blocked: false } current)
         {
-            if (frame.Actions.FirstOrDefault(a => a.Kind == "close_shop") is { } back)
-                PresentStep(frame, back with { Label = "关闭商店，准备前进" });
+            string shelf = ShelfKey(current);
+            // Cancel, Escape and gamepad Back all return to the same uncharged
+            // service. Respect the declined removal even when no click was observed.
+            if (removalVisit == current.visit && current.stock.Any(o => o.kind == "remove" && o.isStocked) &&
+                (lastShelf == null || lastShelf == shelf))
+            {
+                declinedRemoval = shelf;
+                suggestedShop = null;
+            }
+            removalVisit = removalSuggestion = null;
+            lastShelf = shelf;
+            if (declinedRemoval != shelf) declinedRemoval = null;
+            if (!current.HasPurchasableOffers || declinedRemoval != null)
+            {
+                if (frame.Actions.FirstOrDefault(a => a.Kind == "close_shop") is { } back)
+                    PresentStep(frame, back with { Label = declinedRemoval != null
+                        ? "已取消删牌，可关闭商店前进" : "关闭商店，准备前进" });
+                return true;
+            }
+        }
+        if (game.RemovingShopCard) removalVisit = game.ShopVisit;
+        // The player owns the final choice, including a different card or
+        // a multi-select edited by hand. Never ask them to undo a valid preview.
+        if (game.SelectionReadyToConfirm && game.SelectionScope != null &&
+            frame.Actions.FirstOrDefault(a => a.Kind == "confirm") is { } confirm)
+        {
+            PresentStep(frame, confirm with { Label = game.RemovingShopCard
+                ? "确认删除所选卡牌，或返回改选" : "确认已选卡牌，或返回改选" });
+            return true;
+        }
+        if (game.RemovingShopCard && game.SelectedShopCard == null && removalSuggestion != null &&
+            frame.Actions.FirstOrDefault(a => a.Details is ShopCardChoice { selected: false } card &&
+                card.cardKey == removalSuggestion) is { } original)
+        {
+            PresentStep(frame, original);
             return true;
         }
         if (suggestedShop is { } shopping && game.ShopVisit == shopping.Visit)
@@ -185,14 +282,11 @@ public partial class AutopilotHost
                 ShowShopStep(frame, stock, shopping);
                 return true;
             }
-            if (frame.Scene == "NDeckCardSelectScreen" && shopping.Steps.FirstOrDefault(step => step.RemoveCardId != null)?.RemoveCardId is { } target)
+            if (game.RemovingShopCard && shopping.Steps.FirstOrDefault(step => step.RemoveCardId != null)?.RemoveCardId is { } target &&
+                frame.Actions.FirstOrDefault(a => a.Details is ShopCardChoice { selected: false } card && card.cardKey == target) is { } remove)
             {
-                var remove = ShopRemovalAdvice(frame, target, game.SelectedShopCard);
-                if (remove != null || game.SelectedShopCard != null)
-                {
-                    PresentStep(frame, remove);
-                    return true;
-                }
+                PresentStep(frame, remove);
+                return true;
             }
         }
         if (suggestedUpgrade is { } plan && game.CurrentUpgrade is { } upgrade &&
@@ -201,21 +295,12 @@ public partial class AutopilotHost
             ShowUpgradeStep(frame, upgrade, plan);
             return true;
         }
-        return handledChoices.Contains(key);
+        return false;
     }
-
-    private static LegalAction? ShopRemovalAdvice(DecisionFrame frame, string target, string? selected) =>
-        selected != null
-            ? frame.Actions.FirstOrDefault(item => item.Kind == (selected == target ? "confirm" : "cancel_selection"))
-            : frame.Actions.FirstOrDefault(item => item.Details is ShopCardChoice { selected: false } card && card.cardKey == target);
 
     private void PresentStep(DecisionFrame frame, LegalAction? action, bool initial = false)
     {
-        if (action == null)
-        {
-            handledChoices.Add(AdviceKey(frame));
-            return;
-        }
+        if (action == null) return;
         if (!initial)
         {
             BeginCurrent("顾问", SceneTitle(frame.Scene), frame.Token);
@@ -260,10 +345,8 @@ public partial class AutopilotHost
         LegalAction? next;
         if (snapshot.AtRestSite)
             next = frame.Actions.FirstOrDefault(action => action.Id == plan.Option?.ActionId);
-        else if (snapshot.SelectedCardKeys.FirstOrDefault(key => !plan.Cards.Any(c => c.CardKey == key)) is { } extra)
-            next = frame.Actions.FirstOrDefault(action => snapshot.Preview ? action.Kind == "cancel_selection" :
-                action.Details is ShopCardChoice { selected: true } choice && choice.cardKey == extra);
-        else if (snapshot.Preview || plan.CancelActionId == null && snapshot.SelectedCardKeys.Count >= plan.Cards.Count)
+        else if (snapshot.Preview || snapshot.SelectedCardKeys.Count >= snapshot.RequiredCount ||
+            plan.CancelActionId == null && snapshot.SelectedCardKeys.Count >= plan.Cards.Count)
             next = frame.Actions.FirstOrDefault(action => action.Kind == "confirm");
         else if (plan.CancelActionId != null)
             next = frame.Actions.FirstOrDefault(action => action.Id == plan.CancelActionId);
