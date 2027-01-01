@@ -77,7 +77,7 @@ internal sealed class CoopSolver
         private static bool LocalCapacity(CombatState __0, ref int __result)
         {
             if (!CoopRun.IsMultiplayer(__0.RunState)) return true;
-            var player = GameAdapter.LocalCombatPlayer(__0) ?? throw new InvalidOperationException("等待本机角色");
+            var player = PartyCombatProjection.Owner(__0) ?? throw new InvalidOperationException("等待本机角色");
             int reserved = player.Creature.Powers.OfType<ImprovementPower>()
                 .Where(power => power.Amount > 0).Sum(power => checked((int)decimal.Ceiling(power.Amount)));
             __result = Math.Max(0, player.Deck.Cards.Count(c => c.IsUpgradable) - reserved);
@@ -86,7 +86,7 @@ internal sealed class CoopSolver
 
         internal Func<object> Prepare(CombatState state, CancellationToken token, int milliseconds)
         {
-            var me = GameAdapter.LocalCombatPlayer(state) ?? throw new InvalidOperationException("等待本机角色");
+            var me = PartyCombatProjection.Owner(state) ?? throw new InvalidOperationException("等待本机角色");
             var config = settings.Invoke(null, null)!;
             var snapshot = policy.Invoke(null, [config, state, false, null, null])!;
             var type = snapshot.GetType();
@@ -95,6 +95,7 @@ internal sealed class CoopSolver
             double seconds = (double)type.GetProperty("MaxCombatSolveSeconds")!.GetValue(snapshot)!;
             int cap = SolverPresentation.WorkerLimit;
             int available = Math.Clamp(System.Environment.ProcessorCount - 1, 1, 8);
+            if (PartyCombatProjection.IsBot) available = Math.Max(1, available / state.Players.Count);
             Set("MaxDegreeOfParallelism", Math.Clamp(threads, 1, cap > 0 ? Math.Min(cap, available) : available));
             Set("BudgetOverrideMilliseconds", (int)Math.Clamp(seconds * 1000, 1, milliseconds));
             Set("TranspositionEntryLimit", 120000);
@@ -127,6 +128,26 @@ internal sealed class CoopSolver
     }
 
     private static Bridge? bridge;
+    private static Func<(int, ulong)[]?, (int, ulong)[]?>? swapBlood;
+    private Func<object> PrepareSearch(ApiCombatFrame frame, CancellationToken token, int budget)
+    {
+        Func<object> Capture() => hexRoute?.Prepare(token) ??
+            (bridge ??= new Bridge()).Prepare(frame.Battle, token, budget);
+        var me = frame.Actor;
+        if (me == null || !me.PotionSlots.Any(p => p?.Id.Entry == "BLOOD_POTION")) return Capture();
+        var swap = swapBlood ??= OfficialSolver.EmbeddedController?.Assembly.GetType("CombatSolver.CombatSeat")?
+            .GetMethod("SwapBloodTargets", BindingFlags.Static | BindingFlags.NonPublic)?
+            .CreateDelegate<Func<(int, ulong)[]?, (int, ulong)[]?>>();
+        if (swap == null) return Capture();
+        var targets = new List<(int, ulong)>();
+        foreach (var action in frame.Options)
+            if (action.Legal.Kind == "use_potion" &&
+                action.Hint is { PotionSlot: int slot, Target.Player: { } recipient } &&
+                me.PotionSlots[slot]?.Id.Entry == "BLOOD_POTION") targets.Add((slot, recipient.NetId));
+        var previous = swap(targets.ToArray());
+        try { return Capture(); }
+        finally { swap(previous); }
+    }
     private readonly Stopwatch clock = new();
     private Task<object>? job;
     private Task draining = Task.CompletedTask;
@@ -206,7 +227,7 @@ internal sealed class CoopSolver
         if (frame.ChoiceKey == null) frame = CoopPotionSupport.Filter(frame);
         var chosen = Choose(frame, plays, out view);
         if (chosen == null || frame.ChoiceKey != null || chosen.Hint?.Card?.Id.Entry == "FRANTIC_ESCAPE" ||
-            GameAdapter.LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: { } state } me ||
+            frame.Actor is not { PlayerCombatState: { } state } me ||
             CoopTactics.Sandpit(frame, me.Creature) is not { } pit) return chosen;
 
         // Inspect the live power on every dispatch, including cached steps,
@@ -444,11 +465,11 @@ internal sealed class CoopSolver
         source = new();
         var token = source.Token;
         hexRoute = hex ? new CoopHexRoute(frame) : null;
-        bool active = frame.Battle.Players.Any(p => p != GameAdapter.LocalCombatPlayer(frame.Battle) &&
+        bool active = frame.Battle.Players.Any(p => p != frame.Actor &&
             p.Creature.IsAlive && !CombatManager.Instance.IsPlayerReadyToEndTurn(p));
         int budget = !SolverPresentation.MaxSpeed ? 2200 :
             interruptions >= 2 ? 180 : active ? 520 : 1100;
-        var solve = hexRoute?.Prepare(token) ?? (bridge ??= new Bridge()).Prepare(frame.Battle, token, budget);
+        var solve = PrepareSearch(frame, token, budget);
         // The Hex arena models rune-specific effects but stops before a
         // multiplayer end step. Compare both projections of the same snapshot.
         if (hex && (CoopEndTurn.Pending(frame) || CoopCardOrder.Relevant(frame))

@@ -7,7 +7,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GameData Condition="'$(GameData)' == ''">$(STS2_GAME_DATA)</GameData>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <Version>0.5.58</Version>
+    <Version>0.5.59</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <DefineConstants Condition="'$(SpireMacOS)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_MACOS</DefineConstants>
     <DefineConstants Condition="'$(SpireWorkshopBuild)' == 'true'">$(DefineConstants);SPIRE_AUTOPILOT_WORKSHOP</DefineConstants>
@@ -35,6 +35,7 @@
     <EmbeddedResource Include="StrategyStats.json" LogicalName="SpireAutopilot.StrategyStats.json" />
     <EmbeddedResource Include="RouteStats.json" LogicalName="SpireAutopilot.RouteStats.json" />
     <EmbeddedResource Include="../assets/dsh-pet/*" LogicalName="SpireAutopilot.DshPet.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../assets/pet-sounds/*.wav" LogicalName="SpireAutopilot.Sounds.%(Filename)%(Extension)" />
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="*Probe.cs;CompatibilityFactEvidence.cs" Condition="'$(EnableDiagnostics)' != 'true'" />
     <Compile Remove="SpireAdvisorBridge.cs;ClaudeCodeTransport.cs;SolverMemoryGuard.cs;SolverThroughput.cs" Condition="'$(SpireWorkshopBuild)' == 'true'" />

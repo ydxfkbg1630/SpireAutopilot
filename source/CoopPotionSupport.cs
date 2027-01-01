@@ -17,46 +17,76 @@ internal static class CoopPotionSupport
 {
     internal static bool IsAllyPotion(ApiCombatFrame frame, ApiCombatOption option) =>
         option.Legal.Kind == "use_potion" && option.Hint?.Target?.Player is { } recipient &&
-        GameAdapter.LocalCombatPlayer(frame.Battle) is { } me && recipient != me;
+        frame.Actor is { } me && recipient != me;
+
+    // Card legality includes zero-effect plays. Do not probe ShouldDraw here:
+    // several powers and runes mutate their own trigger state when queried.
+    internal static bool BlockedDraw(CardModel card) => card.Id.Entry == "BATTLE_TRANCE" &&
+        card.Owner.Creature.HasPower<NoDrawPower>();
 
     internal static ApiCombatFrame Filter(ApiCombatFrame frame)
     {
-        // All targets for the same slot share one policy decision.
+        if (frame.ChoiceKey != null || frame.PartyFiltered) return frame;
+        // Slot locks are shared. Survival is evaluated per recipient, including
+        // multiple copies of the same potion and co-op support from an AI seat.
         int previous = -1;
-        bool enabled = false;
+        bool enabled = false, forced = false;
+        PotionModel? bottle = null;
         List<ApiCombatOption>? legal = null;
         for (int i = 0; i < frame.Options.Count; i++)
         {
             var option = frame.Options[i];
+            bool keep = true;
             if (option.Legal.Kind == "use_potion")
             {
                 int slot = option.Hint?.PotionSlot ?? -1;
                 if (slot != previous)
                 {
                     previous = slot;
-                    enabled = slot >= 0 && Allowed(frame, option);
+                    enabled = SlotAllowed(frame, option, out bottle, out forced);
                 }
-                if (!enabled)
-                {
-                    legal ??= frame.Options.Take(i).ToList();
-                    continue;
-                }
+                keep = enabled && Useful(frame, option, bottle!, forced);
             }
-            legal?.Add(option);
+            else if (option.Legal.Kind == "play_card" && option.Hint?.Card is { } card)
+                keep = !BlockedDraw(card);
+            if (!keep)
+                legal ??= frame.Options.Take(i).ToList();
+            else legal?.Add(option);
         }
-        return legal == null ? frame : frame with { Options = legal };
+        return frame with { Options = legal ?? frame.Options, PartyFiltered = true };
     }
 
-    internal static bool Allowed(ApiCombatFrame frame, ApiCombatOption option)
+    internal static bool Allowed(ApiCombatFrame frame, ApiCombatOption option) =>
+        SlotAllowed(frame, option, out var potion, out var forced) && Useful(frame, option, potion!, forced);
+
+    private static bool Useful(ApiCombatFrame frame, ApiCombatOption option, PotionModel potion, bool forced)
     {
+        if (potion.Id.Entry != "BLOOD_POTION" || forced) return true;
+        if (option.Hint?.Target is not { IsAlive: true, Player: { } recipient } target ||
+            recipient.Creature != target || !frame.Battle.Players.Contains(recipient) ||
+            target.CurrentHp >= target.MaxHp) return false;
+        int heal = (int)(target.MaxHp * potion.DynamicVars["HealPercent"].BaseValue / 100m);
+        var key = (recipient, heal);
+        var cache = frame.BloodDecisions ??= new();
+        if (!cache.TryGetValue(key, out bool need))
+            cache[key] = need = CoopEndTurn.NeedsBlood(frame, recipient, heal);
+        return need;
+    }
+
+    private static bool SlotAllowed(ApiCombatFrame frame, ApiCombatOption option, out PotionModel? potion, out bool forced)
+    {
+        potion = null;
+        forced = false;
         if (option.Hint?.PotionSlot is not int slot ||
-            GameAdapter.LocalCombatPlayer(frame.Battle) is not { CanUseOrRemovePotions: true } me ||
-            (uint)slot >= (uint)me.PotionSlots.Count || me.PotionSlots[slot] is not { } potion) return false;
+            frame.Actor is not { CanUseOrRemovePotions: true } me ||
+            (uint)slot >= (uint)me.PotionSlots.Count || (potion = me.PotionSlots[slot]) == null) return false;
         var settings = OfficialSolver.EmbeddedController?.Assembly.GetType("CombatSolver.SolverSettings");
         var data = settings?.GetProperty("Current", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
-        return data?.GetType().GetProperty("PotionPolicy")?.GetValue(data)?.ToString() != "Disabled" &&
-            settings?.GetMethod("ResolvePotionDirective", BindingFlags.Public | BindingFlags.Static)?
-                .Invoke(null, [slot, potion.Id.Entry])?.ToString() != "Disabled";
+        if (data?.GetType().GetProperty("PotionPolicy")?.GetValue(data)?.ToString() == "Disabled") return false;
+        string? directive = settings?.GetMethod("ResolvePotionDirective", BindingFlags.Public | BindingFlags.Static)?
+            .Invoke(null, [slot, potion.Id.Entry])?.ToString();
+        forced = directive == "Force";
+        return directive != "Disabled";
     }
 
     private static int HitCount(ApiCombatFrame frame) => frame.Battle.Enemies.Where(e => e.IsAlive)
@@ -85,7 +115,7 @@ internal static class CoopPotionSupport
         rescue = false;
         if (frame.ChoiceKey != null || frame.Battle.Players.Count < 2 ||
             !finishing && planned?.Legal.Kind != "use_potion" ||
-            GameAdapter.LocalCombatPlayer(frame.Battle) is not { CanUseOrRemovePotions: true } me ||
+            frame.Actor is not { CanUseOrRemovePotions: true } me ||
             !frame.Options.Any(o => o.Legal.Kind == "use_potion" && o.Hint?.Target?.Player != null))
             return null;
 

@@ -154,7 +154,7 @@ internal sealed class CombatRootSnapshot
         }
         LiveCombatStamp liveStamp = LiveCombatStamp.FromContinuation(continuationStamp);
 
-        Player player = LocalContext.GetMe(state)
+        Player player = CombatSeat.Get(state)
             ?? throw new InvalidOperationException("找不到本地玩家。");
         PlayerCombatState playerState = player.PlayerCombatState
             ?? throw new InvalidOperationException("玩家没有战斗状态。");

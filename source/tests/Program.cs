@@ -57,6 +57,90 @@ await Test("invalid action diagnostics use a fixed reason and preserve scene wit
     throw new Exception("Invalid action accepted");
 });
 
+await Test("voice recording contains only the microphone PCM and silence is rejected", async () =>
+{
+    await Throws<InvalidDataException>(() => Task.FromResult(PetVoice.Wav(new byte[32000], 16000)));
+    await Throws<InvalidDataException>(() => Task.FromResult(PetVoice.Wav([0x10, 0x2], 16000)));
+    var pcm = new byte[32000];
+    pcm[1] = 3;
+    var wav = PetVoice.Wav(pcm, 16000);
+    Check(wav.Length == 32044 && wav.AsSpan(0, 4).SequenceEqual("RIFF"u8) && wav.AsSpan(8, 4).SequenceEqual("WAVE"u8)
+        && BitConverter.ToInt16(wav, 22) == 1 && BitConverter.ToInt32(wav, 24) == 16000
+        && BitConverter.ToInt16(wav, 34) == 16 && wav.AsSpan(44).SequenceEqual(pcm), "WAV format");
+    using var cancel = new CancellationTokenSource();
+    cancel.Cancel();
+    await Throws<OperationCanceledException>(() => PetVoice.Shared.Recognize(wav, cancel.Token));
+    await Throws<InvalidDataException>(() => PetVoice.Shared.Recognize([0, 1], default));
+});
+
+await Test("local character voice retains pitch, duration and anti-aliasing", () =>
+{
+    static short[] Tone(double hz, int rate)
+    {
+        var wave = Enumerable.Range(0, rate).Select(i => .8f * (float)Math.Sin(2 * Math.PI * hz * i/rate)).ToArray();
+        return System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(PetVoiceNative.ToPcm(wave, rate)).ToArray();
+    }
+    var speech = Tone(1000, 22050);
+    Check(speech.Length == 24000 && speech.Max() > 24500, "Piper amplitude and length");
+    Check(Enumerable.Range(1, speech.Length-1).Count(i => speech[i-1] <= 0 && speech[i] > 0) is >= 999 and <= 1001, "pitch");
+    Check(Tone(16000, 44100).Skip(24).Take(23952).Max(x => Math.Abs((int)x)) < 300, "suppress aliases");
+    return Task.CompletedTask;
+});
+
+await Test("offline voice separates player, AI teammate and remembered advice", () =>
+{
+    var player = ChatContext.Snapshot(new { player = new { creature = new { hp = 43, maxHp = 77 }, gold = 118, energy = 2 } });
+    var bot = ChatContext.Snapshot(new { seat = 3, character = "铁甲战士", hp = 20, maxHp = 70, hand = new[] { "A", "B" } });
+    string? Ask(string q) => ChatContext.AnswerLocalVoice(q, player, bot, "去火堆", "先回复生命。");
+    Check(Ask("你们好！")?.Contains("3 号位") == true &&
+        ChatContext.AnswerLocalVoice("大家好", player, null, null, null)?.Contains("大肥鱼") == true, "group greetings stay local");
+    Check(Ask("大肥鱼我现在还剩多少血") == "当前生命值 43/77。", "player ASR");
+    Check(Ask("你还剩多少血？") == "我是 3 号位，当前生命值 20/70。", "AI seat");
+    Check(Ask("大飞鱼，你还有几张手牌？") == "我是 3 号位，手牌有 2 张。", "AI hand");
+    Check(Ask("你还有多少些") == "我是 3 号位，当前生命值 20/70。" &&
+        Ask("我还有多少轩") == "当前生命值 43/77。", "speech HP homophones");
+    Check(Ask("你知道哪些") == null, "ordinary words stay intact");
+    Check(Ask("我还有多少金币啊") == "当前金币 118。", "gold");
+    Check(Ask("大肥鱼，刚才建议做什么")?.Contains("去火堆") == true, "recent recommendation");
+    Check(Ask("你好")?.Contains("铁甲战士") == true && Ask("帮我写一首诗") == null, "local scope");
+    Check(ChatContext.AnswerLocalVoice("你还剩多少血", player, null, null, null) == null, "unavailable AI seat");
+    return Task.CompletedTask;
+});
+
+await Test("speech expands HP and percentages for Chinese playback and strips links", () =>
+{
+    var parts = PetVoice.Sentences("**生命值 43/77。** 胜率 87.5%！ https://example.invalid").ToArray();
+    Check(parts.Length == 2 && parts[0] == "生命值 43，上限77。" && parts[1] == "胜率 百分之87.5！", "normalize");
+    Check(PetVoice.Sentences(new string('好', 600)).All(x => x.Length <= 72), "speech batch limit");
+    return Task.CompletedTask;
+});
+
+if (OperatingSystem.IsWindows())
+await Test("free voice needs no key and model handoff is opt-in across saves", () =>
+{
+    string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        var c = AutopilotConfig.Load(path);
+        Check(!c.VoiceUseChatModel, "local-only default");
+        c.ApiKey = Config().ApiKey;
+        c.VoiceEnabled = true;
+        c.VoiceName = PetVoice.Voices[1];
+        c.BubbleWidthPercent = 130;
+        c.Save(path);
+        string raw = File.ReadAllText(path);
+        Check(!raw.Contains("VoiceKey") && !raw.Contains(c.ApiKey), "stored credentials");
+        var loaded = AutopilotConfig.Load(path);
+        Check(!loaded.VoiceUseChatModel && loaded.ApiKey == c.ApiKey && loaded.VoiceEnabled &&
+            loaded.VoiceName == c.VoiceName && loaded.BubbleWidthPercent == 130, "voice reload");
+        loaded.VoiceUseChatModel = true;
+        loaded.Save(path);
+        Check(AutopilotConfig.Load(path).VoiceUseChatModel, "explicit opt-in");
+        return Task.CompletedTask;
+    }
+    finally { File.Delete(path); }
+});
+
 await Test("pilot chat exact questions use the current native snapshot", () =>
 {
     var current = ChatContext.Snapshot(new { TotalFloor = 5, controls = new[] { 12 }, player = new
@@ -152,6 +236,22 @@ await Test("pilot chat accepts plain Responses text as reply only", async () =>
     var reply = await client.DecideAsync(config, frame, CancellationToken.None);
     Check(reply.ActionId == "reply" && reply.Reply == "你好！ 可以问我当前局面。", "plain text only produces a chat reply");
     await Throws<ProviderFormatException>(() => client.DecideAsync(config, Frame(), CancellationToken.None));
+});
+
+await Test("open group chat lets each seat speak or stay silent", async () =>
+{
+    using var http = new HttpClient(new FakeHandler((_, _) => Task.FromResult(JsonResponse(new
+    {
+        output_text = "{\"actionId\":\"group-reply\",\"replies\":[{\"seat\":2,\"speak\":false},{\"seat\":3,\"speak\":true,\"reply\":\"我看到了，先稳住血线。\"}]}"
+    }))));
+    using var client = new ProviderClient(http);
+    var config = Config();
+    config.ApiMode = "Responses";
+    var frame = new DecisionFrame("group", "PilotChat", new { question = "大家怎么看？", speakers = new[] { new { seat = 2 }, new { seat = 3 } } },
+        [new("group-reply", "由相关队友接话或保持安静", "conversation")]);
+    var reply = await client.DecideAsync(config, frame, CancellationToken.None);
+    Check(reply.ActionId == "group-reply" && reply.GroupReplies?.Count == 1
+        && reply.GroupReplies[0].Seat == 3 && reply.GroupReplies[0].Text == "我看到了，先稳住血线。", "group replies are sparse and addressed");
 });
 
 await Test("pilot chat requires a valid legal ID for structured action proposals", async () =>

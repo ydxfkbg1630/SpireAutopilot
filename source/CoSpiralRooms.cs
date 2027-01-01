@@ -9,6 +9,10 @@ namespace SpireAutopilot;
 
 internal sealed partial class CoSpiralSession
 {
+#if SPIRE_AUTOPILOT_WORKSHOP
+    internal void ResetRooms() { }
+    internal void SubmittedRoom(string token, string action) { }
+#else
     private (string Token, string Action, int Id, int Row)? offer;
     private (int Id, int Row)? receipt;
     private bool newRoomSession = true;
@@ -26,6 +30,7 @@ internal sealed partial class CoSpiralSession
             receipt = (pending.Id, pending.Row);
         offer = null;
     }
+#endif
 
 #if SPIRE_AUTOPILOT_WORKSHOP
     internal Task<AdvisorDecisionResult> ChooseRoomAsync(DecisionFrame frame, bool only, CancellationToken token) =>
@@ -146,13 +151,9 @@ internal sealed partial class SpireAdvisorBridge
         }
     }
 
-    // Use a dedicated TEAM encoder so its flags and vocabulary cannot change the
-    // solo policy's frames. Native references live only through this synchronous scan.
-    internal static RoomSnapshot? CaptureCoopRoom(DecisionFrame frame, int seat, int step, bool only)
+    private static void EnsureRoomEncoder()
     {
-        if (embedded == null || binding is not { } api || !EnablePartyStrategy(embedded) ||
-            GameAdapter.AdvisorScreen(frame) is not { } screen ||
-            frame.Scene == "NMapScreen" && frame.Actions.Count > AdvisorNodeLimit - 3) return null;
+        if (embedded == null) throw new InvalidOperationException();
         if (roomFrames == null)
         {
             var type = RequireType(embedded, "SpireAdvisor.Advisor.FrameSource");
@@ -165,6 +166,16 @@ internal sealed partial class SpireAdvisorBridge
             roomScanner = Activator.CreateInstance(RequireType(embedded, "SpireAdvisor.Decisions.Scanner"), frames)!;
             roomFrames = frames;
         }
+    }
+
+    // Use a dedicated TEAM encoder so its flags and vocabulary cannot change the
+    // solo policy's frames. Native references live only through this synchronous scan.
+    internal static RoomSnapshot? CaptureCoopRoom(DecisionFrame frame, int seat, int step, bool only)
+    {
+        if (embedded == null || binding is not { } api || !EnablePartyStrategy(embedded) ||
+            GameAdapter.AdvisorScreen(frame) is not { } screen ||
+            frame.Scene == "NMapScreen" && frame.Actions.Count > AdvisorNodeLimit - 3) return null;
+        EnsureRoomEncoder();
         var scanner = roomScanner!;
         var scannerType = scanner.GetType();
         try
@@ -192,7 +203,8 @@ internal sealed partial class SpireAdvisorBridge
             }
             encodingRoom = kind;
             var episode = Property(scannerType, "Episode").GetValue(scanner);
-            var team = (byte[])Method(roomFrames.GetType(), "Encode").Invoke(roomFrames, [decision, episode, step, 0])!;
+            if (roomFrames is not { } encoder) return null;
+            var team = (byte[])Method(encoder.GetType(), "Encode").Invoke(encoder, [decision, episode, step, 0])!;
             return new(team, kind, rows);
         }
         finally { ReadingStrategy = false; encodingRoom = null; coopRoomFrame = null; }

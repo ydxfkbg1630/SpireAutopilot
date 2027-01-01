@@ -8,7 +8,7 @@ namespace SpireAutopilot;
 
 public sealed partial class GameAdapter
 {
-    private static object? DreadSnapshot(IRunState run)
+    internal static object? DreadSnapshot(IRunState run)
     {
         if (run.GameMode != GameMode.Dread) return null;
 

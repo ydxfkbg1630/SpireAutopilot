@@ -60,7 +60,7 @@ internal sealed class CoopHexRoute
     internal CoopHexRoute(ApiCombatFrame frame)
     {
         battle = frame.Battle;
-        player = GameAdapter.LocalCombatPlayer(battle) ?? throw new InvalidOperationException("等待本机角色");
+        player = frame.Actor ?? throw new InvalidOperationException("等待本机角色");
         turn = frame.Turn;
         hand = player.PlayerCombatState!.Hand.Cards.ToArray();
         potions = player.PotionSlots.ToArray();
@@ -74,7 +74,7 @@ internal sealed class CoopHexRoute
     // Also verify the exact ordered objects used by the arena's zero-based indices.
     internal bool Current(ApiCombatFrame frame, bool compareCounters = true) =>
         turn == frame.Turn && ReferenceEquals(frame.Battle, battle) &&
-        ReferenceEquals(GameAdapter.LocalCombatPlayer(battle), player) && player.PlayerCombatState is { } pcs &&
+        ReferenceEquals(frame.Actor, player) && player.PlayerCombatState is { } pcs &&
         pcs.Hand.Cards.SequenceEqual(hand, ReferenceEqualityComparer.Instance) &&
         player.PotionSlots.SequenceEqual(potions, ReferenceEqualityComparer.Instance) &&
         battle.Enemies.SequenceEqual(enemies, ReferenceEqualityComparer.Instance) &&

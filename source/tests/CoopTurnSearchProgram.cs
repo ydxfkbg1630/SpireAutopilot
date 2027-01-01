@@ -9,6 +9,16 @@ void Check(bool condition, string name)
 }
 
 Plan Solve(Board board) => Search(board, CancellationToken.None);
+var shielded = new Seat(79, 90, 70);
+Check(!BloodWorthUsing(shielded, [new(0, 12, 1)], 1, 18), "Do not spend a blood potion through 70 block");
+Check(!BloodWorthUsing(new(9,90,0, Buffers:1), [new(0,12,1)],1,18), "Buffer absorbs the hit");
+Check(BloodWorthUsing(new(9,90,0, Buffers:1), [new(0,12,2)],1,18), "Second hit pierces one Buffer");
+Check(!BloodWorthUsing(new(9,90,0, Protected:true), [new(0,12,2)],1,18), "Extra turn defers enemy damage");
+Check(BloodWorthUsing(new(9,90,70, Protected:true), [new(Hit.HpLoss,10,1)],1,18), "Hand HP loss bypasses shields");
+Check(!BloodWorthUsing(new(31,90,0, Regen:10), [new(0,12,1)],1,18), "Regeneration clears the critical range");
+Check(BloodWorthUsing(new(31,90,0), [new(0,12,1)],1,18), "Reserve allows a fully useful critical heal");
+Check(!BloodWorthUsing(new(79,90,0), [new(0,60,1)],1,18), "Avoid overhealing before a survivable blow");
+Check(BloodWorthUsing(new(79,90,0), [new(0,80,1)],1,18), "Partial healing may still prevent death");
 var healthy = new Seat(60, 70, 0);
 var frail = new Seat(5, 60, 0);
 var baseBoard = new Board([healthy, frail], [[], [new(0, 10, 1)]], [30], 1, 0, []);
@@ -56,6 +66,15 @@ var self = new Move("self", 0, Block: 12, Price: 8);
 var aid = self with { Id = "ally", Target = 1 };
 var rescue = Solve(baseBoard with { Moves = [self, aid] });
 Check(rescue.First == "ally" && rescue.Saves && rescue.Best.AllyLoss == 0, "Throw the potion to a dying ally");
+foreach (int seats in new[] { 5, 16 })
+{
+    var roster = Enumerable.Repeat(healthy, seats).ToArray();
+    roster[^1] = frail;
+    var attacks = Enumerable.Range(0, seats).Select(i => i == seats - 1 ? new Hit[] { new(0, 10, 1) } : []).ToArray();
+    var support = Solve(baseBoard with { Seats = roster, Attacks = attacks, Moves = [self, aid, aid with { Id = "last", Target = seats - 1 }] });
+    Check(support.First == "last" && support.Saves && support.Best.AllyLoss == 0,
+        $"Protect the last teammate in a {seats}-seat lobby");
+}
 var both = baseBoard with
 {
     Seats = [frail, frail], Attacks = [[new(0, 10, 1)], [new(0, 10, 1)]], Moves = [aid, self]

@@ -33,7 +33,8 @@ public sealed record ProviderUsage(long? PromptTokens, long? CachedTokens, long?
     public long? ReasoningTokens { get; init; }
     public string? Scene { get; init; }
 }
-public sealed record ModelDecision(string ActionId, string Reason, IReadOnlyList<RouteStep>? RoutePlan = null, string? PlanReason = null, string? ReasoningSummary = null, ProviderUsage? Usage = null, string? RunExperienceNote = null, string? Reply = null, System.Text.Json.JsonElement? Plan = null, string? StrategyLookup = null, bool KeepPotions = false);
+public sealed record GroupReply(int Seat, bool Speak, string? Text);
+public sealed record ModelDecision(string ActionId, string Reason, IReadOnlyList<RouteStep>? RoutePlan = null, string? PlanReason = null, string? ReasoningSummary = null, ProviderUsage? Usage = null, string? RunExperienceNote = null, string? Reply = null, System.Text.Json.JsonElement? Plan = null, string? StrategyLookup = null, bool KeepPotions = false, IReadOnlyList<GroupReply>? GroupReplies = null);
 
 public static class ExperienceSummaryRules
 {
