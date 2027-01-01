@@ -17,10 +17,20 @@ public partial class AutopilotMonitor : Control
     internal event Action<bool>? ModeRequested;
     internal event Action? DeckRequested;
     private Button deckButton = null!;
-    internal void SetDeckOpen(bool open) => deckButton.Text = open ? "收起牌组" : "展开牌组";
+    private bool deckOpen;
+    internal void SetDeckOpen(bool open)
+    {
+        deckOpen = open;
+        deckButton.Text = open ? "收起牌组" : "展开牌组";
+    }
     private IReadOnlyList<DecisionEntry> entries = Array.Empty<DecisionEntry>();
     private readonly List<DecisionEntry> displayed = new();
     private bool dragging, moved, initialized, browsing, advisor, paused, showReasons = true;
+    private int dragPointer = -1;
+    private bool wanderEnabled = true, inLobby;
+    private ulong nextSwim, swimTick;
+    private float swimTime, swimX, swimY;
+    private int swimStyle;
     private int recentCount = 3, page;
     private Vector2 dragOffset, pressPosition;
     private string? currentKey;
@@ -37,7 +47,7 @@ public partial class AutopilotMonitor : Control
         pet = new DshPetBubble { Name = "DshPetBubble" };
         AddChild(pet);
         PaintBubble();
-        portrait = pet.GetNode<DshPetPortrait>("PetPortrait");
+        portrait = pet.Portrait;
         portrait.MouseFilter = MouseFilterEnum.Stop;
         portrait.MouseDefaultCursorShape = CursorShape.PointingHand;
         portrait.TooltipText = "点击打开菜单 · 拖动调整位置";
@@ -105,7 +115,11 @@ public partial class AutopilotMonitor : Control
         pager.Hide();
         rows.MinimumSizeChanged += QueueFit;
         popup.MinimumSizeChanged += QueueFit;
-        VisibilityChanged += () => { if (!IsVisibleInTree()) { dragging = false; CloseMenu(); } };
+        VisibilityChanged += () =>
+        {
+            if (!IsVisibleInTree()) { dragging = false; CloseMenu(); }
+            ResetSwim();
+        };
         Hide();
     }
 
@@ -140,7 +154,8 @@ public partial class AutopilotMonitor : Control
         float side = Mathf.Round(DshPetBubble.BaseSide * petPercent / 100f);
         if (portrait.CustomMinimumSize.X != side)
         {
-            portrait.CustomMinimumSize = new Vector2(side, side);
+            pet.SetPortraitSide(side);
+            ResetSwim();
             QueueFit();
         }
         count = Math.Clamp(count, 1, AutopilotConfig.MaxRecentDecisions);
@@ -149,6 +164,134 @@ public partial class AutopilotMonitor : Control
         showReasons = show;
         RenderRows(true);
         PaintBubble();
+    }
+
+    internal void SetBubbleOptions(int widthPercent, int fontPercent, bool wander)
+    {
+        pet.SetTextOptions(widthPercent, fontPercent);
+        if (wanderEnabled != wander)
+        {
+            wanderEnabled = wander;
+            ResetSwim();
+        }
+        QueueFit();
+    }
+
+    internal void ReactToChat()
+    {
+        ResetSwim();
+        portrait.React("chat");
+    }
+
+    internal void SetLobby(bool active)
+    {
+        if (inLobby == active) return;
+        inLobby = active;
+        ResetSwim();
+        PaintBubble();
+        QueueFit();
+    }
+
+    private void ResetSwim()
+    {
+        swimTick = 0;
+        swimTime = 0;
+        nextSwim = Time.GetTicksMsec() + 2400;
+        pet.SwimTo(Vector2.Zero, 0);
+        portrait.Travel(null);
+        SetProcess(wanderEnabled && IsVisibleInTree());
+    }
+
+    private bool PlanRun()
+    {
+        var view = GetViewportRect();
+        var origin = portrait.GlobalPosition - portrait.Position;
+        float side = portrait.Size.X;
+        var text = pet.SpeechBounds.Grow(8);
+        float left = origin.X - view.Position.X - 8;
+        float right = view.End.X - origin.X - side - 8;
+        float reach = Mathf.Min(view.Size.X * .34f, side * (swimStyle % 2 == 0 ? 3.6f : 2.9f));
+        float minimum = Mathf.Min(84, side * .72f);
+        float high = text.Position.Y - side - origin.Y;
+        float low = text.End.Y - origin.Y;
+        // A complete corridor must fit. Never run through text, even with a
+        // wide, 200% portrait or when pinned to a corner on a narrow phone.
+        bool Fits(float x, float y)
+        {
+            if (Math.Abs(x) < minimum) return false;
+            var lane = new Rect2(origin + new Vector2(Math.Min(x, 0), y),
+                new Vector2(side + Math.Abs(x), side));
+            var step = new Rect2(origin + new Vector2(0, Math.Min(y, 0)),
+                new Vector2(side, side + Math.Abs(y)));
+            if (!view.Encloses(lane) || !view.Encloses(step) || lane.Intersects(text) || step.Intersects(text)) return false;
+            if (routeAreas != null)
+                foreach (var obstacle in routeAreas)
+                    if (lane.Intersects(obstacle) || step.Intersects(obstacle)) return false;
+            swimX = x;
+            swimY = y;
+            return true;
+        }
+        float west = -Math.Min(left, reach), east = Math.Min(right, reach);
+        if (left >= reach * .66f && Fits(west, 0)) return true;
+        if (Fits(east, 0) || Fits(east, high) || Fits(east, low) || Fits(west, 0)) return true;
+        return false;
+    }
+
+    public override void _Process(double delta)
+    {
+        ulong now = Time.GetTicksMsec();
+        if (now < nextSwim || !wanderEnabled) return;
+        if (dragging || popup.Visible) { swimTick = 0; return; }
+        if (inLobby || deckOpen || motion == "error" || GetParent() is AutopilotPanel { PetSurfaceActive: true })
+        {
+            if (swimTime > 0 || swimTick != 0) ResetSwim();
+            else nextSwim = now + 500;
+            return;
+        }
+        if (portrait.GetGlobalRect().Grow(14).HasPoint(GetGlobalMousePosition()) || Input.IsMouseButtonPressed(MouseButton.Left))
+        {
+            swimTick = 0;
+            return;
+        }
+        if (swimTime == 0 && swimTick == 0 && !PlanRun())
+        {
+            nextSwim = now + 1800;
+            return;
+        }
+        if (swimTick != 0) swimTime += Mathf.Min(now - swimTick, 75f) / 1000f;
+        swimTick = now;
+        float step = swimY == 0 ? 0 : .52f;
+        float leg = Mathf.Clamp(Math.Abs(swimX) / (portrait.Size.X * 1.8f), .85f, 2.15f);
+        float halfway = step + leg;
+        float time = Math.Min(swimTime, halfway * 2 - swimTime);
+        if (time < 0)
+        {
+            ResetSwim();
+            swimStyle = (swimStyle + 1) % 5;
+            nextSwim = now + (ulong)(8200 + swimStyle * 700);
+            if (motion is "waiting" or "result" or "idle" or "working")
+                portrait.AfterRun();
+            return;
+        }
+        bool turning = time < step;
+        bool right = (swimX > 0) == (swimTime < halfway);
+        string clip = turning ? (swimStyle % 2 == 0 ? "float" : "jog") :
+            swimStyle is 1 or 4 ? "crab" : "run";
+        float rise = step > 0 ? Mathf.SmoothStep(0, step, time) : 0;
+        float progress = Mathf.Clamp((time - step) / leg, 0, 1);
+        // Linear stride in the middle, with a short acceleration and turn at either end.
+        const float ramp = .16f;
+        float speed = progress < ramp ? progress * progress / (2 * ramp) :
+            progress > 1 - ramp ? 1 - ramp - (1 - progress) * (1 - progress) / (2 * ramp) : progress - ramp * .5f;
+        var offset = new Vector2(swimX * speed / (1 - ramp), swimY * rise);
+        var future = new Rect2(portrait.GlobalPosition - portrait.Position + offset, portrait.Size);
+        if (!GetViewportRect().Encloses(future) || future.Intersects(pet.SpeechBounds.Grow(3)))
+        {
+            ResetSwim();
+            return;
+        }
+        portrait.Travel(clip, !turning && right);
+        pet.SwimTo(offset, 0);
     }
 
     public void SetDecisionHistory(IReadOnlyList<DecisionEntry> history)
@@ -199,6 +342,12 @@ public partial class AutopilotMonitor : Control
 
     private void PaintBubble()
     {
+        if (inLobby && !PartyBot.Available)
+        {
+            pet.Render("waiting", "多人选人", "正在连接队伍",
+                "房主可在选人页添加 AI 队友。", "");
+            return;
+        }
         string mode = advisor ? "顾问" : "全自动";
         string stage = phase.Trim();
         string heading = stage is "等你操作" or "顾问模式 · 等你操作" or "待命" or "" ? mode :
@@ -342,17 +491,18 @@ public partial class AutopilotMonitor : Control
         if (ReferenceEquals(routeAreas, areas)) return;
         routeAreas = areas;
         if (areas == null) mapDock = MapDock.Home;
+        else if (swimTime > 0 && !dragging) ResetSwim();
         QueueFit();
     }
 
     private Vector2 MapPosition(Vector2 viewport)
     {
+        if (inLobby) return ClampPosition(new Vector2(viewport.X - Size.X - 22, viewport.Y * .145f));
         var home = ClampPosition(homePosition);
         if (routeAreas == null) return home;
         // Reserve room for the explanation before it arrives. Keep the portrait at the same
         // anchor when short and long messages alternate or the player scrolls the map.
-        var space = new Vector2(Mathf.Max(Size.X, portrait.Size.X + DshPetBubble.Gap + DshPetBubble.FullWidth(viewport.X)),
-            Mathf.Max(Size.Y, Mathf.Min(viewport.Y * .225f, 247)));
+        var space = new Vector2(Size.X, Mathf.Max(Size.Y, Mathf.Min(viewport.Y * .225f, 247)));
         float right = viewport.X - space.X - 22;
         float bottom = viewport.Y * .887f - space.Y;
         Vector2 At(MapDock dock) => dock switch
@@ -391,8 +541,14 @@ public partial class AutopilotMonitor : Control
         if (!IsInsideTree()) return;
         Vector2 viewport = GetViewportRect().Size;
         float side = portrait.CustomMinimumSize.X + DshPetBubble.Gap;
-        float width = Mathf.Min(pet.PreferredWidth(viewport.X) + side, viewport.X - 16);
-        pet.FitSpeech(viewport.Y, width - side);
+        bool stacked = viewport.X - side - 16 < 258 && viewport.Y - side >= 250;
+        if (pet.Vertical != stacked)
+        {
+            pet.Vertical = stacked;
+            ResetSwim();
+        }
+        float width = Mathf.Min(pet.PreferredWidth(viewport.X) + (stacked ? 0 : side), viewport.X - 16);
+        pet.FitSpeech(viewport.Y - (stacked ? side : 0), width - (stacked ? 0 : side));
         pet.Size = new Vector2(width, pet.GetCombinedMinimumSize().Y);
         Size = pet.Size;
         Position = dragging || popup.Visible ? ClampPosition(Position) : MapPosition(viewport);
@@ -418,37 +574,87 @@ public partial class AutopilotMonitor : Control
     public override void _Input(InputEvent e)
     {
         if (!IsVisibleInTree()) return;
-        if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } click && popup.Visible
-            && !popup.GetGlobalRect().HasPoint(click.Position) && !portrait.GetGlobalRect().HasPoint(click.Position)) CloseMenu();
-        if (!dragging) return;
-        if (e is InputEventMouseMotion motionEvent)
+        if (popup.Visible)
         {
-            moved |= pressPosition.DistanceSquaredTo(motionEvent.Position) >= 25;
+            Vector2? point = e switch
+            {
+                InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } click => click.Position,
+                InputEventScreenTouch { Pressed: true } tap when !Input.EmulateMouseFromTouch => tap.Position,
+                _ => null
+            };
+            if (point is Vector2 pos && !popup.GetGlobalRect().HasPoint(pos) && !portrait.GetGlobalRect().HasPoint(pos)) CloseMenu();
+        }
+        if (!dragging) return;
+        Vector2? motionPosition = e switch
+        {
+            InputEventMouseMotion mouse when dragPointer == -1 => mouse.Position,
+            InputEventScreenDrag touch when touch.Index == dragPointer => touch.Position,
+            _ => null
+        };
+        if (motionPosition is Vector2 at)
+        {
+            moved |= pressPosition.DistanceSquaredTo(at) >= 25;
             if (moved)
             {
                 CloseMenu();
+                if (swimTick != 0 || swimTime > 0) ResetSwim();
+                portrait.Travel("drag");
                 mapDock = MapDock.Home;
-                homePosition = Position = ClampPosition(motionEvent.Position - dragOffset);
+                Position = ClampPosition(at - dragOffset);
+                if (!inLobby) homePosition = Position;
             }
         }
-        else if (e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false } release)
+        else if (e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false } && dragPointer == -1
+            || e is InputEventScreenTouch { Pressed: false } release && release.Index == dragPointer)
         {
             dragging = false;
-            pet.Highlight(portrait.GetGlobalRect().HasPoint(release.Position));
+            bool over = e switch
+            {
+                InputEventMouseButton { Canceled: false } mouse => portrait.GetGlobalRect().HasPoint(mouse.Position),
+                InputEventScreenTouch { Canceled: false } touch => portrait.GetGlobalRect().HasPoint(touch.Position),
+                _ => false
+            };
+            pet.Highlight(over);
             if (moved && routeAreas != null) QueueFit();
-            if (!moved && portrait.GetGlobalRect().HasPoint(release.Position)) ToggleMenu();
+            if (!moved && over)
+            {
+                portrait.Travel(null);
+                portrait.Tap();
+                ToggleMenu();
+            }
+            if (moved) ResetSwim();
         }
         else return;
         GetViewport().SetInputAsHandled();
     }
 
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMWindowFocusOut || what == NotificationApplicationFocusOut || what == NotificationApplicationPaused)
+        {
+            if (dragging) ResetSwim();
+            dragging = false;
+        }
+    }
+
     private void PortraitInput(InputEvent e)
     {
-        if (e is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press) return;
+        if (dragging) return;
+        switch (e)
+        {
+            case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true, Canceled: false } mouse:
+                dragPointer = -1;
+                dragOffset = mouse.Position;
+                break;
+            case InputEventScreenTouch { Pressed: true, Canceled: false } touch when !Input.EmulateMouseFromTouch:
+                dragPointer = touch.Index;
+                dragOffset = touch.Position;
+                break;
+            default: return;
+        }
         dragging = true;
         moved = false;
-        pressPosition = portrait.GlobalPosition + press.Position;
-        dragOffset = pressPosition - GlobalPosition;
+        pressPosition = portrait.GlobalPosition + dragOffset;
         portrait.AcceptEvent();
     }
 

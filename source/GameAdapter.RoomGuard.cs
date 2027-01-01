@@ -1,5 +1,6 @@
 using Godot;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Rooms;
@@ -16,7 +17,20 @@ public sealed partial class GameAdapter
 
     internal bool TravelReady => !InCombat && RunManager.Instance is { IsChangingRooms: false, IsPaused: false } &&
         NMapScreen.Instance is { IsOpen: true, IsTravelEnabled: true, IsTraveling: false } map &&
-        LiveVisible(map) && ActiveScreenContext.Instance.IsCurrent(map);
+        LiveVisible(map) && ActiveScreenContext.Instance.IsCurrent(map) &&
+        !PendingRestChoice(RunManager.Instance.DebugOnlyGetState());
+
+    // Options is the synchronizer's local list, even when another seat has finished.
+    // A successful choice removes itself. A cancelled smith or a relic's second
+    // action still needs attention, regardless of the state of the proceed arrow.
+    internal static bool PendingRestChoice(IRunState? run)
+    {
+        if (run?.CurrentRoom is not RestSiteRoom rest || CoopRun.Local(run) == null) return false;
+        var options = rest.Options;
+        if (options.Any(option => option.IsEnabled)) return true;
+        return options.Count > 0 && NRestSiteRoom.Instance is { } scene && scene.IsNodeReady() &&
+            options.Any(option => scene.GetButtonForOption(option) is { } button && Member(button, "_executingOption") is true);
+    }
 
     internal bool TravelRouteVisible => routeTrace != null && LiveVisible(routeTrace) && routeScreen == NMapScreen.Instance;
 
@@ -57,21 +71,30 @@ public sealed partial class GameAdapter
 
     internal bool TryRestoreInterruptedRoom()
     {
-        if (!openedDuringTravel || arrivalMap is not { } map) return false;
         var manager = RunManager.Instance;
-        if (!GodotObject.IsInstanceValid(map) || map != NMapScreen.Instance || !map.IsOpen)
-        {
+        var map = NMapScreen.Instance;
+        if (openedDuringTravel && (map != arrivalMap || map is not { IsOpen: true }))
             ClearArrivalGuard();
-            return false;
-        }
-        if (manager.IsChangingRooms || map.IsTraveling || manager.IsPaused ||
+        if (map is not { IsOpen: true, IsTraveling: false } || manager.IsChangingRooms || manager.IsPaused ||
             ActiveScreenContext.Instance.GetCurrentScreen() != map) return false;
 
-        ClearArrivalGuard();
-        if (manager.DebugOnlyGetState() is not { Players.Count: 1 } run) return false;
+        var run = manager.DebugOnlyGetState();
+        bool interrupted = openedDuringTravel;
+        if (interrupted) ClearArrivalGuard();
+        // Another mod may already have opened the map before the campfire was
+        // created. Check both seats independently, even after travel has ended.
+        // A map opened from the top bar for inspection normally has travel locked.
+        if (run?.CurrentRoom is RestSiteRoom)
+        {
+            if ((!interrupted && !map.IsTravelEnabled) || !PendingRestChoice(run)) return false;
+            map.SetTravelEnabled(false);
+            map.Close(animateOut: false);
+            GD.Print("[SpireAutopilot] ROOM_RECOVERED room=RestSite reason=local_choice_pending");
+            return true;
+        }
+        if (!interrupted || run is not { Players.Count: 1 }) return false;
         bool pending = run.CurrentRoom switch
         {
-            RestSiteRoom rest => rest.Options.Any(option => option.IsEnabled),
             MerchantRoom => ShopVisit != inspectedShopVisit,
             TreasureRoom => NRun.Instance?.TreasureRoom != null,
             EventRoom evt => !evt.IsPreFinished && !evt.LocalMutableEvent.IsFinished,

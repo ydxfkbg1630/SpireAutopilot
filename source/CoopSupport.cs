@@ -71,7 +71,7 @@ internal static class CoopSupport
     {
         rescue = false;
         if (frame.ChoiceKey != null || !frame.Options.Any(TeamPlay) ||
-            GameAdapter.LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: not null } me) return null;
+            frame.Actor is not { PlayerCombatState: not null } me) return null;
 
         if (ClosesCombat(frame, planned))
         {

@@ -9,6 +9,7 @@ namespace CombatSolver.HotKernel;
 /// </summary>
 internal sealed class HotRules
 {
+    public bool PartyProjection { get; init; }
     public required HotCardDef[] Cards { get; init; }
     public required HotPowerDef[] Powers { get; init; }
     public required HotRelicDef[] Relics { get; init; }

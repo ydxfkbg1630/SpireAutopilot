@@ -12,6 +12,8 @@
     <Compile Include="../WorkshopCredential.cs" />
     <Compile Include="../FaultReport.cs" Link="FaultReport.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="../PetVoice.cs" />
+    <Compile Include="../PetVoiceNative.cs" />
     <Compile Include="../AutopilotConfig.cs" Link="AutopilotConfig.cs" />
     <Compile Include="../ProviderClient.Compatibility.cs" /><Compile Include="../ProviderClient.cs" Link="ProviderClient.cs" />
     <Compile Include="../ChatContext.cs" Link="ChatContext.cs" />

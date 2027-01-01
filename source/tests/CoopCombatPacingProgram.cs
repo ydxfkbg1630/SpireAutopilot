@@ -35,13 +35,15 @@ long At(long ms, int stamp = 1, bool active = true, bool urgent = false)
 Check(At(0) == 500 && At(499) == 1 && At(500) == 0, "opening window before search");
 Check(pace.BeforePlay(500) == 750 && pace.BeforePlay(1250) == 0, "play interval overlaps search");
 Check(pace.Current(1) && !pace.Current(2), "stale target at dispatch");
-Check(At(1350, 2) == 500 && At(1850, 2) == 0, "late move during inference gets a fresh window");
+Check(At(1350, 2) == 0 && pace.Current(2), "late move invalidates the plan without restarting the opening wait");
 pace.Reset();
-Check(At(2000) == 500, "own move starts a new window");
+Check(At(2000) == 500, "fresh turn starts a new window");
 pace.PeerActed();
 Check(!pace.Current(1), "queued teammate play invalidates ready move");
-Check(At(2400) == 500 && At(2650, 2) == 350 && At(2990, 3) == 10 &&
-    At(3000, 4) == 0 && pace.Current(4), "chained teammate cards settle without starving local seat");
+Check(At(2200) == 300, "enqueue alone cannot release the team wait");
+pace.PeerActed(settled: true);
+Check(At(2300, 2) == 0 && At(2400, 3) == 0 && pace.Current(3) &&
+    pace.BeforePlay(2400) == 850, "peer combo releases the team clock and preserves the play interval");
 pace.Reset();
 Check(At(4000) == 500 && At(4100, 2, active:false) == 0 &&
     pace.BeforePlay(4100) == 1150, "peers finished, keep presentation interval");
@@ -49,13 +51,13 @@ Check(At(4150, 3, urgent:true) == 0 && pace.BeforePlay(4150) == 0, "rescue bypas
 pace.Reset(afterGift:true);
 Check(At(5000) == 0 && pace.BeforePlay(5000) == 0, "resume after gift");
 pace.PeerActed();
-Check(At(5050, 2) == 500 && pace.BeforePlay(5050) == 1200, "a later teammate move supersedes the gift fast path");
+Check(At(5050, 2) == 0 && pace.BeforePlay(5050) == 1200, "after a gift a peer move restores only the play interval");
 pace.Reset();
 Check(!pace.Current(1) && At(5100) == 500 && pace.BeforePlay(5100) == 1250, "new turn drops gift and old state");
-pace.OwnAction();
+pace.OwnAction(5200);
 Check(!pace.Observe(5250, 2) && pace.Current(2), "following advice retains the matching plan");
 pace.PeerActed();
-pace.OwnAction();
+pace.OwnAction(5270);
 Check(pace.Observe(5300, 3) && !pace.Observe(5301, 3), "own receipt cannot mask a simultaneous teammate move");
 pace.PeerActed();
 pace.Reset();
@@ -69,9 +71,14 @@ Check(prefs.CoopPlayIntervalSeconds == 1 && prefs.CoopDecisionCooldownSeconds ==
 pace.Reset();
 Check(At(7000) == 5000 && At(11999) == 1 && At(12000) == 0 &&
     pace.BeforePlay(12000) == 0, "default wait overlaps play interval");
+pace.OwnAction(12000);
+Check(At(12300,2) == 0 && pace.BeforePlay(12300) == 700 && pace.BeforePlay(13000) == 0,
+    "animation and host echo consume the play interval without repeating the team wait");
+pace.OwnAction(13000);
+Check(At(14800,3) == 0 && pace.BeforePlay(14800) == 0, "long animation consumes the full interval");
 pace.Reset();
-Check(At(13000, active:false) == 0 && pace.BeforePlay(13999) == 1 &&
-    pace.BeforePlay(14000) == 0, "default play interval when peers have finished");
+Check(At(15000, active:false) == 0 && pace.BeforePlay(15999) == 1 &&
+    pace.BeforePlay(16000) == 0, "default play interval when peers have finished");
 prefs.CoopPlayIntervalSeconds = -1;
 prefs.CoopDecisionCooldownSeconds = 300;
 Check(prefs.CoopPlayIntervalSeconds == 0 && prefs.CoopDecisionCooldownSeconds == 10, "range guard");

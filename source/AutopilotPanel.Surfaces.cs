@@ -21,6 +21,8 @@ public partial class AutopilotPanel
     private Control? CurrentSurface => support.Visible ? support :
         body.Visible ? body : chatPanel.Visible ? chatPanel : null;
 
+    internal bool PetSurfaceActive => Guiding || CurrentSurface != null;
+
     // Reuse the live controls so tabs, scroll positions and unsaved edits survive a visit to Help.
     private void ShowSurface(Control? next, bool enteringGuide = false)
     {
@@ -54,6 +56,11 @@ public partial class AutopilotPanel
 
     internal bool HandleHelpKey(Key keyCode)
     {
+        if (manual is { } reading)
+        {
+            if (keyCode is Key.Escape or Key.F8) reading.CloseManual();
+            return keyCode is Key.Escape or Key.F8 or Key.F9 or Key.F10;
+        }
         if (guide is { } current)
         {
             if (keyCode == Key.Escape) current.BackOrSkip();

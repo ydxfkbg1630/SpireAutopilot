@@ -1,10 +1,12 @@
 # 尖塔全程领航 · 玩家指南
 
-**领航 v0.5.58** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.58) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
+**领航 v0.5.59** 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。[下载安装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59) · [更新记录](../CHANGELOG.md) · [回到项目首页](../README.md)
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 装模组，或从工坊换到完整版 | [Windows](#windows) · [Android](#android) · [macOS](#macos) |
+| 已安装 0.5.58，想少下载一些 | [增量更新](#update) |
+| 和 AI 队友交流 | [队伍群聊与私聊](#chat) · [离线语音包](#voice) |
 | 看 AI 打一场，或者跟着提示自己打 | [第一次进游戏](#start) · [顾问和地图](#advisor) |
 | 让 AI 走图、选牌、逛商店 | [连接模型与费用](#api) · [选择战斗和局外引擎](#engines) |
 | 和朋友组队，或玩其他模组 | [多人联机](#coop) · [海克斯大乱斗](#hextech) · [Gravity 重力地图](#gravity) |
@@ -12,14 +14,32 @@
 
 **轻量版**适合想用 CombatSolver 算牌、自己搭配模型的玩家。**完整版**多了 SpireAdvisor 和六名原版角色的权重，可以在本机选牌、走图或打牌。两个版本都能切换全自动和顾问，使用外部模型时都需要自己的接口。
 
+<a name="update"></a>
+
+## 从 0.5.58 增量更新
+
+适用于 0.5.58 首发版和海克斯热修版。先退出游戏，保留旧版。首次安装、从更早版本升级、切换轻量版和完整版，或从安卓外置助手版迁移，请用[新装包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)。Steam 订阅版由工坊更新。
+
+| 平台 | 已装轻量版 | 已装完整版 |
+| --- | --- | --- |
+| Windows | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Windows-Light-Update-from-0.5.58.zip) | [完整版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Windows-Full-Update-from-0.5.58.zip) |
+| Android | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light-Update-from-0.5.58.zip) | [ONNX 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Update-from-0.5.58.zip) |
+| macOS | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light-Update-from-0.5.58.zip) | [完整版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full-Update-from-0.5.58.zip) |
+
+**Windows 和 macOS 手动安装**　解压对应的增量包，打开包里的 `SpireAutopilot`，把里面的文件合并到原模组目录，覆盖同名文件，保留其余内容。Mac 请在访达中选择「合并」。**桌面完整版再用同样的方法合并[共用模型包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Desktop-Models.zip)**，更新铁甲战士和静默猎手，其他四份权重沿用旧版。
+
+**Android**　确认原模组名是「内置 ONNX」还是「安卓轻量版」，在原启动配置导入对应的增量 ZIP。遇到「MOD ID 冲突」时，**取消勾选「完整更新」，再点「使用新 MOD」**。ONNX 增量包已含两份新权重。若启动器仅支持完整更新，请改用[安卓新装包](#android)。
+
+重启游戏，在模组列表确认版本为 0.5.59。使用安卓完整版的玩家再确认名称含「内置 ONNX」。
+
 ## Windows
 
-想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Windows-Light.zip)，按下面第 3 步开始安装。
+想用轻量版，直接在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3839527748) 订阅「尖塔全程领航」，等 Steam 完成下载后在游戏里启用。战斗求解器已经内置。也可以手动下载 [Windows 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Windows-Light.zip)，按下面第 3 步开始安装。
 
 ### 从工坊切换到完整版
 
 1. 完全退出游戏。在上面的工坊页面点「已订阅」，取消订阅领航，等 Steam 同步完成。此前单独安装过 CombatSolver 或 SpireAdvisor 的玩家，请在游戏的模组列表中停用独立版。
-2. 打开 [v0.5.58 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.58)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.58-Windows-Full.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Windows-Full.zip)。文件名带 `Light` 的是轻量版，`Source code` 是给开发者的源码。
+2. 打开 [v0.5.59 发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)，展开底部 **Assets**，下载 [SpireAutopilot-0.5.59-Windows-Full.zip](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Windows-Full.zip)。文件名带 `Light` 的是轻量版，`Source code` 是给开发者的源码。
 3. 在 Steam 库中右键《杀戮尖塔 2》，点 **管理 → 浏览本地文件**。在打开的游戏目录中找到 `mods`，首次安装可自行新建。
 4. 解压 ZIP，把里面的 **`SpireAutopilot` 文件夹整体**放进 `mods`。升级时先把旧文件夹移到游戏目录外，再放入新版。下面是完整版的关键文件位置。
 5. 启动游戏，在模组列表中只启用一份「尖塔全程领航」，按游戏提示重启。按 **F8 → 直播 → 单人战斗方式**，看到 **SpireAdvisor**，再打开 **策略 → 局外决策**，应有四个选项。
@@ -46,7 +66,7 @@ Slay the Spire 2/
 
 **轻量版安装与升级**
 
-[下载安卓轻量版（8.9 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-Light.zip)。退出游戏，在原启动配置的模组管理中直接导入 ZIP。若提示「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」，重启游戏。
+[下载安卓轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light.zip)。退出游戏，在原启动配置的模组管理中直接导入 ZIP。若提示「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」，重启游戏。
 
 点大肥鱼打开设置，选「仅战斗辅助」即可用 CombatSolver 在本机算牌。想让领航自动走图、选牌和购物，请选「全程领航」并连接自己的模型 API。想用本地 SpireAdvisor，请选下方的 ONNX 完整版。
 
@@ -55,26 +75,22 @@ Slay the Spire 2/
 **首次安装 ONNX 完整版，或从外置 APK 版、轻量版切换**
 
 1. 退出游戏，关闭「领航推理助手」。如果另外装了独立的 SpireAdvisor 或 SpireAdvisorONNX，请先停用独立顾问。
-2. 下载 [0.5.58 ONNX 完整包（482 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
+2. 下载 [0.5.59 ONNX 完整包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Full.zip)。在支持 DLL 模组的 ARM64 启动器中，进入原来的启动配置，打开模组管理，直接导入下载的 ZIP。
 3. 如果出现「MOD ID 冲突」，保留「完整更新」勾选，点「使用新 MOD」。只启用「尖塔全程领航 · 安卓完整版（内置 ONNX）」，重启游戏。之后直接开游戏即可，旧助手可以一直关闭。
 
-**已装 0.5.57 内置 ONNX 版**
-
-1. 退出游戏，确认旧版为 0.5.57，名称含「内置 ONNX」，保留旧版。下载 [ONNX 专用增量包（9.62 MB）](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-Android-ONNX-Update-from-0.5.57.zip)。
-2. 在同一启动配置的模组管理里导入 ZIP。弹出「MOD ID 冲突」后，**先取消勾选「完整更新」，再点「使用新 MOD」**。这样会保留六份角色权重和推理库。若提示替换文件，确认路径属于 `SpireAutopilot` 后点「替换文件」。
-3. 确认模组列表显示 0.5.58，启用后重启游戏。若启动器缺少「完整更新」开关，或导入增量包时已勾选该项，请按上面的完整包步骤补齐文件。
+已有安卓 0.5.58 可按[增量更新](#update)保留原文件。
 
 **使用 ONNX 完整版**
 
 首次使用时，选择「全自动领航」或「手动顾问」，点「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，点「下一步 → 保存并完成」。
 
-已有配置的玩家可以点大肥鱼，进入「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」选择 CombatSolver 或 SpireAdvisor，最后点「保存设置」。如需 AI 对话、模型补充理由或局后总结，在「模型」页配置自己的 API。
+已有配置的玩家可以点大肥鱼，进入「设置 → 策略 → 局外决策」，选择「仅 SpireAdvisor」。在「直播 → 战斗方式」选择 CombatSolver 或 SpireAdvisor，最后点「保存设置」。如需开放式模型对话、模型补充理由或局后总结，在「模型」页配置自己的 API。
 
 拖动大肥鱼可以挪位置，隐藏后轻点屏幕左侧「领航」进入设置。按住牌组卡面可放大，滑动切换。
 
 ## macOS
 
-下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.58/SpireAutopilot-0.5.58-macOS-Full.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
+下载 [macOS 轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light.zip) 或 [macOS 完整版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full.zip)。完整版包含 Apple Silicon 和 Intel 两套 CPU 推理环境，启动时自动选择。
 
 1. 退出游戏，在 Steam 库里浏览游戏本地文件。右键游戏的 `.app`，选择「显示包内容」。
 2. 进入 `Contents/MacOS/`，找到或新建 `mods`。把解压出的整个 `SpireAutopilot` 文件夹放进去，确保主程序位于 `Contents/MacOS/mods/SpireAutopilot/SpireAutopilot.dll`。升级时整体替换旧文件夹。
@@ -84,11 +100,12 @@ Slay the Spire 2/
 
 ## 第一次进游戏
 
-新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，安卓 ONNX 版可直接勾选内置 SpireAdvisor，使用外部模型时按提示连接。之后随时可以从 **F8 → 新手教程** 重选。
+新手教程先问**谁来操作**，再问**在哪些场景给建议**。想亲手打一场，选「手动顾问 → 仅战斗辅助」。想让 AI 从地图走到首领，选「全自动领航 → 全程领航」，完整版可直接勾选内置 SpireAdvisor，API Key 留空即可，使用外部模型时按提示连接。之后随时可以从 **F8 → 新手教程** 重选。
 
 | 想做的事 | 操作 |
 | --- | --- |
 | 打开设置 | 按 **F8**，或点大肥鱼 → 设置。拖动标题栏可以移动窗口 |
+| 搜索操作步骤 | 点设置顶部「使用说明」，输入关键词。返回设置时保留刚才填的内容 |
 | 临时接手，再交还给 AI | 按 **F9** 暂停，再按一次恢复原来的模式 |
 | 边看建议边亲自操作 | 点大肥鱼 → 切到顾问。想交还操作时点「切到全自动」 |
 | 隐藏或显示大肥鱼 | 按 **F10**。领航仍按当前模式运行 |
@@ -98,6 +115,8 @@ Slay the Spire 2/
 
 在 **设置 → 直播** 中，大肥鱼大小可调至 75%–200%，最近建议可保留 1–12 轮，默认 3 轮。想只看下一步，选「仅显示决策」。想看清 AI 拿了哪张牌，把「选牌预览」从默认 1 秒调到 3 秒。
 
+在 **设置 → 大肥鱼** 可开启左右跑动、调节音效。窄屏上可试试把气泡宽度调到 120%，再调文字大小。较长的建议可以在气泡里滚动查看。
+
 <a name="api"></a>
 
 ## 连接模型与费用
@@ -106,7 +125,7 @@ Slay the Spire 2/
 2. 点「展开连接设置」，填写接口地址和 API Key。支持服务根地址和完整接口地址。协议按服务商文档选择，`/responses` 对应 **Responses**，`/chat/completions` 对应 **Chat Completions**。
 3. 点「测试连接与兼容性」。领航会检查模型能否遵循系统指令、选对事件选项并返回两步路线。测试成功后，点 **保存设置**。如果采用了测试给出的备选连接，也要保存。
 
-**API 用量**取决于哪些选择交给了模型。CombatSolver 搜索和 SpireAdvisor 本机推理都在设备上运行。连接测试、模型选牌和走图、开局交给模型的选择、对话、解释、局后总结及 API 战斗按服务商规则计费。
+**API 用量**取决于哪些选择交给了模型。CombatSolver 搜索和 SpireAdvisor 本机推理都在设备上运行。连接测试、模型选牌和走图、开局交给模型的选择、模型对话、解释、局后总结及 API 战斗按服务商规则计费。
 
 想省费用，完整版可以用 **CombatSolver + SpireAdvisor 优先，按需调用**。在「模型」页选「快速决策」，按需关闭「每局结束后更新总结」。在「高级」页打开「复用模型会话」，查看服务商返回的最近一次请求用量与缓存命中数据。
 
@@ -142,7 +161,7 @@ Slay the Spire 2/
 
 第一档里，SpireAdvisor 先定下操作，API 结合当前局面解释这一步的好处。选牌预览和解释同时开始，稍后返回的内容可在「本局记录」里看。金币、继续按钮等明确操作可交给「直播」页的「自动领取普通奖励并继续」。
 
-**想全程用本机推理**，先在教程选「仅战斗辅助」，再到「策略」页选择「仅 SpireAdvisor」并保存。确认「模型」页的「仅战斗辅助」已关闭，战斗方式选 CombatSolver 或 SpireAdvisor。若希望只使用内置战绩，在「策略」页一并关闭联网查询。联机时只操作本机角色。海克斯大乱斗的专属选项请使用带 API 的策略或自行选择。
+**想全程用本机推理**，在完整版教程选「全程领航」，勾选「使用内置 SpireAdvisor 走图、选牌和购物」，保存并完成。已有配置可在「策略」页选择「仅 SpireAdvisor」。确认「模型」页的「仅战斗辅助」已关闭，战斗方式选 CombatSolver 或 SpireAdvisor。若希望只使用内置战绩，在「策略」页一并关闭联网查询。海克斯大乱斗的专属选项请使用带 API 的策略或自行选择。
 
 <a name="advisor"></a>
 
@@ -176,11 +195,47 @@ Slay the Spire 2/
 
 ## 多人联机
 
-**Windows 完整版新增 CoSpiral。** 打开 F8 → 直播 → 多人联机，默认使用「CoSpiral + 求解器」。模型负责选招，求解器复核斩杀和救援。也可选「CoSpiral 优先」或「沿用单人战斗引擎」。
+### 给空位加 AI
 
-在「策略」页选择本地模型参与的局外决策，单人使用 SpireAdvisor，联机使用 CoSpiral。启用海克斯战斗时，求解器负责符文推演与出牌。
+1. 房主安装领航，曾装过独立「AI 队友」的玩家先停用独立版。普通或恐惧模式选人时，在房主准备前点「＋ 添加 AI 队友」。每点一次加一位，给真人朋友留好空位。
+2. AI 会自动选角并准备。想换角色，点 AI 名字，再点角色头像。点名字旁的「×」移除该队友。按钮变灰时，先取消自己的准备并结束换角。
+3. 房主勾选「AI 队友全程领航」，每名 AI 独立选路、构筑和战斗。选用 API 时，各席位使用房主的设置。F9 只暂停自己的领航。
+4. 读档时由原房主继续联机存档。AI 会回到原来的席位并准备，真人队友各自加入确认。
 
-**Windows 上，想用领航的人装即可。** 你可以建房，也可以加入朋友的原版房间。每个人单独切换全自动、顾问或暂停，领航只操作本机角色。
+四人房可以一人带三个 AI，或两人带两个 AI。想扩至 16 人，全队启用「多人上限解限」和前置 RitsuLib，AI 也占席位。超过四人时，本地战斗使用联机求解器。
+
+<a name="chat"></a>
+
+### 队伍群聊与私聊
+
+想参加聊天的朋友也装上领航。点大肥鱼 →「对话」，在顶部选择「我的领航」「队伍群聊」或某个 AI。房主在私聊点「改名」，输入最多 12 个字，或从 3,000 个名字里随机选一个，再点「保存」。
+
+- 在群里问「大家还有多少血」，每个 AI 自行决定是否接话。指定队友时，在开头用 @名字、座位号或角色名。
+- 私聊说「等我」，打出关键牌后说「继续出牌」。也可以安排「优先防御」「留着药水」「下次去商店」。说「自由发挥」可取消安排。
+
+<a name="voice"></a>
+
+### 免费离线语音
+
+Windows x64、Android ARM64、Apple Silicon 与 Intel Mac 共用语音包，选一份即可。
+
+- [大肥鱼个人体验版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-DaFeiYu-ZH-2.zip)　鱼鱼酱 v2，含自然、轻柔、元气三种风格，仅限个人非商业使用。
+- [开源模型版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-Open-ZH-2.zip)　Kokoro 中文清亮、温柔、活泼三种声线。
+
+1. 解压后把 `voice` 放进已安装的 `SpireAutopilot` 目录，与 `SpireAutopilot.dll` 同级。安卓从启动器的模组文件目录进入。切换音色包时整体替换 `voice`。
+2. 在「设置 → 大肥鱼」开启「在对话窗使用语音」，选好声线或风格，点「试听声音」，保存设置。
+3. 打开对话，选好聊天对象。清空输入框后点「录音」，问「我还有多少血」，再点「发送」。每次最多 20 秒。「停止」可取消录音、识别或朗读。想听文字消息，勾选「文字回复也朗读」。
+4. 若只能试听，检查游戏和启动器的麦克风权限。手机可用键盘麦克风，Mac 可用系统听写。
+
+识别和朗读都在本机 CPU 上完成。语音询问战况、资源和最近建议时，可由本机回答。开启「开放式问题交给聊天模型」后，其他语音问题会转成文字交给配置的模型，按服务商规则计费。
+
+### 联机战斗与配合
+
+**Windows 完整版支持 2 至 4 人使用 CoSpiral。** 打开 F8 → 直播 → 多人联机，默认使用「CoSpiral + 求解器」。模型负责选招，求解器复核斩杀和救援。也可选「CoSpiral 优先」或「沿用单人战斗引擎」。
+
+在「策略」页选择本地模型参与的局外决策，单人使用 SpireAdvisor，支持 CoSpiral 的联机房间使用 CoSpiral。启用海克斯战斗时，求解器负责符文推演与出牌。
+
+**Windows 上，想用领航的人装即可。** 你可以建房，也可以加入朋友的原版房间。每个人单独切换全自动、顾问或暂停。
 
 1. 与原版朋友组队时，请先停用额外添加角色、卡牌或改动规则的模组。仍在用 0.5.38 的队友可以升级领航或停用旧版，再重启游戏。
 2. 地图和共享事件每人投一票。宝箱按分配结果领取，火堆可以治疗队友。看到「等待队友」时，让其他玩家完成各自的选择。
@@ -198,7 +253,9 @@ Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 ## 海克斯大乱斗
 
-**海克斯多回合求解**　求解器会推演后续回合的抽牌、敌方行动和符文效果。打出「孤注一掷」之前，也会考虑下一回合能否活下来。
+求解器会推演符文生成的新牌，跨回合沿用已算好的路线。API 可以保留合适的符文，只刷新其余候选。完整版的普通战和精英战沿用 F8 动态战损设置。
+
+**设置 → 策略 → 每局移除敌方海克斯次数**　默认 -1 表示不限，填 0 表示全部保留，填 2 表示本局最多移除两次。只计成功移除的次数，刷新另算，读档继续计数。联机时 AI 队友各自选符文、锻造并确认领取。
 
 同时启用领航和 [海克斯大乱斗 0.11.0](https://steamcommunity.com/sharedfiles/filedetails/?id=3747501308)。联机时，**全队用同版海克斯**，领航仍可按个人需要安装。
 
@@ -228,7 +285,7 @@ Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 
 模型会读取当前领域、进阶规则、首领和换幕诅咒。内置资料包括 Spire Codex 单人 A10 统计，以及 [SpireNet](https://spirenet.dev/data/) 在游戏 v0.114.0 的 7,000 局战绩。六名角色各有 1,000 局普通 A10，故障机器人另有 1,000 局恐惧 A10。其他角色的恐惧模式参考各自的普通 A10 数据。
 
-三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.58/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
+三平台完整版共用[六份角色权重](https://github.com/ydxfkbg1630/SpireAutopilot/blob/v0.5.59/tools/AdvisorWeights.json)，每名角色的普通与恐惧模式共用一份。
 
 </details>
 
@@ -242,12 +299,12 @@ Android 与 macOS 原生游戏、Steam 跨账号联机待实测。
 - **出牌节奏**。想看清每张牌，在「直播」页把「单人出牌间隔」调到 0.5 秒试试。范围为 0–10 秒，0 沿用原速，适用于单人全自动 CombatSolver。「战斗动画速度」单独控制动画，可选 1–4 倍。
 - **调皮模式**。默认关闭。在单人全自动下从「策略」页开启后，模型可在规划路线时安排回血、购物补钱或击败即将造成致命伤害的敌人。每幕每种帮助最多一次，读档保留记录。触发后，结算页会揭晓本局帮助，辅助对局单独记录。
 
-**联机全自动的节奏**　打开 F8 → 直播。两个计时同时开始，默认等队友 5 秒，等候时间也算在出牌间隔里。
+**联机全自动的节奏**　打开 F8 → 直播 → 多人联机。选择「快速」后，出牌间隔为 0.3 秒，回合开始等队友 1.5 秒。「原速直出」把两项都调到 0。动画和网络用时计入出牌间隔。
 
 | 设置 | 默认值 | 调节范围 | 用途 |
 | --- | --- | --- | --- |
 | 联机出牌间隔 | 1 秒 | 0–10 秒 | 控制出牌和用药的间隔，设为 0 沿用原速。 |
-| 联机等队友 | 5 秒 | 0–10 秒 | 回合开始和行动后，给队友留出操作时间。队友都结束后立即计算，设为 0 关闭等待。 |
+| 联机等队友 | 5 秒 | 0–10 秒 | 每回合开始最多等一次。队友都结束后立即计算，设为 0 关闭等待。 |
 
 联机顾问会在当前回合沿用已算好的出牌顺序。队友改变战局或你改出别的牌时，会按实际局面重新评估。
 

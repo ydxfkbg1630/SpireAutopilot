@@ -28,6 +28,7 @@ public partial class AutopilotPanel : CanvasLayer
     private Label battleStatus = null!;
     private OptionButton combatAnimationSpeed = null!;
     private SpinBox solverPlayInterval = null!;
+    private SpinBox enemyHexRemovalLimit = null!;
     private SpinBox coopPlayInterval = null!, coopDecisionCooldown = null!;
 #if !SPIRE_AUTOPILOT_WORKSHOP
     private CheckBox dynamicHpTarget = null!, protectHalfHp = null!;
@@ -90,6 +91,11 @@ public partial class AutopilotPanel : CanvasLayer
         header.MoveChild(grip, 0);
         header.MouseEntered += () => title.AddThemeColorOverride("font_color", AutopilotTheme.Model);
         header.MouseExited += () => title.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
+        var read = new Button { Name = "OpenManual", Text = "使用说明" };
+        AutopilotTheme.GhostButton(read);
+        read.AddThemeColorOverride("font_color", AutopilotTheme.Model);
+        read.Pressed += OpenManual;
+        header.AddChild(read);
         var replay = new Button { Name = "GuideReplay", Text = "新手教程" };
         AutopilotTheme.GhostButton(replay);
         replay.Pressed += () => OpenGuide(false);
@@ -193,10 +199,11 @@ public partial class AutopilotPanel : CanvasLayer
         solverPlayInterval.TooltipText = "单人全自动求解器每两步之间的停留时间。设为 0 沿用原速。";
         coopPlayInterval = Number(live, "联机出牌间隔（秒）", 0, 10, .05, config.CoopPlayIntervalSeconds);
         coopPlayInterval.Name = nameof(AutopilotConfig.CoopPlayIntervalSeconds);
-        coopPlayInterval.TooltipText = "联机全自动时，控制出牌和用药的节奏，默认 1 秒。设为 0 沿用原速。";
+        coopPlayInterval.TooltipText = "联机出牌和用药的最短间隔，包含动画及网络用时。设为 0 跟随游戏速度。";
         coopDecisionCooldown = Number(live, "联机等队友（秒）", 0, 10, .05, config.CoopDecisionCooldownSeconds);
         coopDecisionCooldown.Name = nameof(AutopilotConfig.CoopDecisionCooldownSeconds);
-        coopDecisionCooldown.TooltipText = "联机全自动时，回合开始和每次行动后，先等队友再计算，默认 5 秒。队友都结束时立即计算。设为 0 关闭。";
+        coopDecisionCooldown.TooltipText = "联机全自动时，每回合开头最多等一次。队友出手、全部结束或需要紧急支援时立即行动。设为 0 关闭。";
+        PacePresets(live);
         combatAnimationSpeed.TooltipText = "仅用于单人战斗。";
         maxSpeed = Check(live, "求解器全速搜索", config.SolverMaxSpeed);
 #if !SPIRE_AUTOPILOT_WORKSHOP
@@ -294,6 +301,9 @@ public partial class AutopilotPanel : CanvasLayer
         searchBox = Check(guides,"联网查询卡牌与遗物战绩",config.SearchStrategy);
         Note(guides, "向 Spire Codex 发送物品 ID，战绩缓存 36 小时。");
 
+        enemyHexRemovalLimit = Number(guides, "每局移除敌方海克斯次数", -1, int.MaxValue, 1, config.EnemyHexRemovalLimit);
+        enemyHexRemovalLimit.Name = nameof(AutopilotConfig.EnemyHexRemovalLimit);
+        Note(guides, "−1 不限，0 关闭。只统计领航成功移除的次数，刷新另算。读档沿用本局记录。");
         guides.AddChild(AutopilotTheme.Divider());
         trickBox = Check(guides,"调皮模式（单人全自动）",config.MischiefMode);
         Note(guides, "每幕可各回血、补金、救场一次。辅助局单独记录。");
@@ -317,6 +327,7 @@ public partial class AutopilotPanel : CanvasLayer
             SetStatus("已复制模型上下文文件路径", false);
         };
         advanced.AddChild(inspectContext);
+        BuildCompanionSettings(Page("大肥鱼"), config);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
         body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
@@ -376,7 +387,9 @@ public partial class AutopilotPanel : CanvasLayer
 
     internal void AcceptSavedConfig(AutopilotConfig saved)
     {
+        StopVoice();
         initial = saved;
+        RefreshVoiceControls();
         SetAdvisorMode(saved.AdvisorMode);
         localBattle.ButtonPressed = saved.LocalBattleOnly;
         SelectNavigation(saved.Navigation);
@@ -625,6 +638,11 @@ public partial class AutopilotPanel : CanvasLayer
         AutoCombat = autoCombat.ButtonPressed,
         CombatAnimationSpeed = combatAnimationSpeed.Selected + 1,
         SolverPlayIntervalSeconds = solverPlayInterval.Value,
+        BubbleWidthPercent = (int)bubbleWidth.Value, BubbleFontPercent = (int)bubbleFont.Value,
+        PetWander = petWander.ButtonPressed, PetSoundVolume = (int)effectVolume.Value,
+        VoiceEnabled = voiceEnabled.ButtonPressed, VoiceUseChatModel = voiceUseChatModel.ButtonPressed,
+        VoiceName = PetVoice.Voices[voiceChoice.Selected], VoiceVolume = (int)voiceVolume.Value,
+        EnemyHexRemovalLimit = (int)enemyHexRemovalLimit.Value,
         CoopPlayIntervalSeconds = coopPlayInterval.Value,
         CoopDecisionCooldownSeconds = coopDecisionCooldown.Value,
         ReflectAfterRun = reflectAfterRun.ButtonPressed,
@@ -687,5 +705,5 @@ public partial class AutopilotPanel : CanvasLayer
     public void SetModelChoice(string action, string reason) => monitor.SetModelChoice(action, reason);
     public void SetPaused(string message, bool cancelled) => monitor.SetPaused(message, cancelled);
     public void ToggleMonitor()=>monitor.ToggleMonitor();public void ShowMonitor()=>monitor.ShowMonitor();
-    public override void _ExitTree(){if(body!=null&&GetViewport() is {} viewport){viewport.SizeChanged-=FitSettings;viewport.SizeChanged-=FitChat;}}
+    public override void _ExitTree(){StopVoice();if(body!=null&&GetViewport() is {} viewport){viewport.SizeChanged-=FitSettings;viewport.SizeChanged-=FitChat;}}
 }

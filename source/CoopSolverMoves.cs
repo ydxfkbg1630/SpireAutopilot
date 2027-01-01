@@ -72,7 +72,7 @@ internal sealed class CoopSolverMoves
     private ApiCombatOption? ResolveMove(ApiCombatFrame frame, Move move)
     {
         if (move.Kind == "EndTurn") return frame.Options.FirstOrDefault(o => o.Legal.Kind == "end_turn");
-        var player = GameAdapter.LocalCombatPlayer(frame.Battle);
+        var player = frame.Actor;
         if (player?.PlayerCombatState is not { } state || move.TargetIndex >= 0 && move.Target == null) return null;
 
         if (move.Kind == "PlayCard")

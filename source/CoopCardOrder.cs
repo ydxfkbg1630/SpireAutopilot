@@ -41,7 +41,7 @@ internal static class CoopCardOrder
     };
 
     internal static bool Relevant(ApiCombatFrame frame) =>
-        GameAdapter.LocalCombatPlayer(frame.Battle)?.PlayerCombatState?.Hand.Cards.Any(c =>
+        frame.Actor?.PlayerCombatState?.Hand.Cards.Any(c =>
             Measure(c.Id.Entry) != Scale.None || c.Id.Entry is "ENTRENCH" or "GANG_UP" or "STOMP") == true;
 
     internal static int HitCount(ApiCombatFrame frame, CardModel card, Creature target, DynamicVarSet vars)

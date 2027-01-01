@@ -23,6 +23,7 @@ public partial class AutopilotHost
     {
         if (WaitingForNavigation || !game.TryExecuteCurrent(frame.Token, action.Id, keepPotions, frame)) return false;
         NavigationSent(frame.Token);
+        panel.PlayActionCue(action.Kind);
         return true;
     }
 
