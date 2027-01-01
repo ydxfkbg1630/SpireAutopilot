@@ -1,4 +1,4 @@
-"""Build single-download overlays from the previous and current installation archives."""
+"""Prepare complete installations first, then derive updates from those exact files."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -31,66 +31,86 @@ def inventory(archive, prefix):
     return names
 
 
+def voice_files(stack, current, edition):
+    platforms = PLATFORMS[edition.split("-")[0]]
+    files = {}
+    for preset in ("DaFeiYu", "Open"):
+        pack = stack.enter_context(ZipFile(current / f"SpireAutopilot-Voice-{preset}-ZH-2.zip"))
+        for key in inventory(pack, VOICE):
+            if key.startswith(NATIVE):
+                runtime, sep, _ = key[len(NATIVE):].partition("/")
+                if sep and runtime not in platforms:
+                    continue
+            name = VOICE + "models/NOTICE-Kokoro.txt" if key == NOTICE and preset == "Open" else key
+            if name in files:
+                source, original = files[name]
+                if digest(source, original) != digest(pack, key):
+                    raise ValueError(f"Conflicting shared resource: {name}")
+            else:
+                files[name] = (pack, key)
+    return files
+
+
+def write_entries(out, entries):
+    for name, (src, key) in entries.items():
+        info = copy(src.getinfo(key))
+        info.filename = name
+        with src.open(key) as inp, out.open(info, "w") as target:
+            shutil.copyfileobj(inp, target, 1024 * 1024)
+
+
+def prepare_install(current, dest, edition):
+    source = current / dest.name
+    with ExitStack() as stack:
+        original = stack.enter_context(ZipFile(source))
+        existing = {n for n in inventory(original, ROOT) if n.startswith(VOICE)}
+        wanted = voice_files(stack, current, edition) if edition.endswith("-Full") else {}
+        if existing:
+            if existing != wanted.keys() or any(
+                    digest(original, name) != digest(src, key) for name, (src, key) in wanted.items()):
+                raise ValueError(f"{source}: rebuild from clean inputs to replace stale voice files")
+        shutil.copyfile(source, dest)
+        if wanted and not existing:
+            with ZipFile(dest, "a", compression=ZIP_DEFLATED) as out:
+                write_entries(out, wanted)
+            with ZipFile(dest) as result:
+                for name, (src, key) in wanted.items():
+                    if digest(result, name) != digest(src, key):
+                        raise ValueError(f"Voice file mismatch in {dest.name}: {name}")
+
+
 def build(args, edition):
     label = "Android-ONNX" if edition == "Android-ONNX-Full" else edition
     filename = f"SpireAutopilot-{args.version}-{label}-Update-from-{args.base}.zip"
-    platforms = PLATFORMS[edition.split("-")[0]]
-    with ExitStack() as stack:
-        def open_zip(path):
-            return stack.enter_context(ZipFile(path))
-
-        old = open_zip(args.previous / f"SpireAutopilot-{args.base}-{edition}.zip")
-        new = open_zip(args.current / f"SpireAutopilot-{args.version}-{edition}.zip")
-        for archive, version in ((old, args.base), (new, args.version)):
-            mod = json.loads(archive.read(ROOT + "SpireAutopilot.json"))
-            if mod["id"] != "SpireAutopilot" or mod["version"] != version:
-                raise ValueError(archive.filename)
-        # Derive the complete delta from each edition, including renamed weights,
-        # Python inference code, notices, vocabulary and Android ONNX checksums.
-        parts = {}
-        for name in inventory(new, ROOT):
-            before = old.NameToInfo.get(name)
-            after = new.getinfo(name)
-            if (before is None or before.CRC != after.CRC or before.file_size != after.file_size
-                    or before.external_attr != after.external_attr or digest(old, name) != digest(new, name)):
-                parts[name] = new
-
-        for preset in ("DaFeiYu", "Open"):
-            voice = open_zip(args.current / f"SpireAutopilot-Voice-{preset}-ZH-2.zip")
-            for name in inventory(voice, VOICE):
-                if name.startswith(NATIVE):
-                    runtime, sep, _ = name[len(NATIVE):].partition("/")
-                    if sep and runtime not in platforms:
-                        continue
-                if name == NOTICE and preset == "Open":
-                    parts[VOICE + "models/NOTICE-Kokoro.txt"] = voice
-                elif name not in parts:
-                    parts[name] = voice
-                elif digest(parts[name], name) != digest(voice, name):
-                    raise ValueError(f"Conflicting shared resource: {name}")
-
-        def source_path(name):
-            return NOTICE if name == VOICE + "models/NOTICE-Kokoro.txt" else name
-
-        with TemporaryDirectory(dir=args.output) as tmp:
-            dest = Path(tmp) / filename
-            with ZipFile(dest, "w", compression=ZIP_DEFLATED) as out:
-                for name, src in parts.items():
-                    key = source_path(name)
-                    info = copy(src.getinfo(key))
-                    info.filename = name
-                    with src.open(key) as inp, out.open(info, "w") as target:
-                        shutil.copyfileobj(inp, target, 1024 * 1024)
-            with ZipFile(dest) as patch:
-                if inventory(patch, ROOT) != list(parts):
+    with TemporaryDirectory(dir=args.output) as tmp:
+        install = Path(tmp) / f"SpireAutopilot-{args.version}-{edition}.zip"
+        patch = Path(tmp) / filename
+        prepare_install(args.current, install, edition)
+        with ZipFile(args.previous / f"SpireAutopilot-{args.base}-{edition}.zip") as old, ZipFile(install) as new:
+            for archive, version in ((old, args.base), (new, args.version)):
+                mod = json.loads(archive.read(ROOT + "SpireAutopilot.json"))
+                if mod["id"] != "SpireAutopilot" or mod["version"] != version:
+                    raise ValueError(archive.filename)
+            parts = {}
+            for name in inventory(new, ROOT):
+                before = old.NameToInfo.get(name)
+                after = new.getinfo(name)
+                if (before is None or before.CRC != after.CRC or before.file_size != after.file_size
+                        or before.external_attr != after.external_attr or before.create_system != after.create_system
+                        or digest(old, name) != digest(new, name)):
+                    parts[name] = (new, name)
+            with ZipFile(patch, "w", compression=ZIP_DEFLATED) as out:
+                write_entries(out, parts)
+            with ZipFile(patch) as delta:
+                if inventory(delta, ROOT) != list(parts):
                     raise ValueError(filename)
-                for name, src in parts.items():
-                    key = source_path(name)
-                    if (digest(patch, name) != digest(src, key) or
-                            patch.getinfo(name).external_attr != src.getinfo(key).external_attr):
+                for name in parts:
+                    if (digest(delta, name) != digest(new, name)
+                            or delta.getinfo(name).external_attr != new.getinfo(name).external_attr):
                         raise ValueError(f"{filename}: {name}")
-            dest.replace(args.output / filename)
-        print(filename, (args.output / filename).stat().st_size, flush=True)
+        install.replace(args.output / install.name)
+        patch.replace(args.output / filename)
+        print(edition, "installation and update verified", flush=True)
 
 
 if __name__ == "__main__":
