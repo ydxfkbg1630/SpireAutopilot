@@ -12,7 +12,9 @@
 | 和朋友组队，或玩其他模组 | [多人联机](#coop) · [海克斯大乱斗](#hextech) · [Gravity 重力地图](#gravity) |
 | 改打法、看胜率、连续开局 | [策略与经验](#strategy) · [单人设置](#solo) · [常见问题](#faq) |
 
-**轻量版**适合想用 CombatSolver 算牌、自己搭配模型的玩家。**完整版**多了 SpireAdvisor 和六名原版角色的权重，可以在本机选牌、走图或打牌。两个版本都能切换全自动和顾问，使用外部模型时都需要自己的接口。
+**完整版**自带 CombatSolver、SpireAdvisor 和六名原版角色的权重，可以在本机选牌、走图和打牌。Windows、Android 和 macOS 的完整版都带齐[大肥鱼和 Kokoro 两套语音](#voice)、中文识别模型及对应平台的运行库。
+
+**轻量版**的新装包和增量包均约 19 MiB，自带 CombatSolver，语音可选装。两个版本都能切换全自动和顾问，使用外部模型时都需要自己的接口。
 
 <a name="update"></a>
 
@@ -26,7 +28,9 @@
 | Android | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light-Update-from-0.5.58.zip) | [ONNX 增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Update-from-0.5.58.zip) |
 | macOS | [轻量版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Light-Update-from-0.5.58.zip) | [完整版增量包](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-macOS-Full-Update-from-0.5.58.zip) |
 
-六个增量包均含[大肥鱼和 Kokoro 两套语音](#voice)、共用的中文识别模型及对应平台的运行库。三个完整版增量包还会更新铁甲战士和静默猎手的权重，其余四份沿用旧版。
+**完整版升级后与新装内容一致。** 增量包带齐两套语音、中文识别模型、对应平台的运行库和铁甲战士、静默猎手的新权重，其余四名角色沿用原有权重。
+
+**已经装过早期的 0.5.59 分包**　如果完整版还缺语音或新权重，直接用上表同平台的完整版增量包补齐。语音和权重已装齐的玩家照常使用即可。
 
 **Windows 和 macOS**　解压增量包，打开包里的 `SpireAutopilot`，把里面的文件合并到原模组目录，覆盖同名文件，保留其余内容。Mac 请在访达中选择「合并」。
 
@@ -54,6 +58,9 @@ Slay the Spire 2/
         ├── SpireAutopilot.json
         ├── SpireAutopilot.dll
         ├── SpireAutopilot.CombatSolver.dll
+        ├── voice/                     完整版自带，轻量版可选装
+        │   ├── models/
+        │   └── native/
         └── advisor/                   仅完整版
             ├── SpireAdvisor.dll
             ├── models/
@@ -219,9 +226,9 @@ Slay the Spire 2/
 
 ### 免费离线语音
 
-**增量升级用户**　两套语音已装好，直接开启即可。默认大肥鱼音色仅限个人非商业使用。想用开源 Kokoro，退出游戏，把模组目录下的 `voice/models/dafeiyu` 文件夹改名为 `dafeiyu.off`，再启动游戏。改回原名并重启即可切回大肥鱼。
+**完整版**　新装和增量升级都自带两套语音，直接开启即可。默认大肥鱼音色仅限个人非商业使用。想用开源 Kokoro，退出游戏，把模组目录下的 `voice/models/dafeiyu` 文件夹改名为 `dafeiyu.off`，再启动游戏。改回原名并重启即可切回大肥鱼。
 
-**首次安装和 Steam 订阅用户**　想用语音时从下方选一份。两种语音包都支持 Windows x64、Android ARM64、Apple Silicon 和 Intel Mac。
+**轻量版和 Steam 订阅版**　想用语音时从下方选一份。两种语音包都支持 Windows x64、Android ARM64、Apple Silicon 和 Intel Mac。之前装好的语音可以继续用。
 
 - [大肥鱼个人体验版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-DaFeiYu-ZH-2.zip)　鱼鱼酱 v2，含自然、轻柔、元气三种风格，仅限个人非商业使用。
 - [开源模型版](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-Voice-Open-ZH-2.zip)　Kokoro 中文清亮、温柔、活泼三种声线。
