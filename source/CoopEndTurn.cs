@@ -52,6 +52,41 @@ internal static class CoopEndTurn
         return card.DynamicVars.TryGetValue("Block", out _) ? CoopSupport.Shield(card, recipient) : 0;
     }
 
+    // Use exactly the same hand, passive defenses, powers and intent order as the
+    // team search. A heal has to help this recipient, not the owner of the bottle.
+    internal static bool NeedsBlood(ApiCombatFrame frame, Player recipient, int heal)
+    {
+        var foes = frame.Battle.Enemies.Where(e => e.IsAlive).ToArray();
+        if (foes.Length == 0 || recipient.PlayerCombatState == null) return false;
+        if (foes.Length > MaxFoes)
+            return CoopTeam.Incoming(frame, recipient.Creature) >= recipient.Creature.Block + recipient.Creature.CurrentHp;
+        CaptureThreat(frame, recipient, foes, null, out var seat, out var hits);
+        return BloodWorthUsing(seat, hits, foes.Length, heal);
+    }
+
+    private static void CaptureThreat(ApiCombatFrame frame, Player player, Creature[] foes,
+        Dictionary<object, int>? resources, out Seat seat, out Hit[] hits)
+    {
+        var body = player.Creature;
+        seat = WithPassiveBlock(frame, player, new(body.CurrentHp, body.MaxHp, body.Block,
+            body.GetPowerAmount<PlatingPower>(), body.GetPowerAmount<BufferPower>(), body.HasPower<IntangiblePower>(),
+            body.HasPower<ExtraTurnPower>(), body.GetPowerAmount<RegenPower>(), Osty: player.Osty?.CurrentHp ?? 0));
+        var row = new List<Hit>();
+        Hand(frame, player, row, resources);
+        Powers(frame, body, foes, row);
+        for (int f = 0; f < foes.Length; f++)
+        {
+            if (foes[f].Monster?.NextMove is not { } next) continue;
+            foreach (var intent in next.Intents.OfType<AttackIntent>())
+            {
+                if (intent is MultiAttackIntent && intent.Repeats <= 0) continue;
+                int n = Math.Clamp(intent.Repeats, 1, 100);
+                row.Add(new(f, CoopTeam.DamagePerHit(frame, foes[f], body, intent, n), n));
+            }
+        }
+        hits = row.ToArray();
+    }
+
     // Emergency play may run after a failed route import. Keep it independent
     // of that importer, and use the same end-step resolver for one legal play
     // at a time. No follow-up search, enemy-state cloning or network actions.
@@ -67,25 +102,7 @@ internal static class CoopEndTurn
         var resources = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < players.Length; i++)
         {
-            var player = players[i];
-            var body = player.Creature;
-            seats[i] = WithPassiveBlock(frame, player, new(body.CurrentHp, body.MaxHp, body.Block,
-                body.GetPowerAmount<PlatingPower>(), body.GetPowerAmount<BufferPower>(), body.HasPower<IntangiblePower>(),
-                body.HasPower<ExtraTurnPower>(), body.GetPowerAmount<RegenPower>(), Osty: player.Osty?.CurrentHp ?? 0));
-            var row = new List<Hit>();
-            Hand(frame, player, row, i == 0 ? resources : null);
-            Powers(frame, body, foes, row);
-            for (int f = 0; f < foes.Length; f++)
-            {
-                if (foes[f].Monster?.NextMove is not { } next) continue;
-                foreach (var intent in next.Intents.OfType<AttackIntent>())
-                {
-                    if (intent is MultiAttackIntent && intent.Repeats <= 0) continue;
-                    int n = Math.Clamp(intent.Repeats, 1, 100);
-                    row.Add(new(f, CoopTeam.DamagePerHit(frame, foes[f], body, intent, n), n));
-                }
-            }
-            hits[i] = row.ToArray();
+            CaptureThreat(frame, players[i], foes, i == 0 ? resources : null, out seats[i], out hits[i]);
         }
         var defenses = new List<Move>();
         foreach (var option in frame.Options)
@@ -121,7 +138,7 @@ internal static class CoopEndTurn
     internal static ApiCombatOption? PickDiscard(ApiCombatFrame frame)
     {
         if (frame.PromptKey != "TO_DISCARD" || frame.Selected >= frame.MaxSelect ||
-            frame.Selected >= frame.MinSelect || GameAdapter.LocalCombatPlayer(frame.Battle) is not
+            frame.Selected >= frame.MinSelect || frame.Actor is not
                 { PlayerCombatState: { } pcs } player) return null;
         int best = 0;
         ApiCombatOption? choice = null;

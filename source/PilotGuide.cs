@@ -8,7 +8,7 @@ public partial class AutopilotPanel
     internal event Action<bool>? GuideOpened;
     internal event Action? GuideClosed;
     private PilotGuide? guide;
-    internal bool Guiding => guide != null;
+    internal bool Guiding => guide != null || manual != null;
     private CanvasLayer helpLayer = null!;
 
     private void OpenGuide(bool first)

@@ -553,6 +553,9 @@ internal static partial class HotCombatEngine
                     if (starCost > playerStars)
                         continue;
 
+                    if (def.CardId == HotCustomCardId.BattleTrance && rules.PartyProjection &&
+                        GetPowerAmountById(in s, rules, 0, HotPowerId.NoDrawPower) > 0)
+                        continue;
                     if (def.CardId == HotCustomCardId.Clash && !allHandAttacks)
                         continue;
                     if (def.CardId == HotCustomCardId.GrandFinale && s.DrawCount != 0)

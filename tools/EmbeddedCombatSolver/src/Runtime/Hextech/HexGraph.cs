@@ -311,7 +311,12 @@ internal sealed partial class HexGraph(Assembly sourceGame, Assembly sourceHex, 
         // encounter. Rebuild the catalogs on demand from a fresh act snapshot.
         // The chosen rooms, current encounter and RNG are copied as usual.
         bool resetCatalogs = !inArena && obj is ActModel;
-        var shallow = localCopy && plan.ShallowSafe && !resetCatalogs;
+        // Pools cache the entire catalog, including cards registered by other
+        // mods. Those classes inherit the live CardModel and cannot reference
+        // a private arena pool. Rebuild both lazy indexes together in the arena.
+        // Actual deck, hand and pile cards are copied independently as usual.
+        bool resetPool = !inArena && obj is CardPoolModel;
+        var shallow = localCopy && plan.ShallowSafe && !resetCatalogs && !resetPool;
         var result = shallow ? Shallow(obj) : RuntimeHelpers.GetUninitializedObject(target);
         copies[obj] = result;
         var fields = shallow ? plan.Nested : plan.All;
@@ -333,6 +338,9 @@ internal sealed partial class HexGraph(Assembly sourceGame, Assembly sourceHex, 
         for (int i = 0; i < fields.Length; ++i)
         {
             var field = fields[i];
+            if (resetPool && field.DeclaringType == typeof(CardPoolModel) &&
+                field.Name is "_allCards" or "_allCardIds")
+                continue;
             if (resetCatalogs && field.DeclaringType == typeof(ActModel) &&
                 field.Name is "_allEncounters" or "_allWeakEncounters" or "_allRegularEncounters" or
                     "_allEliteEncounters" or "_allBossEncounters" or "_allMonsters")

@@ -16,6 +16,11 @@ public static class Entry
         SpireAdvisorBridge.Install();
 #endif
         ModCallbackGuard.Install();
+        // Delayed auto-proceed callbacks can arrive after the new room is already active.
+        // Stop them before Proceed unlocks the map or casts a Blitz vote.
+        new Harmony("local.spire-autopilot.rest").Patch(
+            AccessTools.Method(typeof(RunManager), nameof(RunManager.Proceed)),
+            prefix: new HarmonyMethod(typeof(Entry), nameof(AllowProceed)));
         OfficialSolver.InitializeEmbedded();
         InstallSolverVisibility();
         new Harmony("local.spire-autopilot").Patch(
@@ -23,6 +28,14 @@ public static class Entry
             postfix: new HarmonyMethod(typeof(Entry), nameof(Attach)));
         if (NGame.Instance is { } game) Attach(game);
         GD.Print("[SpireAutopilot] Android initialized. Tap the pet for controls.");
+    }
+
+    private static bool AllowProceed(RunManager __instance)
+    {
+        if (host is not { AutomatingNavigation: true } || !GodotObject.IsInstanceValid(host) ||
+            !GameAdapter.PendingRestChoice(__instance.DebugOnlyGetState())) return true;
+        GD.Print("[SpireAutopilot] REST_PROCEED_HELD reason=local_choice_pending");
+        return false;
     }
 
     private static void Attach(NGame __instance)

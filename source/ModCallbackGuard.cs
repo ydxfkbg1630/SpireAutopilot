@@ -22,6 +22,7 @@ internal static class ModCallbackGuard
 
     internal static void Install()
     {
+        CharacterVisualGuard.Install(Guard);
         Watch<NMerchantInventory>(nameof(NMerchantInventory.Open));
         Watch<NMerchantInventory>(nameof(NMerchantInventory.Close));
         Watch<MerchantSynchronizer>(nameof(MerchantSynchronizer.PurchaseLocalEntry));

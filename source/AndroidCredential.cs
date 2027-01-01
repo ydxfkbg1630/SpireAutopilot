@@ -18,7 +18,7 @@ internal static class AndroidCredential
         return string.Join('/', parts.Take(index+1)) + "/no_backup/SpireAutopilot";
     }
 
-    private static string Storage(string configPath)
+    internal static string Storage(string configPath)
     {
 #if ANDROID_STORAGE_TEST
         return Path.Combine(Path.GetDirectoryName(configPath)!, "test-private");

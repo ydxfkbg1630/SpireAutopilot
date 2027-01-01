@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
@@ -52,6 +53,9 @@ public sealed partial class GameAdapter
         ClearCombatHighlight();
     }
 
+    internal bool AdviceMarkerMissing => choiceMarker == null || !GodotObject.IsInstanceValid(choiceMarker)
+        || choiceMarker.IsQueuedForDeletion() || choiceMarker.GetParent() != ActiveScreenContext.Instance.GetCurrentScreen();
+
     internal void ShowAdviceHighlight(LegalAction recommendation)
     {
         ClearChoiceHighlight();
@@ -76,6 +80,23 @@ public sealed partial class GameAdapter
             }, point: InCombat);
             return;
         }
+        if (recommendation.Kind == "event" && Member(recommendation.Details, "eventKey") is string key)
+        {
+            // Follow the same option across a UI rebuild. A new page or an ambiguous
+            // replacement must wait for the next observation to bind a fresh action.
+            var button = node as NEventOptionButton;
+            var option = button?.Option;
+            bool Matches(NEventOptionButton candidate) => Enabled(candidate) &&
+                candidate.Option is { IsLocked: false } current && ReferenceEquals(current, option) &&
+                EventOptionKey(candidate) == key;
+            choiceMarker = AdviceMarker.Attach(screen, () =>
+            {
+                if (button == null || !Matches(button))
+                    button = Walk(screen).OfType<NEventOptionButton>().FirstOrDefault(Matches);
+                return button;
+            });
+            return;
+        }
         var control = node switch
         {
             null when recommendation.Id == "confirm" && NPlayerHand.Instance is { IsInCardSelection: true } hand
@@ -95,6 +116,14 @@ public sealed partial class GameAdapter
             && int.TryParse(recommendation.Kind.AsSpan("discard_potion_".Length), out var index))
             control = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders.ElementAtOrDefault(index);
         if (control != null) choiceMarker = AdviceMarker.Attach(screen, () => control);
+    }
+
+    private static string EventOptionKey(NEventOptionButton option)
+    {
+        string textKey = option.Option.TextKey ?? "";
+        int split = textKey.LastIndexOf('.');
+        string optionId = split >= 0 ? textKey[(split + 1)..] : textKey;
+        return $"{option.Event.Id}.{optionId}";
     }
 
     internal void ShowCombatHighlight(string actionLabel, CombatHint? hint = null)

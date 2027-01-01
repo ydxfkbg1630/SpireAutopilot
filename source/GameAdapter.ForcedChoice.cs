@@ -43,7 +43,7 @@ public sealed partial class GameAdapter
         ApiCombatFrame frame, ApiCombatOption[] options, IReadOnlySet<string>? reserved = null)
     {
         if (options.Length == 0 || frame.ChoiceKey == null ||
-            LocalCombatPlayer(frame.Battle) is not { PlayerCombatState: { } state } player) return null;
+            frame.Actor is not { PlayerCombatState: { } state } player) return null;
         bool curses = frame.ChoiceKey.StartsWith("grid:", StringComparison.Ordinal)
             && options.All(o => ForcedChoicePolicy.IsCurse(o.Hint!.Card!.Id.Entry));
         var creature = player.Creature;
