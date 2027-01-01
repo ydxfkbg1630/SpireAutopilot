@@ -1,0 +1,71 @@
+name: Stage verified v0.5.59 installers
+on:
+  push:
+    branches: ['release-tools/stage-059-install-b5c6ho1n']
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Combine verified release files and stage SHA-matched archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          from pathlib import Path
+          import copy,subprocess,hashlib
+          from zipfile import ZipFile
+
+          def check(ok, description):
+              if not ok:
+                  raise ValueError(description)
+
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+          def copy_record(src, name, output, old_info):
+              # Reuse raw DEFLATE streams. Only the central directory offsets change.
+              info = copy.copy(src.getinfo(name))
+              check(info.flag_bits in (0, 2048) and info.compress_type == 8, name)
+              if old_info:
+                  info.external_attr = old_info.external_attr
+                  info.create_system = old_info.create_system
+              src.fp.seek(info.header_offset)
+              info.header_offset = output.fp.tell()
+              header = src.fp.read(30)
+              check(header[:4] == b"PK\x03\x04", name)
+              output.fp.write(header)
+              size = int.from_bytes(header[26:28], "little") + int.from_bytes(header[28:30], "little") + info.compress_size
+              while size:
+                  block = src.fp.read(min(size, 1024 * 1024))
+                  check(bool(block), name)
+                  output.fp.write(block)
+                  size -= len(block)
+              output.filelist.append(info)
+              output.NameToInfo[name] = info
+              output.start_dir = output.fp.tell()
+
+
+
+          def cli(*args):
+              subprocess.run(['gh','release',*args,'-R','ydxfkbg1630/SpireAutopilot'],check=True)
+          files={'SpireAutopilot-0.5.59-Windows-Full.zip': ['bb36d4771140089d9ef6a790c8cf08f100b66f38a01f88cb41f1747a15ed637d', 'SpireAutopilot-0.5.59-Windows-Full-Update-from-0.5.58.zip', 'd361d83dca9a0c960f2b7614b2c903ebe442343df9ebcc0eb3e40fddca28f31e', 'ef6551c60d95c76eafb75886d25c1635a98e9a4eb86c0545fd9a4387c15164e1'], 'SpireAutopilot-0.5.59-macOS-Full.zip': ['692b3740f81410e4d64c53112e02cc11f79cfa67b8740eb520fe1c9fa5fdfc50', 'SpireAutopilot-0.5.59-macOS-Full-Update-from-0.5.58.zip', '3212824ca45b9438f0eae51f5eb615e5082bb8684f03b340e49a5a1fe487538c', '6b9392225628ce7241df76cf0ae151942a70aa8410a0ea22a404668bbcaa4088'], 'SpireAutopilot-0.5.59-Android-ONNX-Full.zip': ['66a58f308765ea4fd3515031b9e560579f4bf6b6b8590e02ecdd40541c7edcec', 'SpireAutopilot-0.5.59-Android-ONNX-Update-from-0.5.58.zip', '1e4c0230193278996ae4ec891067f1d57baadff398ddee8db6ce9aca0f275a9b', 'd337033930e52b38fc1828bfb584bf5d34422746bf261465b51ad8482e2645dd']}
+          for n,(old,delta,patch,final) in files.items():
+              print(n,flush=True)
+              cli('download','v0.5.59','-p',n,'-p',delta)
+              assert sha(Path(n))==old and sha(Path(delta))==patch
+              dest=Path(n.replace('.zip','-InstallSync.zip'))
+              with ZipFile(dest,'w') as z,ZipFile(n) as base,ZipFile(delta) as overlay:
+                  for k in base.namelist():
+                      copy_record(base,k,z,None)
+                  for k in overlay.namelist():
+                      if k.startswith('SpireAutopilot/voice/'):
+                          assert k not in z.NameToInfo
+                          copy_record(overlay,k,z,None)
+              print('SHA-256',sha(dest),flush=True)
+              assert sha(dest)==final
+              cli('upload','v0.5.59',str(dest))
