@@ -29,8 +29,12 @@ public partial class AutopilotHost
             ReferenceEquals(partySession.Service, manager.NetService) && ReferenceEquals(partySession.Queue, manager.ActionQueueSet);
         partySession = next;
         apiCombat.CoSpiral.ResetRooms();
-        if (multiplayer && run!.Players.Count is >= 2 and <= CoopRun.EncoderSeats &&
-            (config.EffectivePartyStrategy != CoopStrategy.Follow || config.LocalNavigation) && !manager.IsCleaningUp && !manager.HasRunEnded)
+        // SetUpSavedMultiplayer exposes State before awaiting IncrementNumReloads.
+        // Only InitializeShared, after the save is committed, attaches the new
+        // queue and net service. Ready changing to true triggers this method again.
+        if (partySession is { Ready: true, Queue: not null, Service.Type: NetGameType.Host or NetGameType.Client } &&
+            run!.Players.Count is >= 2 and <= CoopRun.EncoderSeats &&
+            (config.EffectivePartyStrategy != CoopStrategy.Follow || config.LocalNavigation))
             apiCombat.PreloadCoSpiral();
         generation++;
         pending?.Cancel();
