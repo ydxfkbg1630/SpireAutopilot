@@ -432,6 +432,26 @@ public sealed partial class GameAdapter
     internal string? SelectionScope { get; private set; }
     internal bool RemovingShopCard { get; private set; }
 
+    // STS2Mobile pins a single choice and enables this specific native button
+    // synchronously. Ordinary card holders, skip and deck pickers are unrelated.
+    private static NConfirmButton? TouchCardConfirm(Node scene) =>
+        scene is NCardRewardSelectionScreen or NChooseACardSelectionScreen &&
+        scene.GetNodeOrNull<NConfirmButton>("AndroidMobileConfirm") is { } button && Enabled(button)
+            ? button : null;
+
+    private static void PressSingleCard(Node scene, object? completion, NCardHolder holder, CardModel card)
+    {
+        holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
+        // Vanilla completes at Pressed. Only finish a mobile preview still
+        // owned by this invocation and this exact card, before yielding input.
+        if (Member(completion, "Task") is not Task { IsCompleted: false } ||
+            !LiveVisible(scene) || !ReferenceEquals(scene, ActiveScreenContext.Instance.GetCurrentScreen()) ||
+            !ReferenceEquals(completion, Member(scene, "_completionSource")) ||
+            !LiveVisible(holder) || !ReferenceEquals(holder.CardModel, card) || !scene.IsAncestorOf(holder) ||
+            TouchCardConfirm(scene) is not { } confirm) return;
+        Click(confirm);
+    }
+
     private object CaptureCards(Node scene, Player? player = null, bool localCombatChoice = false)
     {
         object? completion = Member(scene, "_completionSource");
@@ -491,6 +511,8 @@ public sealed partial class GameAdapter
                         Member(holder, "_isClickable") is false)
                         throw new InvalidOperationException("卡牌位置已更新，重新评估。");
                     if (scene is NCardGridSelectionScreen && grid != null) grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+                    else if (scene is NCardRewardSelectionScreen or NChooseACardSelectionScreen)
+                        PressSingleCard(scene, completion, holder, card);
                     else holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 });
             }
@@ -535,7 +557,7 @@ public sealed partial class GameAdapter
         }
         // A native picker can leave its other tiles clickable during confirmation.
         // Once the requested count is reached, another click can undo a valid pick.
-        SelectionReadyToConfirm = preview ||
+        SelectionReadyToConfirm = preview || TouchCardConfirm(scene) != null ||
             scene is NChooseABundleSelectionScreen && Member(scene, "_selectedBundle") is NCardBundle ||
             selected.Length > 0 && Member(prefs, "MaxSelect") is int limit && limit > 0 && selected.Length >= limit;
         if (player != null && (scene is NDeckUpgradeSelectScreen ||
