@@ -13,6 +13,8 @@
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。按平台和版本选一个 ZIP 即可。
 
+**已装 0.5.59 的玩家**　遇到 Windows 完整版联机读档黑屏，或安卓选牌后卡在确认界面，可到[发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)下载对应的 Hotfix 小包。下方新装包和增量包已包含修复。
+
 - **完整版**　自带 CombatSolver、SpireAdvisor、六名角色的权重、大肥鱼和 Kokoro 两套离线语音、中文识别模型及本机运行库。默认由本地模型先选，API 补充理由，也可[全程使用本地模型](docs/GUIDE.md#engines)。
 - **轻量版**　新装包和增量包均约 19 MiB。自带 CombatSolver，接入自己的 API 后还能走图选牌。语音可选装。
 
@@ -111,7 +113,7 @@
 
 | 平台 | 轻量版源码 | 完整版源码 |
 | --- | --- | --- |
-| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.59) | [v0.5.59](https://github.com/ydxfkbg1630/SpireAutopilot/tree/v0.5.59) |
+| Windows | [workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/workshop/0.5.59) | [v0.5.59 含热修](https://github.com/ydxfkbg1630/SpireAutopilot/tree/release/0.5.59) |
 | Android | [安卓轻量版](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android-workshop/0.5.59) | [内置 ONNX](https://github.com/ydxfkbg1630/SpireAutopilot/tree/android/native-onnx-0.5.59) |
 | macOS | [macos-workshop](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos-workshop/0.5.59) | [macos](https://github.com/ydxfkbg1630/SpireAutopilot/tree/macos/0.5.59) |
 
