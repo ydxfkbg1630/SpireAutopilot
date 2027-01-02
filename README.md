@@ -13,7 +13,10 @@
 
 适配《杀戮尖塔 2》公开测试版 **v0.115.0**。按平台和版本选一个 ZIP 即可。
 
-**已装 0.5.59 的玩家**　遇到 Windows 完整版联机读档黑屏，或安卓选牌后卡在确认界面，可到[发布页](https://github.com/ydxfkbg1630/SpireAutopilot/releases/tag/v0.5.59)下载对应的 Hotfix 小包。下方新装包和增量包已包含修复。
+**已装 v0.5.59 的玩家**　按当前版本选一个热修包。新装包和 v0.5.58 增量包已包含对应修复。
+
+- **安卓**　[ONNX 完整版热修](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-ONNX-Full-Hotfix.zip) · [轻量版热修](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Android-Light-Hotfix.zip)　修复放大字体后标题竖排、设置内容被挤到底部的问题，同时包含触屏选牌确认修复。用启动器导入 ZIP，取消勾选「完整更新」，点「使用新 MOD」。
+- **Windows**　联机读档遇到黑屏，下载 [Windows 完整版热修](https://github.com/ydxfkbg1630/SpireAutopilot/releases/download/v0.5.59/SpireAutopilot-0.5.59-Windows-Full-Hotfix.zip)，退出游戏后合并到原模组目录，覆盖同名文件。
 
 - **完整版**　自带 CombatSolver、SpireAdvisor、六名角色的权重、大肥鱼和 Kokoro 两套离线语音、中文识别模型及本机运行库。默认由本地模型先选，API 补充理由，也可[全程使用本地模型](docs/GUIDE.md#engines)。
 - **轻量版**　新装包和增量包均约 19 MiB。自带 CombatSolver，接入自己的 API 后还能走图选牌。语音可选装。

@@ -49,16 +49,32 @@ public partial class AutopilotPanel
         if (anchor.IsFinite()) windowAnchor = anchor.Clamp(Vector2.Zero, Vector2.One);
     }
 
+    private bool settingsFitQueued;
+
+    private void QueueSettingsFit()
+    {
+        // A launcher can enlarge controls after the window has already opened.
+        // Wait for the container to finish measuring, then fit once for the whole change.
+        if (settingsFitQueued || !body.IsVisibleInTree()) return;
+        settingsFitQueued = true;
+        Callable.From(() =>
+        {
+            settingsFitQueued = false;
+            if (GodotObject.IsInstanceValid(body) && body.IsVisibleInTree()) FitSettings();
+        }).CallDeferred();
+    }
+
     private void FitSettings()
     {
-        EndWindowDrag();
         var viewport = GetViewport().GetVisibleRect().Size;
         if (viewport.X <= 0 || viewport.Y <= 0) return;
         var available = (viewport - WindowMargin * 2).Max(Vector2.One);
         var minimum = body.GetCombinedMinimumSize().Max(WindowMinimum);
         float scale = Math.Min(1.45f, Math.Min(available.X / minimum.X, available.Y / minimum.Y));
+        var size = (available / scale).Floor().Min(WindowMaximum).Max(minimum);
+        if (body.Scale != Vector2.One * scale || body.Size != size) EndWindowDrag();
         body.Scale = Vector2.One * scale;
-        body.Size = (available / scale).Floor().Min(WindowMaximum).Max(minimum);
+        body.Size = size;
         body.Position = WindowMargin + (WindowTravel() * windowAnchor).Round();
     }
 
