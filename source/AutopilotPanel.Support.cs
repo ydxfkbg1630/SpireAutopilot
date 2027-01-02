@@ -20,9 +20,6 @@ public partial class AutopilotPanel
         try { if (File.Exists(SupportPath)) preferences = JsonSerializer.Deserialize<SupportPreferences>(File.ReadAllText(SupportPath)) ?? preferences; }
         catch (Exception ex) { GD.PrintErr("[SpireAutopilot] Support: " + ex.GetType().Name); }
         support = new CenterContainer { Name="Support", Theme=AutopilotTheme.Create(), Visible=false, MouseFilter=Control.MouseFilterEnum.Ignore };
-#if SPIRE_AUTOPILOT_ANDROID
-        support.Theme.DefaultFontSize = 21;
-#endif
         helpLayer = new CanvasLayer { Name = "PilotHelp", Layer = 116 };
         AddChild(helpLayer);
         helpLayer.AddChild(support);

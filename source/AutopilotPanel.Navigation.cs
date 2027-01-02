@@ -14,7 +14,7 @@ public partial class AutopilotPanel
     {
         var title = Row(parent, "局外决策");
         navigationPicker = new OptionButton { Name = "NavigationEngine", CustomMinimumSize = new(312, 38),
-            FitToLongestItem = false, ClipText = true, Alignment = HorizontalAlignment.Left };
+            FitToLongestItem = true, ClipText = false, Alignment = HorizontalAlignment.Left };
         title.AddChild(navigationPicker);
         BindRow(title, navigationPicker);
 #if SPIRE_AUTOPILOT_WORKSHOP

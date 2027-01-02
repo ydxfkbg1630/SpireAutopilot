@@ -66,13 +66,21 @@ public partial class AutopilotPanel : CanvasLayer
         var root = new VBoxContainer();
         root.AddThemeConstantOverride("separation", 10);
         body.AddChild(root);
-        var header = Row(root, "尖塔领航");
+        // A wrapping label can be allocated zero width next to the four help buttons.
+        // Count the whole title in the window's minimum width, even with enlarged fonts.
+        var header = new HBoxContainer();
+        root.AddChild(header);
         BindWindowDrag(header);
-        var title = header.GetChild<Label>(0);
-        title.MouseFilter = Control.MouseFilterEnum.Ignore;
+        var title = new Label
+        {
+            Name = "SettingsTitle", Text = "尖塔领航", AutowrapMode = TextServer.AutowrapMode.Off,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
         title.AddThemeFontSizeOverride("font_size", 25);
         title.AddThemeFontOverride("font", AutopilotTheme.BoldFont);
         title.AddThemeColorOverride("font_color", AutopilotTheme.Paper);
+        header.AddChild(title);
         header.AddThemeConstantOverride("separation", 7);
         var grip = new Control { CustomMinimumSize = new(34, 34), MouseFilter = Control.MouseFilterEnum.Ignore };
         grip.Draw += () =>
@@ -162,6 +170,8 @@ public partial class AutopilotPanel : CanvasLayer
 #endif
         tabs = new TabContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         tabs.TabAlignment = TabBar.AlignmentMode.Center;
+        // Keep the scrolling page usable when the keyboard or system UI reduces the viewport.
+        tabs.CustomMinimumSize = new(0, 320);
         root.AddChild(tabs);
         root.AddChild(actions);
         actions.MoveChild(status, 0);
@@ -388,7 +398,10 @@ public partial class AutopilotPanel : CanvasLayer
         BuildCompanionSettings(Page("大肥鱼"), config);
         var solverPage=Page("求解器");solverParameters=new SolverParametersPanel();solverPage.AddChild(solverParameters);
         InitializeChat();
-        body.Hide();FitSettings();GetViewport().SizeChanged+=FitSettings;
+        body.Hide();
+        body.MinimumSizeChanged += QueueSettingsFit;
+        GetViewport().SizeChanged += FitSettings;
+        FitSettings();
         monitor.ShowMonitor();
         InitializeSupport(returningPlayer);
 #if SPIRE_AUTOPILOT_ANDROID
@@ -563,7 +576,7 @@ public partial class AutopilotPanel : CanvasLayer
     }
     private static OptionButton Select(HBoxContainer row, string[] options, int selected)
     {
-        var selector = new OptionButton { CustomMinimumSize = new(218, 38), FitToLongestItem = false };
+        var selector = new OptionButton { CustomMinimumSize = new(218, 38), FitToLongestItem = true, ClipText = false };
         foreach (string option in options) selector.AddItem(option);
         selector.Select(selected);
         row.AddChild(selector);

@@ -187,7 +187,12 @@ internal static class AutopilotTheme
         var theme = new Theme
         {
             DefaultFont = RegularFont,
+#if SPIRE_AUTOPILOT_ANDROID
+            // Configure the shared theme before any window is measured.
+            DefaultFontSize = 21
+#else
             DefaultFontSize = 18
+#endif
         };
 
         theme.SetColor("font_color", "Label", Paper);
