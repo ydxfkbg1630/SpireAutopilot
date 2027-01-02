@@ -21,6 +21,9 @@ def release_files(version, assets, notes, folder):
     light = prefix + "Android-Light.zip"
     if current >= (0, 5, 59) or light in local or light in notes:
         required.add(light)
+    if current == (0, 5, 59):
+        required.update(f"{prefix}{edition}-Hotfix.zip" for edition in
+                        ("Windows-Full", "Android-ONNX-Full", "Android-Light"))
     pattern = re.compile(re.escape(prefix) + r"Android-ONNX-Update-from-(\d+\.\d+\.\d+)\.zip")
     bases = {match[1] for name in local if (match := pattern.fullmatch(name))}
     labels = {"Android-ONNX"}
@@ -59,6 +62,15 @@ def verify_package(path):
         targets = {"Windows": {"win-x64"}, "Android": {"android-arm64"},
                    "macOS": {"osx-x64", "osx-arm64"}}[platform]
         root = "SpireAutopilot/"
+        if path.name.endswith("-Hotfix.zip"):
+            install = path.with_name(path.name.removesuffix("-Hotfix.zip") + ".zip")
+            if set(names) != {root + "SpireAutopilot.dll", root + "SpireAutopilot.json"}:
+                raise SystemExit(f"Unexpected hotfix contents: {path.name}")
+            with ZipFile(install) as full:
+                for name in names:
+                    if archive.read(name) != full.read(name):
+                        raise SystemExit(f"Hotfix differs from installation: {path.name} {name}")
+            return
         voice = root + "voice/"
         native = voice + "native/"
         actual = {n[len(native):].split("/")[0] for n in names
